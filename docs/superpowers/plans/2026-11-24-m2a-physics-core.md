@@ -44,6 +44,16 @@ Nothing in the game uses it yet: M2b adds ships to the world.
 
 **Environment note:** without JDK 25 (as in Claude cloud sessions), skip the `./gradlew` steps and rely on CI (Task 6). Don't download JDKs.
 
+**Post-execution note (2026-12-08):** executed with Haiku implementers and a Sonnet reviewer and fixer. Every file matched the CI-verified reference byte for byte, except as listed here. **The repository, not these code blocks, is authoritative:**
+- **`Cargo.lock`:** two weeks after planning, cargo resolved three of Rapier's dependencies to newer patch releases (allocator-api2 0.2.22, arrayvec 0.7.9, byteorder 1.5.1). Rapier, parry and glam are unchanged. Task 3's commit must also include `core/Cargo.lock`: `we-ffi`'s new dependency adds one line to it (the plan's `git add` missed it).
+- **Review follow-ups** (`f93a68e`):
+  - `ShipBlocks.boxes` no longer leaves an orphan box when the ship is already full;
+  - `add_ship` refuses a ship whose summed mass properties aren't finite (two blocks of 1e308 kg used to give a massless ship with a NaN centre);
+  - `PhysicsThread` keeps the first failure instead of the last;
+  - teleporting a ship wakes it only if its pose or velocities change, and the docs say so;
+  - new tests: ship ids above 2³¹ round-trip through Java's `int`, a non-colliding block still weighs, and a full builder stays consistent.
+- **For M2b:** any refused command stops the physics thread for good, including a duplicate or unknown ship id from a race between server events. M2b's host must keep its commands valid (for example, remove only ships it knows the world has), or make the thread latch only panics and bugs.
+
 ---
 
 ## File map
