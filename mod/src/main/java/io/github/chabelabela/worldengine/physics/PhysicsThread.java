@@ -71,7 +71,7 @@ public final class PhysicsThread implements AutoCloseable {
         return latest;
     }
 
-    /** What stopped the world, or null if it is running. */
+    /** The first thing that was thrown, which stopped the world, or null if it is running. */
     public Throwable failure() {
         return failure;
     }
@@ -97,7 +97,9 @@ public final class PhysicsThread implements AutoCloseable {
             try {
                 task.run();
             } catch (Throwable t) {
-                failure = t;
+                if (failure == null) {
+                    failure = t;
+                }
             }
         };
         if (executor == null) {

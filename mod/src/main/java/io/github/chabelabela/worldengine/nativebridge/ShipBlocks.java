@@ -36,6 +36,7 @@ public final class ShipBlocks {
         if (minMax.length % 6 != 0 || n < 1 || n > MAX_BOXES_PER_BLOCK) {
             throw new IllegalArgumentException("A block has 1 to " + MAX_BOXES_PER_BLOCK + " boxes of 6 numbers");
         }
+        requireRoom();
         if (6 * (boxCount + n) > boxes.length) {
             boxes = Arrays.copyOf(boxes, Math.max(2 * boxes.length, 6 * (boxCount + n)));
         }
@@ -49,10 +50,14 @@ public final class ShipBlocks {
         return add(x, y, z, mass, 0);
     }
 
-    private ShipBlocks add(int x, int y, int z, double mass, int shape) {
+    private void requireRoom() {
         if (count == MAX_BLOCKS) {
             throw new IllegalStateException("A ship has at most " + MAX_BLOCKS + " blocks");
         }
+    }
+
+    private ShipBlocks add(int x, int y, int z, double mass, int shape) {
+        requireRoom();
         if (4 * (count + 1) > blocks.length) {
             blocks = Arrays.copyOf(blocks, 2 * blocks.length);
             masses = Arrays.copyOf(masses, 2 * masses.length);

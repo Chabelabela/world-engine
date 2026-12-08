@@ -246,7 +246,8 @@ pub unsafe extern "C" fn we_physics_remove_ship(world: *mut WePhysics, id: u32) 
     guard(|| status(world.0.remove_ship(id)))
 }
 
-/// Moves ship `id` to `motion` (13 doubles) at once, and wakes it.
+/// Moves ship `id` to `motion` (13 doubles) at once, and wakes it if that changes its
+/// pose or velocities.
 ///
 /// # Safety
 /// `world` must be null or live; `motion` must be null or valid for reading 13 doubles.

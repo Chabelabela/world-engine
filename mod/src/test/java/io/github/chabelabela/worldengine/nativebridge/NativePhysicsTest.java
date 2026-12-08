@@ -130,4 +130,37 @@ class NativePhysicsTest {
         world.close();
         assertThrows(IllegalStateException.class, () -> world.step(1));
     }
+
+    @Test
+    void idsBeyondIntRoundTrip() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            world.addShip(-1, ShipMotion.at(0, 50, 0), new ShipBlocks().full(0, 0, 0, 1));
+            world.addShip(Integer.MIN_VALUE, ShipMotion.at(10, 50, 0), new ShipBlocks().full(0, 0, 0, 1));
+            // The core orders ids as u32: 2^31 comes before 2^32 - 1.
+            assertEquals(List.of(Integer.MIN_VALUE, -1), world.ships().stream().map(ShipState::id).toList());
+            assertEquals(1, world.shipMass(-1).mass(), 1e-12);
+        }
+    }
+
+    @Test
+    void aBlockThatDoesntCollideStillWeighs() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            world.addShip(1, ShipMotion.at(0, 50, 0), new ShipBlocks().full(1, 0, 0, 1).empty(0, 0, 0, 1));
+            ShipMass m = world.shipMass(1);
+            assertEquals(2, m.mass(), 1e-12);
+            assertEquals(1.0, m.cx(), 1e-12);
+        }
+    }
+
+    @Test
+    void aFullBuilderStaysConsistent() {
+        ShipBlocks blocks = new ShipBlocks();
+        for (int i = 0; i < ShipBlocks.MAX_BLOCKS; i++) {
+            blocks.full(i % 256, i / 65_536, (i / 256) % 256, 1);
+        }
+        assertThrows(IllegalStateException.class, () -> blocks.boxes(0, 0, 0, 1, 0, 0, 0, 1, 1, 1));
+        assertThrows(IllegalStateException.class, () -> blocks.full(0, 0, 0, 1));
+        assertEquals(ShipBlocks.MAX_BLOCKS, blocks.size());
+        assertEquals(0, blocks.boxCount());
+    }
 }

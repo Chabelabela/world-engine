@@ -482,6 +482,14 @@ fn bad_arguments_are_refused() {
         huge.push(ShipBlock::full([i % 256, i / 65_536, (i / 256) % 256], 1.0));
     }
     invalid(world.add_ship(2, &at, &huge));
+    invalid(world.add_ship(
+        2,
+        &at,
+        &[
+            ShipBlock::full([0; 3], 1e308),
+            ShipBlock::full([1, 0, 0], 1e308),
+        ],
+    ));
     invalid(world.set_ship_gravity(1, f64::INFINITY));
     invalid(world.set_ship_controls(
         1,

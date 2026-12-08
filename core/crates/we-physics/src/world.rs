@@ -336,7 +336,8 @@ impl World {
     ///
     /// Each block needs a positive mass and a position of its own. A block's
     /// boxes number 1 to [`MAX_BLOCK_BOXES`], each within −1..=2 of its
-    /// block on every axis. At least one block must collide.
+    /// block on every axis. At least one block must collide, and their summed
+    /// mass properties must be finite.
     pub fn add_ship(
         &mut self,
         id: u32,
@@ -395,11 +396,22 @@ impl World {
         if full.is_empty() && boxes.is_empty() {
             return Err(PhysicsError::Invalid("a ship needs a block that collides"));
         }
+        let mass_properties = blocks::sum_mass_properties(blocks);
+        let summed = blocks::from_rapier(&mass_properties);
+        let finite = summed.mass.is_finite()
+            && summed.mass > 0.0
+            && summed.center.iter().all(|v| v.is_finite())
+            && summed.inertia.iter().flatten().all(|v| v.is_finite());
+        if !finite {
+            return Err(PhysicsError::Invalid(
+                "the ship's mass properties are not finite",
+            ));
+        }
         let body = RigidBodyBuilder::dynamic()
             .pose(pose)
             .linvel(vector(motion.linvel))
             .angvel(vector(motion.angvel))
-            .additional_mass_properties(blocks::sum_mass_properties(blocks))
+            .additional_mass_properties(mass_properties)
             .gravity_scale(STANDARD_GRAVITY)
             .build();
         let handle = self.physics.insert_body(body);
@@ -443,7 +455,8 @@ impl World {
         Ok(&mut self.physics.bodies[ship.body])
     }
 
-    /// Moves ship `id` to `motion` at once (a teleport), and wakes it.
+    /// Moves ship `id` to `motion` at once (a teleport), and wakes it if that
+    /// changes its pose or velocities.
     pub fn set_ship_motion(&mut self, id: u32, motion: &ShipMotion) -> Result<(), PhysicsError> {
         let pose = motion_pose(motion)?;
         let body = self.ship_body(id)?;

@@ -447,7 +447,10 @@ public final class NativeCore {
             }
         }
 
-        /** Moves ship {@code id} to {@code motion} at once (a teleport), and wakes it. */
+        /**
+         * Moves ship {@code id} to {@code motion} at once (a teleport), and wakes it if that changes its pose or
+         * velocities.
+         */
         public void setShipMotion(int id, ShipMotion motion) {
             MemorySegment h = live();
             try (Arena arena = Arena.ofConfined()) {
