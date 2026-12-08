@@ -82,3 +82,54 @@ fn terrain_call_sequence() {
     );
     assert!(biomes.iter().all(|b| *b <= 12));
 }
+
+#[test]
+fn physics_call_sequence() {
+    // The physics thread's order: a world, terrain, a ship, its controls, steps, then the records.
+    let world = we_physics_new();
+    assert!(!world.is_null());
+    unsafe {
+        let full = [u64::MAX; 64];
+        assert_eq!(
+            we_physics_set_section(world, 0, -1, 0, full.as_ptr(), std::ptr::null(), 0),
+            WE_OK
+        );
+        let motion = [
+            2.0, 3.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let blocks = [0, 0, 0, WE_PHYSICS_SHAPE_FULL, 1, 0, 0, 1];
+        let slab = [0.0, 0.0, 0.0, 1.0, 0.5, 1.0];
+        assert_eq!(
+            we_physics_add_ship(
+                world,
+                1,
+                motion.as_ptr(),
+                blocks.as_ptr(),
+                [2500.0, 1250.0].as_ptr(),
+                2,
+                slab.as_ptr(),
+                1
+            ),
+            WE_OK
+        );
+        assert_eq!(we_physics_set_ship_gravity(world, 1, 9.81), WE_OK);
+        assert_eq!(
+            we_physics_set_ship_controls(world, 1, std::ptr::null(), 0, [0.0; 3].as_ptr()),
+            WE_OK
+        );
+        for _ in 0..200 {
+            assert_eq!(we_physics_step(world, 3), WE_OK);
+        }
+        assert_eq!(we_physics_ship_count(world), 1);
+        let mut records = [0.0f64; WE_PHYSICS_SHIP_LEN];
+        assert_eq!(we_physics_read_ships(world, records.as_mut_ptr(), 1), 1);
+        assert_eq!(records[0], 1.0);
+        assert!(records[2].abs() < 1e-3, "rests on the floor: {records:?}");
+        let mut mass = [0.0f64; WE_PHYSICS_MASS_LEN];
+        assert_eq!(we_physics_ship_mass(world, 1, mass.as_mut_ptr()), WE_OK);
+        assert_eq!(mass[0], 3750.0);
+        assert_eq!(we_physics_remove_ship(world, 1), WE_OK);
+        assert_eq!(we_physics_clear_section(world, 0, -1, 0), WE_OK);
+        we_physics_free(world);
+    }
+}

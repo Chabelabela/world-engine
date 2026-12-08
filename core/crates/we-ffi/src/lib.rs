@@ -9,6 +9,9 @@
 //! `we_terrain_columns`, `we_seam_cross` and `we_local_sky` take no handle and keep no state:
 //! any number of threads may call them at once.
 //!
+//! A `WePhysics` (see `physics.rs`) is not thread-safe either: calls on one
+//! handle must not overlap, though they may come from different threads in turn.
+//!
 //! Threading and lifetime: a `WeUniverse` is **not** thread-safe. All calls on
 //! one handle must be externally serialized (the mod uses it from the server
 //! thread only), and nothing may call into a handle during or after
@@ -19,10 +22,18 @@
 //! Rust aborts at the `extern "C"` boundary (Rust >= 1.81) instead of unwinding
 //! into the JVM.
 
+mod physics;
 mod seams;
 mod sky;
 mod terrain;
 
+pub use physics::{
+    WE_ERR_EXISTS, WE_PHYSICS_MASS_LEN, WE_PHYSICS_MOTION_LEN, WE_PHYSICS_SHAPE_FULL,
+    WE_PHYSICS_SHIP_LEN, WePhysics, we_physics_add_ship, we_physics_clear_section, we_physics_free,
+    we_physics_new, we_physics_read_ships, we_physics_remove_ship, we_physics_set_section,
+    we_physics_set_ship_controls, we_physics_set_ship_gravity, we_physics_set_ship_motion,
+    we_physics_ship_count, we_physics_ship_mass, we_physics_step,
+};
 pub use seams::{WE_SEAM_NOT_FOLDABLE, we_seam_cross};
 pub use sky::we_local_sky;
 pub use terrain::{we_terrain_columns, we_terrain_version};
@@ -30,7 +41,7 @@ pub use terrain::{we_terrain_columns, we_terrain_version};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use we_orbit::{BodyId, CelestialSystem};
 
-pub const WE_ABI_VERSION: u32 = 5;
+pub const WE_ABI_VERSION: u32 = 6;
 pub const WE_OK: i32 = 0;
 pub const WE_ERR_NULL: i32 = -1;
 pub const WE_ERR_BAD_INDEX: i32 = -2;
@@ -184,7 +195,7 @@ mod tests {
 
     #[test]
     fn reports_abi_version() {
-        assert_eq!(we_abi_version(), 5);
+        assert_eq!(we_abi_version(), 6);
     }
 
     #[test]

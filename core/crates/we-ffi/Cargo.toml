@@ -12,4 +12,5 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 we-frames.workspace = true
 we-orbit.workspace = true
+we-physics.workspace = true
 we-planet.workspace = true

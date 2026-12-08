@@ -853,6 +853,7 @@ version = "0.1.0"
 dependencies = [
  "we-frames",
  "we-orbit",
+ "we-physics",
  "we-planet",
 ]
 
