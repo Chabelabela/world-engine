@@ -19,9 +19,14 @@
 //!   are reproducible on one platform but not bit-identical across platforms.
 
 mod blocks;
+mod world;
 
 pub use blocks::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass, mass_of,
+};
+pub use world::{
+    MAX_SHIP_FORCES, MAX_STEPS, PhysicsError, STANDARD_GRAVITY, STEP_SECONDS, SectionPos,
+    ShipForce, ShipMotion, ShipState, World,
 };
 
 /// Blocks along each edge of a terrain section.
