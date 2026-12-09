@@ -78,6 +78,8 @@ Ships aren't drawn yet: an assembled ship disappears from view until M2c draws i
   - a chest and its contents travel with the ship, with nothing spilled;
   - a resting ship falls once the ground under it is removed;
   - every test checks that physics is still running.
+
+  The lost-ground test first makes its chunks ticking with a forced ticket, as the seam mirror tests do (`43849b6`). Vanilla reports block changes only in ticking chunks, and a ship's own ticket takes effect a server tick later, after the test.
 - **Not changed:** the review read `"condition"` in the Ship Core's loot table as a typo, but 26.3's own block loot tables use that key.
 
 ---
