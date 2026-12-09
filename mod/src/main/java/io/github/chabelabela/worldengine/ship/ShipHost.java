@@ -76,6 +76,7 @@ public final class ShipHost implements AutoCloseable {
     private final Gravity gravity;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
+    private final Set<Integer> added = new HashSet<>(); // ships the physics world has
     private final Map<Integer, Double> lastGravity = new HashMap<>();
     private long ticks;
     private boolean stopped;
@@ -95,9 +96,15 @@ public final class ShipHost implements AutoCloseable {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             ServerLevel overworld = server.overworld();
             if (overworld.getChunkSource().getGenerator() instanceof UniverseChunkGenerator) {
-                universe = new ShipHost(overworld, PhysicsThread.start(core),
-                        overworld.getDataStorage().computeIfAbsent(Ships.TYPE), ShipHost::gravityAt);
-                universe.loadAll();
+                try {
+                    universe = new ShipHost(overworld, PhysicsThread.start(core),
+                            overworld.getDataStorage().computeIfAbsent(Ships.TYPE), ShipHost::gravityAt);
+                    universe.loadAll();
+                } catch (RuntimeException e) {
+                    WorldEngineMod.LOGGER.error("World Engine could not start its ship host; ships stay still this "
+                            + "session", e);
+                    universe = null;
+                }
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -176,22 +183,35 @@ public final class ShipHost implements AutoCloseable {
 
     /** Adds every saved ship to the physics world, from its plot. */
     void loadAll() {
-        for (ShipRecord ship : ships.all()) {
-            add(ship);
+        for (ShipRecord ship : List.copyOf(ships.all())) {
+            try {
+                add(ship);
+            } catch (RuntimeException e) {
+                WorldEngineMod.LOGGER.error("Could not load ship {}; forgetting it", ship.id(), e);
+                ships.remove(ship.id());
+            }
         }
     }
 
-    /** Adds {@code ship}, already in {@link #ships()}, to the physics world, built from its plot's blocks. */
-    void add(ShipRecord ship) {
+    /**
+     * Adds {@code ship}, already in {@link #ships()}, to the physics world, built from its plot's blocks; false,
+     * forgetting the ship, if its plot has nothing to collide with.
+     */
+    boolean add(ShipRecord ship) {
         int id = ship.id();
+        ShipMotion motion = ship.motion();
+        if (!isFinite(motion)) {
+            WorldEngineMod.LOGGER.error("Ship {}'s motion is not finite; forgetting the ship", id);
+            ships.remove(id);
+            return false;
+        }
         ShipBlocks blocks = new ShipBlocks();
         if (!readPlot(ship, blocks)) {
             WorldEngineMod.LOGGER.error("Ship {}'s plot {} has nothing to collide with; forgetting the ship", id,
                     ship.plot());
             ships.remove(id);
-            return;
+            return false;
         }
-        ShipMotion motion = ship.motion();
         double g = gravity.at(motion.x(), motion.y(), motion.z());
         lastGravity.put(id, g);
         physics.submit(world -> {
@@ -199,6 +219,19 @@ public final class ShipHost implements AutoCloseable {
             world.setShipGravity(id, g);
             ship.setMass(world.shipMass(id));
         });
+        added.add(id);
+        return true;
+    }
+
+    private static boolean isFinite(ShipMotion m) {
+        double[] values = {m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw(), m.vx(), m.vy(), m.vz(), m.wx(), m.wy(),
+            m.wz()};
+        for (double v : values) {
+            if (!Double.isFinite(v)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Adds the blocks of {@code ship}'s plot to {@code blocks}, in the ship's frame; true if any collides. */
@@ -228,6 +261,16 @@ public final class ShipHost implements AutoCloseable {
         if (ship == null) {
             return false;
         }
+        clearPlot(ship);
+        lastGravity.remove(id);
+        if (added.remove(id)) {
+            physics.submit(world -> world.removeShip(id));
+        }
+        return true;
+    }
+
+    /** Sets every block of {@code ship}'s plot to air. */
+    void clearPlot(ShipRecord ship) {
         BlockPos anchor = ship.anchor();
         int[] min = ship.min();
         int[] max = ship.max();
@@ -237,15 +280,12 @@ public final class ShipHost implements AutoCloseable {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), ShipAssembly.REMOVE_FLAGS);
             }
         }
-        lastGravity.remove(id);
-        physics.submit(world -> world.removeShip(id));
-        return true;
     }
 
     /** Gives ship {@code id} this velocity (m/s), where it is; false if there is no such ship. */
     public boolean setVelocity(int id, double vx, double vy, double vz) {
         ShipRecord ship = ships.get(id);
-        if (ship == null) {
+        if (ship == null || !added.contains(id)) {
             return false;
         }
         ShipMotion m = ship.motion();
@@ -269,15 +309,7 @@ public final class ShipHost implements AutoCloseable {
             return;
         }
         ticks++;
-        boolean moved = false;
-        for (ShipState state : physics.latest().ships()) {
-            ShipRecord ship = ships.get(state.id());
-            if (ship != null && !state.motion().equals(ship.motion())) {
-                ship.setMotion(state.motion());
-                moved = true;
-            }
-        }
-        if (moved) {
+        if (takeMotions()) {
             ships.setDirty();
         }
         Set<Long> chunks = new HashSet<>();
@@ -303,6 +335,19 @@ public final class ShipHost implements AutoCloseable {
             return true;
         });
         physics.tick();
+    }
+
+    /** Copies the physics world's latest motions into the ship records; true if any ship moved. */
+    private boolean takeMotions() {
+        boolean moved = false;
+        for (ShipState state : physics.latest().ships()) {
+            ShipRecord ship = ships.get(state.id());
+            if (ship != null && !state.motion().equals(ship.motion())) {
+                ship.setMotion(state.motion());
+                moved = true;
+            }
+        }
+        return moved;
     }
 
     /** Marks the sections around {@code ship} needed, feeds the new ones, and keeps their chunks loaded. */
@@ -388,6 +433,9 @@ public final class ShipHost implements AutoCloseable {
     }
 
     private void updateGravity(ShipRecord ship) {
+        if (!added.contains(ship.id())) {
+            return;
+        }
         ShipMotion m = ship.motion();
         double g = gravity.at(m.x(), m.y(), m.z());
         Double last = lastGravity.get(ship.id());
@@ -421,6 +469,9 @@ public final class ShipHost implements AutoCloseable {
         LIVE.remove(this);
         try {
             physics.close();
+            if (takeMotions()) {
+                ships.setDirty();
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

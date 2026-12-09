@@ -92,23 +92,32 @@ public final class ShipAssembly {
                 ShipMotion.at(start.getX(), start.getY(), start.getZ()));
         BlockPos anchor = ship.anchor();
         HolderLookup.Provider registries = level.registryAccess();
-        for (BlockPos source : sources) {
-            BlockState state = level.getBlockState(source);
-            BlockEntity entity = level.getBlockEntity(source);
-            CompoundTag data = entity == null ? null : entity.saveWithFullMetadata(registries);
-            BlockPos target = anchor.offset(source.getX() - start.getX(), source.getY() - start.getY(),
-                    source.getZ() - start.getZ());
-            level.setBlock(target, state, PLACE_FLAGS);
-            BlockEntity copy = data == null ? null : level.getBlockEntity(target);
-            if (copy != null) {
-                copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
-                copy.setChanged();
+        try {
+            for (BlockPos source : sources) {
+                BlockState state = level.getBlockState(source);
+                BlockEntity entity = level.getBlockEntity(source);
+                CompoundTag data = entity == null ? null : entity.saveWithFullMetadata(registries);
+                BlockPos target = anchor.offset(source.getX() - start.getX(), source.getY() - start.getY(),
+                        source.getZ() - start.getZ());
+                level.setBlock(target, state, PLACE_FLAGS);
+                BlockEntity copy = data == null ? null : level.getBlockEntity(target);
+                if (copy != null) {
+                    copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
+                    copy.setChanged();
+                }
             }
+        } catch (RuntimeException e) {
+            host.clearPlot(ship);
+            host.ships().remove(ship.id());
+            throw e;
+        }
+        if (!host.add(ship)) {
+            host.clearPlot(ship);
+            return failure("None of its blocks has anything to collide with in its plot");
         }
         for (BlockPos source : sources) {
             level.setBlock(source, Blocks.AIR.defaultBlockState(), REMOVE_FLAGS);
         }
-        host.add(ship);
         return new Result(ship, null);
     }
 
