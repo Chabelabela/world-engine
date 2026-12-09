@@ -20,9 +20,14 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 
 /**
  * Ships in a real server (M2b). Each test makes its own {@link ShipHost} for the flat GameTest level, with its own
@@ -97,6 +102,7 @@ public class ShipGameTests {
                     "the raft and core, not the dirt: " + (result.ok() ? result.ship().blockCount() : result.error()));
             BlockPos dirt = helper.absolutePos(new BlockPos(2, 3, 2));
             helper.assertTrue(helper.getLevel().getBlockState(dirt).is(Blocks.DIRT), "the dirt stays");
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
         }
         helper.succeed();
     }
@@ -124,6 +130,17 @@ public class ShipGameTests {
             helper.assertTrue(state.sleeping(), "asleep: " + state);
             helper.assertTrue(Math.abs(result.ship().motion().y() - expected) < 0.01, "the record follows");
             helper.assertTrue(host.sectionCount() > 0, "terrain was fed");
+            for (int x = 0; x <= 4; x++) {
+                for (int z = 0; z <= 4; z++) {
+                    set(helper, x, 0, z, Blocks.AIR.defaultBlockState());
+                }
+            }
+            for (int t = 0; t < 40; t++) {
+                host.tick();
+            }
+            state = host.latest(id);
+            helper.assertTrue(state != null && state.motion().y() < expected - 1.5,
+                    "it falls once the ground is gone: " + state);
             helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
         }
         helper.succeed();
@@ -140,6 +157,7 @@ public class ShipGameTests {
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             ship = result.ship();
             host.tick();
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
             saved = host.ships();
         }
         // The registry survives a save: through NBT and back.
@@ -157,6 +175,33 @@ public class ShipGameTests {
             helper.assertTrue(state != null, "the ship is back in the physics world");
             helper.assertTrue(back.mass() != null && Math.abs(back.mass().mass() - 6_400) < 1e-6,
                     "built from its plot: " + back.mass());
+            helper.assertTrue(restarted.failure() == null, "physics runs: " + restarted.failure());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void blockEntitiesTravelWithTheShip(GameTestHelper helper) {
+        try (ShipHost host = host(helper)) {
+            BlockPos core = raft(helper, 4);
+            BlockPos chest = helper.absolutePos(new BlockPos(1, 5, 1));
+            helper.getLevel().setBlock(chest, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
+            ((Container) helper.getLevel().getBlockEntity(chest)).setItem(0, new ItemStack(Items.DIAMOND, 3));
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ShipRecord ship = result.ship();
+            helper.assertTrue(ship.blockCount() == 11, "11 blocks, got " + ship.blockCount());
+            ServerLevel level = helper.getLevel();
+            helper.assertTrue(level.getBlockState(chest).isAir(), "the chest left its place");
+            BlockPos copy = ship.anchor().offset(-1, 0, -1);
+            helper.assertTrue(level.getBlockState(copy).is(Blocks.CHEST), "the chest is in the plot");
+            helper.assertTrue(level.getBlockEntity(copy) instanceof Container inside
+                    && inside.getItem(0).is(Items.DIAMOND) && inside.getItem(0).getCount() == 3,
+                    "its diamonds came along: " + level.getBlockEntity(copy));
+            helper.assertTrue(level.getEntitiesOfClass(ItemEntity.class, new AABB(core).inflate(4)).isEmpty(),
+                    "nothing spilled");
+            host.tick();
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
         }
         helper.succeed();
     }
