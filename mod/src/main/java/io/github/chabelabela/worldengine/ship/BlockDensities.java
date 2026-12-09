@@ -18,12 +18,19 @@ import java.util.regex.Pattern;
  * <pre>{"default": 1000, "rules": [{"blocks": "minecraft:gold_block", "density": 19300},
  *         {"blocks": "#minecraft:logs", "density": 700}]}</pre>
  *
+ * <p>Densities lie within {@link #MIN_DENSITY} to {@link #MAX_DENSITY} kg/m³, so every mass the physics core gets is
+ * finite and positive.
+ *
  * <p>A rule's {@code blocks} is a block id or, after {@code #}, a block tag. The first rule that matches a block gives
  * its density; a block that no rule matches gets the default.
  */
 public record BlockDensities(double defaultDensity, List<Rule> rules) {
     /** Used until the datapack file is read, and when it can't be. */
     public static final BlockDensities FALLBACK = new BlockDensities(1000, List.of());
+    /** The least density a table may give, kg/m³. */
+    public static final double MIN_DENSITY = 0.001;
+    /** The greatest density a table may give, kg/m³. */
+    public static final double MAX_DENSITY = 1_000_000;
     private static final Pattern ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     /** One rule: {@code blocks} is a block id, or a block tag after {@code #}. */
@@ -33,7 +40,7 @@ public record BlockDensities(double defaultDensity, List<Rule> rules) {
             if (!ID.matcher(name).matches()) {
                 throw new IllegalArgumentException("Not a block id or #tag: " + blocks);
             }
-            requirePositive(density, blocks);
+            requireDensity(density, blocks);
         }
 
         public boolean isTag() {
@@ -47,7 +54,7 @@ public record BlockDensities(double defaultDensity, List<Rule> rules) {
     }
 
     public BlockDensities {
-        requirePositive(defaultDensity, "default");
+        requireDensity(defaultDensity, "default");
         rules = List.copyOf(rules);
     }
 
@@ -79,9 +86,10 @@ public record BlockDensities(double defaultDensity, List<Rule> rules) {
         }
     }
 
-    private static void requirePositive(double density, String what) {
-        if (!(density > 0 && Double.isFinite(density))) {
-            throw new IllegalArgumentException("The density of " + what + " must be positive: " + density);
+    private static void requireDensity(double density, String what) {
+        if (!(density >= MIN_DENSITY && density <= MAX_DENSITY)) {
+            throw new IllegalArgumentException("The density of " + what + " must be within 0.001 to 1,000,000 kg/m³: "
+                    + density);
         }
     }
 }

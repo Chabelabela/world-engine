@@ -13,6 +13,8 @@ import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -73,6 +75,31 @@ class PhysicsThreadTest {
             assertInstanceOf(NativeCoreException.class, physics.failure());
             physics.tick();
             assertEquals(1, physics.latest().tick(), "ticks after the failure are skipped");
+        }
+    }
+
+    @Test
+    void pendingTicksCountWhatIsQueued() throws InterruptedException {
+        CountDownLatch release = new CountDownLatch(1);
+        try (PhysicsThread physics = PhysicsThread.start(core)) {
+            physics.submit(world -> {
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            physics.tick();
+            physics.tick();
+            physics.tick();
+            assertEquals(3, physics.pendingTicks());
+            release.countDown();
+            assertTrue(physics.awaitIdle(Duration.ofSeconds(10)));
+            assertEquals(0, physics.pendingTicks());
+        }
+        try (PhysicsThread physics = PhysicsThread.inline(core)) {
+            physics.tick();
+            assertEquals(0, physics.pendingTicks());
         }
     }
 

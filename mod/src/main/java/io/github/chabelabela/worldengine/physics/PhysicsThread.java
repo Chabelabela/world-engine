@@ -6,6 +6,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -29,6 +30,7 @@ public final class PhysicsThread implements AutoCloseable {
     private final ExecutorService executor;
     private volatile PhysicsSnapshot latest = PhysicsSnapshot.EMPTY;
     private volatile Throwable failure;
+    private final AtomicInteger pendingTicks = new AtomicInteger();
     private long ticks; // only touched by queued tasks
     private boolean closed; // only touched by the owning thread
 
@@ -59,11 +61,21 @@ public final class PhysicsThread implements AutoCloseable {
 
     /** Queues one server tick: {@link #STEPS_PER_TICK} steps, then publishes the ships' states. */
     public void tick() {
+        pendingTicks.incrementAndGet();
         queue(() -> {
-            world.step(STEPS_PER_TICK);
-            ticks++;
-            latest = new PhysicsSnapshot(ticks, world.ships());
+            try {
+                world.step(STEPS_PER_TICK);
+                ticks++;
+                latest = new PhysicsSnapshot(ticks, world.ships());
+            } finally {
+                pendingTicks.decrementAndGet();
+            }
         }, true);
+    }
+
+    /** Ticks queued but not finished yet; always 0 for {@link #inline} threads. */
+    public int pendingTicks() {
+        return pendingTicks.get();
     }
 
     /** The ships' states after the last tick that has finished. Never blocks. */

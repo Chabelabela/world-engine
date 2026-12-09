@@ -43,6 +43,8 @@ class BlockDensitiesTest {
             "{'default': -1}",
             "{'rules': [{'blocks': 'Stone', 'density': 1}]}",
             "{'rules': [{'blocks': 'a:b', 'density': 0}]}",
+            "{'default': 1e-9}",
+            "{'rules': [{'blocks': 'a:b', 'density': 1e7}]}",
             "{'rules': [{'density': 5}]}",
             "{'rules': [",
         }) {

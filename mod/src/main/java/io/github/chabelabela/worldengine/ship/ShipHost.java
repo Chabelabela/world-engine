@@ -40,19 +40,22 @@ import net.minecraft.world.level.chunk.LevelChunk;
  *   <li>takes the ships' latest motion from the physics thread into {@link Ships}, which is saved with the level;
  *   <li>gives the physics world the terrain around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
- *       ship needs are kept loaded;
+ *       ship needs are kept loaded and ticking;
  *   <li>sets each ship's gravity from the planet below it ({@link PlanetSpec#gravityAt}), none in empty space;
- *   <li>and queues the next three physics steps.
+ *   <li>and queues the next three physics steps, unless the physics thread is already {@link #MAX_PENDING_TICKS}
+ *       ticks behind: then the ships slow down rather than fall further behind.
  * </ul>
  *
  * <p>The universe level has one host while the server runs (with the native core). GameTests make their own with
  * {@link #forTest}. Server thread only.
  */
 public final class ShipHost implements AutoCloseable {
-    /** Blocks around a ship's box whose terrain the physics world gets, besides two ticks of its travel. */
+    /** Blocks around a ship's box whose terrain the physics world gets, besides two ticks of its travel and spin. */
     public static final int MARGIN = 2;
     /** Ticks a terrain section stays in the physics world after no ship needs it any more. */
     public static final int FORGET_TICKS = 100;
+    /** Physics ticks may queue up this far behind; beyond, a server tick queues none. */
+    public static final int MAX_PENDING_TICKS = 2;
     /** Gravity is checked this often. */
     public static final int GRAVITY_TICKS = 20;
     /** The chunks a ship needs stay loaded this long after it last needed them. */
@@ -92,7 +95,7 @@ public final class ShipHost implements AutoCloseable {
     /** Registers the ticket type and the server hooks. Call once, from the mod initializer, with the loaded core. */
     public static void register(NativeCore core) {
         shipTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("ship"),
-                new TicketType(TICKET_TICKS, TicketType.FLAG_LOADING));
+                new TicketType(TICKET_TICKS, TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             ServerLevel overworld = server.overworld();
             if (overworld.getChunkSource().getGenerator() instanceof UniverseChunkGenerator) {
@@ -334,7 +337,9 @@ public final class ShipHost implements AutoCloseable {
             physics.submit(world -> world.clearSection(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key)));
             return true;
         });
-        physics.tick();
+        if (physics.pendingTicks() < MAX_PENDING_TICKS) {
+            physics.tick();
+        }
     }
 
     /** Copies the physics world's latest motions into the ship records; true if any ship moved. */
@@ -352,7 +357,7 @@ public final class ShipHost implements AutoCloseable {
 
     /** Marks the sections around {@code ship} needed, feeds the new ones, and keeps their chunks loaded. */
     private void needTerrainAround(ShipRecord ship, Set<Long> chunks) {
-        double[] box = worldBox(ship);
+        double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), MARGIN);
         int minSectionY = level.getMinSectionY();
         int maxSectionY = level.getMaxSectionY();
         int sy0 = Math.max(SectionPos.blockToSectionCoord(box[1]), minSectionY);
@@ -385,51 +390,6 @@ public final class ShipHost implements AutoCloseable {
                 new BlockPos(SectionPos.sectionToBlockCoord(sx), SectionPos.sectionToBlockCoord(sy),
                         SectionPos.sectionToBlockCoord(sz)));
         physics.submit(world -> world.setSection(sx, sy, sz, terrain));
-    }
-
-    /**
-     * The world box (min x, y, z, max x, y, z) that {@code ship}'s blocks fill, grown by {@link #MARGIN} blocks and
-     * two ticks of its travel.
-     */
-    private static double[] worldBox(ShipRecord ship) {
-        ShipMotion m = ship.motion();
-        int[] min = ship.min();
-        int[] max = ship.max();
-        double[] box = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE,
-            -Double.MAX_VALUE};
-        for (int corner = 0; corner < 8; corner++) {
-            double[] local = {(corner & 1) == 0 ? min[0] : max[0] + 1, (corner & 2) == 0 ? min[1] : max[1] + 1,
-                (corner & 4) == 0 ? min[2] : max[2] + 1};
-            double[] world = rotate(m, local);
-            for (int i = 0; i < 3; i++) {
-                double v = world[i] + (i == 0 ? m.x() : i == 1 ? m.y() : m.z());
-                box[i] = Math.min(box[i], v);
-                box[i + 3] = Math.max(box[i + 3], v);
-            }
-        }
-        double grow = MARGIN + 0.1 * Math.sqrt(m.vx() * m.vx() + m.vy() * m.vy() + m.vz() * m.vz());
-        for (int i = 0; i < 3; i++) {
-            box[i] -= grow;
-            box[i + 3] += grow;
-        }
-        return box;
-    }
-
-    /** {@code v} turned by the motion's rotation. */
-    static double[] rotate(ShipMotion m, double[] v) {
-        double qx = m.qx();
-        double qy = m.qy();
-        double qz = m.qz();
-        double qw = m.qw();
-        // t = 2 (q × v); v' = v + w t + q × t
-        double tx = 2 * (qy * v[2] - qz * v[1]);
-        double ty = 2 * (qz * v[0] - qx * v[2]);
-        double tz = 2 * (qx * v[1] - qy * v[0]);
-        return new double[] {
-            v[0] + qw * tx + (qy * tz - qz * ty),
-            v[1] + qw * ty + (qz * tx - qx * tz),
-            v[2] + qw * tz + (qx * ty - qy * tx),
-        };
     }
 
     private void updateGravity(ShipRecord ship) {

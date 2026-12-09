@@ -5,6 +5,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.chabelabela.worldengine.level.LocalSkies;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
@@ -69,8 +70,7 @@ final class WorldEngineCommands {
                 .then(Commands.literal("ship")
                         .then(Commands.literal("assemble")
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .executes(context -> shipAssemble(context.getSource(),
-                                                BlockPosArgument.getLoadedBlockPos(context, "pos")))))
+                                        .executes(WorldEngineCommands::shipAssemble)))
                         .then(Commands.literal("list").executes(context -> shipList(context.getSource())))
                         .then(Commands.literal("info")
                                 .then(Commands.argument("id", IntegerArgumentType.integer(1))
@@ -104,11 +104,13 @@ final class WorldEngineCommands {
     }
 
     /** Assembles the structure at {@code pos} into a ship, as using a Ship Core there would. */
-    private static int shipAssemble(CommandSourceStack source, BlockPos pos) {
+    private static int shipAssemble(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
         ShipHost host = shipHost(source);
         if (host == null) {
             return 0;
         }
+        BlockPos pos = BlockPosArgument.getLoadedBlockPos(context, host.level(), "pos");
         ShipAssembly.Result result = ShipAssembly.assemble(host, pos);
         if (!result.ok()) {
             source.sendFailure(Component.literal(result.error()));
