@@ -8,6 +8,7 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeCoreException;
 import io.github.chabelabela.worldengine.nativebridge.NativeLibraryLoader;
 import io.github.chabelabela.worldengine.planet.TerrainStamp;
+import io.github.chabelabela.worldengine.ship.BlockMasses;
 import java.nio.file.Path;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -48,6 +49,7 @@ public final class WorldEngineMod implements ModInitializer {
         // message instead of an unknown generator type.
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("universe"), UniverseChunkGenerator.CODEC);
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("universe"), UniverseBiomeSource.CODEC);
+        BlockMasses.register();
 
         NativeCore loaded = loadCore();
         core = loaded;
