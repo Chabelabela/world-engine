@@ -24,6 +24,9 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * Ships in a real server (M2b). Each test makes its own {@link ShipHost} for the flat GameTest level, with its own
  * plots and physics on the server thread, and ticks it itself.
+ *
+ * <p>While a test runs, its 8x8x8 area is closed in by a shell of blocks one block outside it, so what a test builds
+ * to be assembled stays a block clear of the area's edges: x and z 1 to 6, y 0 to 6.
  */
 public class ShipGameTests {
     /** Each test's plots, apart from every other test's. */
@@ -51,7 +54,7 @@ public class ShipGameTests {
     @GameTest
     public void assemblyMovesTheStructureIntoItsPlot(GameTestHelper helper) {
         try (ShipHost host = host(helper)) {
-            BlockPos core = raft(helper, 6);
+            BlockPos core = raft(helper, 4);
             ShipAssembly.Result result = ShipAssembly.assemble(host, core);
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             ShipRecord ship = result.ship();
@@ -82,14 +85,14 @@ public class ShipGameTests {
         try (ShipHost host = host(helper)) {
             for (int x = 0; x <= 4; x++) {
                 for (int z = 0; z <= 4; z++) {
-                    set(helper, x, 5, z, Blocks.DIRT.defaultBlockState());
+                    set(helper, x, 3, z, Blocks.DIRT.defaultBlockState());
                 }
             }
-            BlockPos core = raft(helper, 6);
+            BlockPos core = raft(helper, 4);
             ShipAssembly.Result result = ShipAssembly.assemble(host, core);
             helper.assertTrue(result.ok() && result.ship().blockCount() == 10,
                     "the raft and core, not the dirt: " + (result.ok() ? result.ship().blockCount() : result.error()));
-            helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(2, 5, 2))).is(Blocks.DIRT),
+            helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(2, 3, 2))).is(Blocks.DIRT),
                     "the dirt stays");
         }
         helper.succeed();
@@ -100,10 +103,10 @@ public class ShipGameTests {
         try (ShipHost host = host(helper)) {
             for (int x = 0; x <= 4; x++) {
                 for (int z = 0; z <= 4; z++) {
-                    set(helper, x, 2, z, Blocks.STONE.defaultBlockState());
+                    set(helper, x, 0, z, Blocks.STONE.defaultBlockState());
                 }
             }
-            BlockPos core = raft(helper, 8);
+            BlockPos core = raft(helper, 5);
             ShipAssembly.Result result = ShipAssembly.assemble(host, core);
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             int id = result.ship().id();
@@ -111,8 +114,8 @@ public class ShipGameTests {
                 host.tick();
             }
             ShipState state = host.latest(id);
-            // The raft's underside lands on the stone's top: the core one block higher.
-            double expected = helper.absolutePos(new BlockPos(0, 2, 0)).getY() + 2;
+            // The raft lands on the stone (its top at y = 1), so the core sits at y = 2.
+            double expected = helper.absolutePos(new BlockPos(0, 2, 0)).getY();
             helper.assertTrue(state != null && Math.abs(state.motion().y() - expected) < 0.01,
                     "rests at y = " + expected + ", got " + state);
             helper.assertTrue(state.sleeping(), "asleep: " + state);
@@ -129,7 +132,7 @@ public class ShipGameTests {
         Ships saved;
         ShipRecord ship;
         try (ShipHost host = host(helper)) {
-            core = raft(helper, 6);
+            core = raft(helper, 4);
             ShipAssembly.Result result = ShipAssembly.assemble(host, core);
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             ship = result.ship();
@@ -158,7 +161,7 @@ public class ShipGameTests {
     @GameTest
     public void removingAShipClearsItsPlot(GameTestHelper helper) {
         try (ShipHost host = host(helper)) {
-            ShipAssembly.Result result = ShipAssembly.assemble(host, raft(helper, 6));
+            ShipAssembly.Result result = ShipAssembly.assemble(host, raft(helper, 4));
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             ShipRecord ship = result.ship();
             host.tick();
