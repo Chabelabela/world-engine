@@ -58,6 +58,28 @@ Ships aren't drawn yet: an assembled ship disappears from view until M2c draws i
 
 **Environment note:** without JDK 25 (as in Claude cloud sessions), skip the `./gradlew` steps and rely on CI (Task 9). Don't download JDKs. The pure planet and ship tests run on any JDK ≥ 21 with the JUnit console launcher and Gson on the class path.
 
+**Post-execution note (2026-12-09):** executed with Haiku implementers and a Sonnet reviewer and fixer. Every file matched the CI-verified reference byte for byte. The review's follow-ups are in three commits (`714850e`, `899c07a`, `96b109b`), so **the repository, not these code blocks, is authoritative:**
+- **The host only commands ships the physics world has.**
+  - It keeps the ids it has added.
+  - Gravity, velocity and removal go only to those ids.
+  - A saved ship whose motion isn't finite, or whose record throws, is forgotten with a log line instead of stopping the physics thread.
+  - Starting the host can fail without crashing the server.
+  - `close()` keeps the last motion.
+- **Assembly rolls back.**
+  - The ship goes into the physics world before the originals are removed.
+  - If the copy throws, or the plot copy has nothing to collide with, the plot is cleared and the structure stays where it was.
+- **Densities lie within 0.001 to 1,000,000 kg/m³,** so a datapack can't give the core a mass it refuses.
+- **`minecraft:sandstone` stays behind** (desert planets have a sandstone layer).
+- **The chunks a ship needs are kept ticking** as well as loaded, so terrain edits there reach the physics world.
+- **`ShipGeometry`:** the box of terrain around a ship moved into this pure class (with `ShipGeometryTest`), and it grows with the ship's spin as well as its speed.
+- **The physics backlog is capped:** `PhysicsThread.pendingTicks()`, and a server tick queues no physics while two are pending.
+- **`/worldengine ship assemble`** checks that the position is loaded in the universe level, where it assembles.
+- **New GameTests:**
+  - a chest and its contents travel with the ship, with nothing spilled;
+  - a resting ship falls once the ground under it is removed;
+  - every test checks that physics is still running.
+- **Not changed:** the review read `"condition"` in the Ship Core's loot table as a typo, but 26.3's own block loot tables use that key.
+
 ---
 
 ## File map
