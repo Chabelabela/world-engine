@@ -9,6 +9,7 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCoreException;
 import io.github.chabelabela.worldengine.nativebridge.NativeLibraryLoader;
 import io.github.chabelabela.worldengine.planet.TerrainStamp;
 import io.github.chabelabela.worldengine.ship.BlockMasses;
+import io.github.chabelabela.worldengine.ship.ShipHost;
 import java.nio.file.Path;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -55,6 +56,7 @@ public final class WorldEngineMod implements ModInitializer {
         core = loaded;
         if (loaded != null) {
             SeamCrossingHandler.register();
+            ShipHost.register(loaded);
             ServerLifecycleEvents.SERVER_STARTED.register(server -> {
                 checkWorldStamp(server, loaded);
                 if (universe != null) {
