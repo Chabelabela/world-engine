@@ -57,6 +57,14 @@ public final class ShipHost implements AutoCloseable {
     public static final int GRAVITY_TICKS = 20;
     /** The chunks a ship needs stay loaded this long after it last needed them. */
     static final long TICKET_TICKS = 40;
+    /** GameTest hosts' gravity everywhere: their level puts tests far from every planet. */
+    public static final double TEST_GRAVITY = 9.81;
+
+    /** Gravity in m/s² at a point of the level. */
+    @FunctionalInterface
+    public interface Gravity {
+        double at(double x, double y, double z);
+    }
 
     private static TicketType shipTicket;
     private static final List<ShipHost> LIVE = new CopyOnWriteArrayList<>();
@@ -65,16 +73,18 @@ public final class ShipHost implements AutoCloseable {
     private final ServerLevel level;
     private final PhysicsThread physics;
     private final Ships ships;
+    private final Gravity gravity;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
-    private final Map<Integer, Double> gravity = new HashMap<>();
+    private final Map<Integer, Double> lastGravity = new HashMap<>();
     private long ticks;
     private boolean stopped;
 
-    private ShipHost(ServerLevel level, PhysicsThread physics, Ships ships) {
+    private ShipHost(ServerLevel level, PhysicsThread physics, Ships ships, Gravity gravity) {
         this.level = level;
         this.physics = physics;
         this.ships = ships;
+        this.gravity = gravity;
         LIVE.add(this);
     }
 
@@ -86,7 +96,7 @@ public final class ShipHost implements AutoCloseable {
             ServerLevel overworld = server.overworld();
             if (overworld.getChunkSource().getGenerator() instanceof UniverseChunkGenerator) {
                 universe = new ShipHost(overworld, PhysicsThread.start(core),
-                        overworld.getDataStorage().computeIfAbsent(Ships.TYPE));
+                        overworld.getDataStorage().computeIfAbsent(Ships.TYPE), ShipHost::gravityAt);
                 universe.loadAll();
             }
         });
@@ -110,11 +120,12 @@ public final class ShipHost implements AutoCloseable {
     }
 
     /**
-     * For GameTests: a host for {@code level} with ships of its own, in plots from {@code firstPlot} on, and its
-     * physics on the calling thread. The test calls {@link #tick()} and {@link #close()} itself.
+     * For GameTests: a host for {@code level} with ships of its own, in plots from {@code firstPlot} on, its physics on
+     * the calling thread, and {@link #TEST_GRAVITY} everywhere. The test calls {@link #tick()} and {@link #close()}.
      */
     public static ShipHost forTest(ServerLevel level, int firstPlot) {
-        return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot));
+        return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot),
+                (x, y, z) -> TEST_GRAVITY);
     }
 
     /**
@@ -122,7 +133,8 @@ public final class ShipHost implements AutoCloseable {
      * ships, with its physics on the calling thread.
      */
     public static ShipHost reloadForTest(ServerLevel level, Ships ships) {
-        ShipHost host = new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), ships);
+        ShipHost host = new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), ships,
+                (x, y, z) -> TEST_GRAVITY);
         host.loadAll();
         return host;
     }
@@ -180,8 +192,8 @@ public final class ShipHost implements AutoCloseable {
             return;
         }
         ShipMotion motion = ship.motion();
-        double g = gravityAt(motion.x(), motion.y(), motion.z());
-        gravity.put(id, g);
+        double g = gravity.at(motion.x(), motion.y(), motion.z());
+        lastGravity.put(id, g);
         physics.submit(world -> {
             world.addShip(id, motion, blocks);
             world.setShipGravity(id, g);
@@ -225,7 +237,7 @@ public final class ShipHost implements AutoCloseable {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), ShipAssembly.REMOVE_FLAGS);
             }
         }
-        gravity.remove(id);
+        lastGravity.remove(id);
         physics.submit(world -> world.removeShip(id));
         return true;
     }
@@ -377,10 +389,10 @@ public final class ShipHost implements AutoCloseable {
 
     private void updateGravity(ShipRecord ship) {
         ShipMotion m = ship.motion();
-        double g = gravityAt(m.x(), m.y(), m.z());
-        Double last = gravity.get(ship.id());
+        double g = gravity.at(m.x(), m.y(), m.z());
+        Double last = lastGravity.get(ship.id());
         if (last == null || Math.abs(last - g) > 1e-6) {
-            gravity.put(ship.id(), g);
+            lastGravity.put(ship.id(), g);
             int id = ship.id();
             physics.submit(world -> world.setShipGravity(id, g));
         }

@@ -5,6 +5,9 @@ import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipState;
+import io.github.chabelabela.worldengine.planet.LevelShape;
+import io.github.chabelabela.worldengine.planet.PlanetFace;
+import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.BlockMasses;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
@@ -173,6 +176,22 @@ public class ShipGameTests {
             helper.assertTrue(host.latest(ship.id()) == null, "gone from the physics world");
             helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
         }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void gravityComesFromThePlanetBelow(GameTestHelper helper) {
+        double sea = LevelShape.SEA_LEVEL;
+        int n = Planets.HOME.cells();
+        helper.assertTrue(Math.abs(ShipHost.gravityAt(0.5, sea, 0.5) - 9.81) < 1e-9, "home, at sea level");
+        helper.assertTrue(ShipHost.gravityAt(0.5, sea + 1_500, 0.5) < 7.6, "less, high up");
+        double moonX = Planets.MOON.centreX() + 0.5;
+        double moonZ = Planets.MOON.centreZ() + 0.5;
+        helper.assertTrue(Math.abs(ShipHost.gravityAt(moonX, sea, moonZ) - 1.62) < 1e-9, "the moon");
+        // E3's east band copies E0: still the home planet.
+        double band = Planets.HOME.layout().faceOriginX(PlanetFace.E3) + n + 10.5;
+        helper.assertTrue(Math.abs(ShipHost.gravityAt(band, sea, 300.5) - 9.81) < 1e-9, "a seam band");
+        helper.assertTrue(ShipHost.gravityAt(70_000.5, sea, 0.5) == 0, "empty space");
         helper.succeed();
     }
 
