@@ -74,6 +74,6 @@ class LocalTimeTest {
     @Test
     void aDayMustLastSomeTicks() {
         assertThrows(IllegalArgumentException.class, () -> new PlanetSpec("x", 1L, PlanetKind.BARREN,
-                new PlanetLayout(0, 0, 4_096), 0));
+                new PlanetLayout(0, 0, 4_096), 0, 9.81));
     }
 }

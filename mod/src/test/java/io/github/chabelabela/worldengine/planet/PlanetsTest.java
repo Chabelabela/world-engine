@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.chabelabela.worldengine.nativebridge.PlanetKind;
@@ -47,6 +48,20 @@ class PlanetsTest {
         PlanetHit moon = Planets.at(Planets.MOON.centreX(), Planets.MOON.centreZ());
         assertSame(Planets.MOON, moon.planet());
         assertNull(Planets.at(70_000, 0));
+    }
+
+    @Test
+    void gravityFallsOffWithAltitude() {
+        assertEquals(10_430.4, Planets.HOME.radius(), 0.1);
+        assertEquals(9.81, Planets.HOME.gravityAt(0), 1e-12);
+        assertEquals(1.62, Planets.MOON.gravityAt(0), 1e-12);
+        // 1.5 km up, at the handoff to the ship frame: (R / (R + h))² of the surface value.
+        double f = Planets.HOME.radius() / (Planets.HOME.radius() + 1_500);
+        assertEquals(9.81 * f * f, Planets.HOME.gravityAt(1_500), 1e-12);
+        assertTrue(Planets.HOME.gravityAt(1_500) < 7.6);
+        assertEquals(Planets.HOME.gravityAt(-Planets.HOME.radius() / 2), Planets.HOME.gravityAt(-1e9), 1e-12);
+        assertThrows(IllegalArgumentException.class, () -> new PlanetSpec("x", 1L, PlanetKind.BARREN,
+                new PlanetLayout(0, 0, 4_096), 1, 0.0));
     }
 
     @Test
