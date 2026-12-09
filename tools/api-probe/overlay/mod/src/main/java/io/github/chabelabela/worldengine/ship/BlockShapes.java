@@ -1,0 +1,111 @@
+package io.github.chabelabela.worldengine.ship;
+
+import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
+import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/** Blocks' collision shapes, as the physics core takes them: a full cube, boxes, or nothing. */
+public final class BlockShapes {
+    private BlockShapes() {
+    }
+
+    /**
+     * The boxes of a block that collides but isn't a full cube, in its own frame, clamped to the -1..2 the core
+     * accepts; empty if it doesn't collide; null if it is a full cube. Shapes of more boxes than a block may have
+     * become their bounding box.
+     */
+    static List<AABB> boxes(BlockGetter level, BlockPos pos, BlockState state) {
+        VoxelShape shape = state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) {
+            return List.of();
+        }
+        if (Block.isShapeFullBlock(shape)) {
+            return null;
+        }
+        List<AABB> raw = shape.toAabbs();
+        if (raw.size() > ShipBlocks.MAX_BOXES_PER_BLOCK) {
+            raw = List.of(shape.bounds());
+        }
+        List<AABB> boxes = new ArrayList<>(raw.size());
+        for (AABB b : raw) {
+            AABB c = new AABB(clamp(b.minX), clamp(b.minY), clamp(b.minZ), clamp(b.maxX), clamp(b.maxY), clamp(b.maxZ));
+            if (c.minX < c.maxX && c.minY < c.maxY && c.minZ < c.maxZ) {
+                boxes.add(c);
+            }
+        }
+        return boxes;
+    }
+
+    /** True if {@code state} at {@code pos} has something to collide with. */
+    public static boolean collides(BlockGetter level, BlockPos pos, BlockState state) {
+        List<AABB> boxes = boxes(level, pos, state);
+        return boxes == null || !boxes.isEmpty();
+    }
+
+    private static double clamp(double v) {
+        return Math.max(-1, Math.min(2, v));
+    }
+
+    /**
+     * Adds the block {@code state} at {@code pos} to {@code blocks} as ship block ({@code x}, {@code y}, {@code z}),
+     * with its mass. Returns true if it collides.
+     */
+    public static boolean addToShip(ShipBlocks blocks, int x, int y, int z, BlockGetter level, BlockPos pos,
+            BlockState state) {
+        List<AABB> boxes = boxes(level, pos, state);
+        if (boxes == null) {
+            blocks.full(x, y, z, BlockMasses.mass(state, 1));
+            return true;
+        }
+        if (boxes.isEmpty()) {
+            blocks.empty(x, y, z, BlockMasses.mass(state, 0));
+            return false;
+        }
+        double[] minMax = new double[6 * boxes.size()];
+        double volume = 0;
+        for (int i = 0; i < boxes.size(); i++) {
+            AABB b = boxes.get(i);
+            System.arraycopy(new double[] {b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ}, 0, minMax, 6 * i, 6);
+            volume += b.getXsize() * b.getYsize() * b.getZsize();
+        }
+        blocks.boxes(x, y, z, BlockMasses.mass(state, volume), minMax);
+        return true;
+    }
+
+    /** The terrain section whose blocks are {@code section}'s, the block at its (0, 0, 0) being at {@code origin}. */
+    public static TerrainSection section(LevelChunkSection section, BlockGetter level, BlockPos origin) {
+        TerrainSection terrain = new TerrainSection();
+        if (section.hasOnlyAir()) {
+            return terrain;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    BlockState state = section.getBlockState(x, y, z);
+                    if (state.isAir()) {
+                        continue;
+                    }
+                    pos.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
+                    List<AABB> boxes = boxes(level, pos, state);
+                    if (boxes == null) {
+                        terrain.full(x, y, z);
+                    } else {
+                        for (AABB b : boxes) {
+                            terrain.box(x + b.minX, y + b.minY, z + b.minZ, x + b.maxX, y + b.maxY, z + b.maxZ);
+                        }
+                    }
+                }
+            }
+        }
+        return terrain;
+    }
+}

@@ -1,0 +1,188 @@
+package io.github.chabelabela.worldengine.gametest;
+
+import com.mojang.serialization.DynamicOps;
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipMass;
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.ShipState;
+import io.github.chabelabela.worldengine.ship.BlockMasses;
+import io.github.chabelabela.worldengine.ship.ShipAssembly;
+import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.Ships;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * Ships in a real server (M2b). Each test makes its own {@link ShipHost} for the flat GameTest level, with its own
+ * plots and physics on the server thread, and ticks it itself.
+ */
+public class ShipGameTests {
+    /** Each test's plots, apart from every other test's. */
+    private static final AtomicInteger PLOTS = new AtomicInteger(100_000);
+
+    private static ShipHost host(GameTestHelper helper) {
+        return ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16));
+    }
+
+    private static void set(GameTestHelper helper, int x, int y, int z, BlockState state) {
+        helper.getLevel().setBlock(helper.absolutePos(new BlockPos(x, y, z)), state, Block.UPDATE_ALL);
+    }
+
+    /** A 3x3 floor of planks at relative height {@code y}, with a Ship Core on its middle. Returns the core. */
+    private static BlockPos raft(GameTestHelper helper, int y) {
+        for (int x = 1; x <= 3; x++) {
+            for (int z = 1; z <= 3; z++) {
+                set(helper, x, y, z, Blocks.OAK_PLANKS.defaultBlockState());
+            }
+        }
+        set(helper, 2, y + 1, 2, WorldEngineBlocks.shipCore().defaultBlockState());
+        return helper.absolutePos(new BlockPos(2, y + 1, 2));
+    }
+
+    @GameTest
+    public void assemblyMovesTheStructureIntoItsPlot(GameTestHelper helper) {
+        try (ShipHost host = host(helper)) {
+            BlockPos core = raft(helper, 6);
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ShipRecord ship = result.ship();
+            helper.assertTrue(ship.blockCount() == 10, "10 blocks, got " + ship.blockCount());
+            ServerLevel level = helper.getLevel();
+            helper.assertTrue(level.getBlockState(core).isAir(), "the core left its place");
+            helper.assertTrue(level.getBlockState(core.below()).isAir(), "the raft left its place");
+            BlockPos anchor = ship.anchor();
+            helper.assertTrue(level.getBlockState(anchor).is(WorldEngineBlocks.shipCore()), "the core is in the plot");
+            helper.assertTrue(level.getBlockState(anchor.offset(-1, -1, -1)).is(Blocks.OAK_PLANKS),
+                    "the raft is in the plot");
+            ShipMotion m = ship.motion();
+            helper.assertTrue(m.x() == core.getX() && m.y() == core.getY() && m.z() == core.getZ(),
+                    "the ship's origin is where the core was: " + m);
+            host.tick();
+            ShipMass mass = ship.mass();
+            // Nine planks (600 kg/m³) and the core (no rule: 1,000 kg/m³).
+            helper.assertTrue(mass != null && Math.abs(mass.mass() - 6_400) < 1e-6, "6,400 kg, got " + mass);
+            helper.assertTrue(Math.abs(mass.cx() - 0.5) < 1e-9 && Math.abs(mass.cz() - 0.5) < 1e-9,
+                    "centred over the core, got " + mass);
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void assemblyLeavesTheGroundBehind(GameTestHelper helper) {
+        try (ShipHost host = host(helper)) {
+            for (int x = 0; x <= 4; x++) {
+                for (int z = 0; z <= 4; z++) {
+                    set(helper, x, 5, z, Blocks.DIRT.defaultBlockState());
+                }
+            }
+            BlockPos core = raft(helper, 6);
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok() && result.ship().blockCount() == 10,
+                    "the raft and core, not the dirt: " + (result.ok() ? result.ship().blockCount() : result.error()));
+            helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(2, 5, 2))).is(Blocks.DIRT),
+                    "the dirt stays");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aShipFallsOntoTheGroundAndComesToRest(GameTestHelper helper) {
+        try (ShipHost host = host(helper)) {
+            for (int x = 0; x <= 4; x++) {
+                for (int z = 0; z <= 4; z++) {
+                    set(helper, x, 2, z, Blocks.STONE.defaultBlockState());
+                }
+            }
+            BlockPos core = raft(helper, 8);
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            int id = result.ship().id();
+            for (int t = 0; t < 200; t++) {
+                host.tick();
+            }
+            ShipState state = host.latest(id);
+            // The raft's underside lands on the stone's top: the core one block higher.
+            double expected = helper.absolutePos(new BlockPos(0, 2, 0)).getY() + 2;
+            helper.assertTrue(state != null && Math.abs(state.motion().y() - expected) < 0.01,
+                    "rests at y = " + expected + ", got " + state);
+            helper.assertTrue(state.sleeping(), "asleep: " + state);
+            helper.assertTrue(Math.abs(result.ship().motion().y() - expected) < 0.01, "the record follows");
+            helper.assertTrue(host.sectionCount() > 0, "terrain was fed");
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void savedShipsComeBack(GameTestHelper helper) {
+        BlockPos core;
+        Ships saved;
+        ShipRecord ship;
+        try (ShipHost host = host(helper)) {
+            core = raft(helper, 6);
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ship = result.ship();
+            host.tick();
+            saved = host.ships();
+        }
+        // The registry survives a save: through NBT and back.
+        DynamicOps<Tag> ops = NbtOps.INSTANCE;
+        Tag tag = Ships.CODEC.encodeStart(ops, saved).getOrThrow();
+        Ships loaded = Ships.CODEC.parse(ops, tag).getOrThrow();
+        ShipRecord back = loaded.get(ship.id());
+        helper.assertTrue(back != null && back.plot() == ship.plot() && back.blockCount() == 10
+                && back.motion().equals(ship.motion()), "the ship is saved: " + tag);
+        // A new host, as after a restart, rebuilds it from its plot.
+        try (ShipHost restarted = ShipHost.reloadForTest(helper.getLevel(), loaded)) {
+            restarted.tick();
+            restarted.tick();
+            ShipState state = restarted.latest(ship.id());
+            helper.assertTrue(state != null, "the ship is back in the physics world");
+            helper.assertTrue(back.mass() != null && Math.abs(back.mass().mass() - 6_400) < 1e-6,
+                    "built from its plot: " + back.mass());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void removingAShipClearsItsPlot(GameTestHelper helper) {
+        try (ShipHost host = host(helper)) {
+            ShipAssembly.Result result = ShipAssembly.assemble(host, raft(helper, 6));
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ShipRecord ship = result.ship();
+            host.tick();
+            helper.assertTrue(host.remove(ship.id()), "removed");
+            helper.assertTrue(!host.remove(ship.id()), "only once");
+            helper.assertTrue(helper.getLevel().getBlockState(ship.anchor()).isAir(), "the plot is clear");
+            host.tick();
+            host.tick();
+            helper.assertTrue(host.latest(ship.id()) == null, "gone from the physics world");
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void massesComeFromTheDensityTable(GameTestHelper helper) {
+        helper.assertTrue(BlockMasses.mass(Blocks.STONE.defaultBlockState(), 1) == 2_500, "stone is rock");
+        helper.assertTrue(BlockMasses.mass(Blocks.OAK_PLANKS.defaultBlockState(), 1) == 600, "planks are wood");
+        helper.assertTrue(BlockMasses.mass(Blocks.GOLD_BLOCK.defaultBlockState(), 1) == 19_300, "gold is gold");
+        helper.assertTrue(BlockMasses.mass(Blocks.OAK_SLAB.defaultBlockState(), 0.5) == 300, "half a block weighs half");
+        helper.assertTrue(BlockMasses.mass(Blocks.TORCH.defaultBlockState(), 0) == 10, "a torch weighs a little");
+        helper.assertTrue(ShipAssembly.isShipBlock(Blocks.OAK_PLANKS.defaultBlockState()), "planks go in ships");
+        helper.assertTrue(!ShipAssembly.isShipBlock(Blocks.GRASS_BLOCK.defaultBlockState()), "grass stays put");
+        helper.assertTrue(!ShipAssembly.isShipBlock(Blocks.WATER.defaultBlockState()), "water stays put");
+        helper.succeed();
+    }
+}

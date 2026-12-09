@@ -1,6 +1,6 @@
-# Planning aid for M2b: prints the real Minecraft 26.3 and Fabric API around blocks, items, block entities, collision
-# shapes, chunk sections, datapack reloaders and creative tabs, and the vanilla data and asset formats ships need.
-# Not part of the build; deleted once the plan is written.
+# Planning aid for M2b: builds and GameTests draft code from tools/api-probe/overlay/ (copied over the checkout in
+# CI only) against the real Minecraft classpath, server and client GameTests included, as the planned CI `mod` job
+# will. Not part of the build; deleted once the plan is written.
 name: mc-api
 
 on:
@@ -11,7 +11,7 @@ on:
       - 'tools/api-probe/**'
 
 jobs:
-  discover:
+  probe:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,8 +19,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-
-      - name: Resolve the compile classpath
+      - name: Creative tab API (discovery)
         working-directory: mod
         run: |
           cat > /tmp/cp.gradle <<'EOT'
@@ -31,106 +30,39 @@ jobs:
             }
           }
           EOT
-          ./gradlew --quiet compileJava -x cargoBuild -x stageHostNative || true
-          ./gradlew --quiet --init-script /tmp/cp.gradle printCompileClasspath | grep '^CLASSPATH=' | sed 's/^CLASSPATH=//' > /tmp/cp.txt
-          tr ':' '\n' < /tmp/cp.txt | sed 's#.*/##' | grep -i -E 'minecraft|fabric' | sort | head -80
-
-      - name: Find the Minecraft jars
-        run: |
-          : > /tmp/mcjars.txt
+          ./gradlew --quiet --init-script /tmp/cp.gradle printCompileClasspath -x cargoBuild | grep '^CLASSPATH=' | sed 's/^CLASSPATH=//' > /tmp/cp.txt || true
           for jar in $(tr ':' '\n' < /tmp/cp.txt); do
-            if [ -f "$jar" ] && unzip -l "$jar" 2>/dev/null | grep -q 'net/minecraft/world/level/Level.class\|net/minecraft/client/Minecraft.class\|assets/minecraft/blockstates/stone.json'; then
-              echo "$jar" >> /tmp/mcjars.txt
-            fi
+            case "$jar" in *creative-tab*|*gametest-api*) for c in $(unzip -Z1 "$jar" | grep -E '^net/fabricmc/fabric/api/.*\.class$' | grep -v '\$[0-9]' | sed 's/\.class$//; s#/#.#g'); do
+                echo "::group::$c"; javap -cp "$(cat /tmp/cp.txt)" "$c" | head -40; echo "::endgroup::"; done ;; esac
           done
-          cat /tmp/mcjars.txt
-          tr '\n' ':' < /tmp/mcjars.txt > /tmp/mccp.txt
-          for jar in $(cat /tmp/mcjars.txt); do unzip -Z1 "$jar"; done | sort -u > /tmp/entries.txt
-          grep '^net/minecraft/.*\.class$' /tmp/entries.txt | sed 's/\.class$//' > /tmp/classes.txt
-          wc -l /tmp/classes.txt
-
-      - name: Vanilla files ships copy the format of
+      - name: Apply the draft overlay
+        run: cp -rv tools/api-probe/overlay/. . | sed 's#^.*overlay/##'
+      - name: Rust checks
+        working-directory: core
         run: |
-          for f in assets/minecraft/blockstates/lodestone.json assets/minecraft/models/block/lodestone.json \
-                   assets/minecraft/items/lodestone.json data/minecraft/loot_table/blocks/lodestone.json \
-                   data/minecraft/tags/block/mineable/shovel.json data/minecraft/tags/block/dirt.json \
-                   data/minecraft/tags/block/base_stone_overworld.json data/minecraft/tags/block/logs.json; do
-            for jar in $(cat /tmp/mcjars.txt); do
-              if unzip -Z1 "$jar" | grep -qx "$f"; then echo "::group::$f"; unzip -p "$jar" "$f"; echo; echo "::endgroup::"; fi
-            done
-          done
-          grep -E '^data/minecraft/tags/block/' /tmp/entries.txt | sed 's#data/minecraft/tags/block/##' | tr '\n' ' ' | head -c 6000; echo
-          grep -E 'lodestone' /tmp/entries.txt
-
-      - name: Fabric API classes (resource loading, item groups, ticks, lifecycle)
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+      - name: Virtual display and software rendering, for the client GameTest
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Build, unit-test and GameTest the draft (server)
+        working-directory: mod
+        timeout-minutes: 12
+        run: ./gradlew build --continue --stacktrace
+      - name: Client GameTest
+        working-directory: mod
+        timeout-minutes: 8
+        run: xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientGameTest --stacktrace
+      - name: Client GameTest screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-screenshots
+          path: mod/build/run/clientGameTest/screenshots/
+          if-no-files-found: warn
+      - name: Test reports and client log
+        if: always()
+        working-directory: mod
         run: |
-          for jar in $(tr ':' '\n' < /tmp/cp.txt); do
-            case "$jar" in *fabric*) unzip -Z1 "$jar" 2>/dev/null | grep -E '^net/fabricmc/fabric/api/(resource|itemgroup|event/lifecycle|object|registry|block|item)/.*\.class$' | grep -v '\$[0-9]' ;; esac
-          done | sort -u | head -200
-
-      - name: Fabric API signatures
-        run: |
-          CP=$(cat /tmp/cp.txt)
-          for c in \
-            net.fabricmc.fabric.api.resource.v1.ResourceLoader \
-            net.fabricmc.fabric.api.resource.ResourceManagerHelper \
-            net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener \
-            net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener \
-            net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents \
-            net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroupEntries \
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents \
-            net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents \
-            net.fabricmc.fabric.api.event.player.UseBlockCallback \
-            ; do
-            echo "::group::$c"
-            javap -cp "$CP" "$c" 2>&1 | head -60
-            echo "::endgroup::"
-          done
-
-      - name: Minecraft signatures
-        run: |
-          CP=$(cat /tmp/mccp.txt)
-          for c in \
-            'net.minecraft.world.level.block.state.BlockBehaviour$Properties' \
-            'net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase' \
-            net.minecraft.world.level.block.state.BlockBehaviour \
-            net.minecraft.world.level.block.Block \
-            net.minecraft.world.item.BlockItem \
-            'net.minecraft.world.item.Item$Properties' \
-            net.minecraft.world.item.CreativeModeTabs \
-            net.minecraft.world.level.block.entity.BlockEntity \
-            net.minecraft.world.level.storage.TagValueOutput \
-            net.minecraft.world.level.storage.TagValueInput \
-            net.minecraft.world.level.storage.ValueInput \
-            net.minecraft.world.level.storage.ValueOutput \
-            net.minecraft.util.ProblemReporter \
-            net.minecraft.world.phys.shapes.VoxelShape \
-            net.minecraft.world.phys.shapes.Shapes \
-            net.minecraft.world.level.chunk.LevelChunkSection \
-            net.minecraft.world.level.chunk.ChunkAccess \
-            net.minecraft.world.level.chunk.LevelChunk \
-            net.minecraft.server.level.ServerChunkCache \
-            net.minecraft.world.level.LevelHeightAccessor \
-            net.minecraft.world.InteractionResult \
-            net.minecraft.tags.TagKey \
-            net.minecraft.tags.BlockTags \
-            net.minecraft.server.packs.resources.ResourceManager \
-            net.minecraft.server.packs.resources.ResourceProvider \
-            net.minecraft.server.packs.resources.Resource \
-            net.minecraft.server.packs.resources.PreparableReloadListener \
-            net.minecraft.server.packs.resources.SimplePreparableReloadListener \
-            net.minecraft.world.level.saveddata.SavedData \
-            net.minecraft.world.level.saveddata.SavedDataType \
-            net.minecraft.world.level.storage.DimensionDataStorage \
-            net.minecraft.core.SectionPos \
-            net.minecraft.world.level.block.LiquidBlock \
-            net.minecraft.world.level.material.FluidState \
-            net.minecraft.world.level.Level \
-            net.minecraft.server.level.ServerLevel \
-            net.minecraft.commands.arguments.coordinates.BlockPosArgument \
-            net.minecraft.commands.arguments.coordinates.Vec3Argument \
-            ; do
-            echo "::group::$c"
-            javap -cp "$CP" "$c" 2>&1 | grep -v -E '^\s*$' | head -260
-            echo "::endgroup::"
-          done
+          find build/test-results -name '*.xml' -exec grep -l '<failure' {} \; | while read -r f; do echo "::group::$f"; grep -A15 '<failure' "$f" | head -60; echo "::endgroup::"; done
+          find . -name 'latest.log' -exec sh -c 'echo "::group::$1"; tail -120 "$1"; echo "::endgroup::"' _ {} \;
