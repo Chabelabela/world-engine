@@ -92,8 +92,8 @@ public class ShipGameTests {
             ShipAssembly.Result result = ShipAssembly.assemble(host, core);
             helper.assertTrue(result.ok() && result.ship().blockCount() == 10,
                     "the raft and core, not the dirt: " + (result.ok() ? result.ship().blockCount() : result.error()));
-            helper.assertTrue(helper.getLevel().getBlockState(helper.absolutePos(new BlockPos(2, 3, 2))).is(Blocks.DIRT),
-                    "the dirt stays");
+            BlockPos dirt = helper.absolutePos(new BlockPos(2, 3, 2));
+            helper.assertTrue(helper.getLevel().getBlockState(dirt).is(Blocks.DIRT), "the dirt stays");
         }
         helper.succeed();
     }
@@ -181,7 +181,7 @@ public class ShipGameTests {
         helper.assertTrue(BlockMasses.mass(Blocks.STONE.defaultBlockState(), 1) == 2_500, "stone is rock");
         helper.assertTrue(BlockMasses.mass(Blocks.OAK_PLANKS.defaultBlockState(), 1) == 600, "planks are wood");
         helper.assertTrue(BlockMasses.mass(Blocks.GOLD_BLOCK.defaultBlockState(), 1) == 19_300, "gold is gold");
-        helper.assertTrue(BlockMasses.mass(Blocks.OAK_SLAB.defaultBlockState(), 0.5) == 300, "half a block weighs half");
+        helper.assertTrue(BlockMasses.mass(Blocks.OAK_SLAB.defaultBlockState(), 0.5) == 300, "a slab weighs half");
         helper.assertTrue(BlockMasses.mass(Blocks.TORCH.defaultBlockState(), 0) == 10, "a torch weighs a little");
         helper.assertTrue(ShipAssembly.isShipBlock(Blocks.OAK_PLANKS.defaultBlockState()), "planks go in ships");
         helper.assertTrue(!ShipAssembly.isShipBlock(Blocks.GRASS_BLOCK.defaultBlockState()), "grass stays put");
