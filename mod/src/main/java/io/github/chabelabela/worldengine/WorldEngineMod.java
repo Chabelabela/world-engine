@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine;
 
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseBiomeSource;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
@@ -50,6 +51,8 @@ public final class WorldEngineMod implements ModInitializer {
         // message instead of an unknown generator type.
         Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("universe"), UniverseChunkGenerator.CODEC);
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("universe"), UniverseBiomeSource.CODEC);
+        // Blocks too, so a world with Ship Cores loads even without the core.
+        WorldEngineBlocks.register();
         BlockMasses.register();
 
         NativeCore loaded = loadCore();

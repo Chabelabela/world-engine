@@ -1,5 +1,6 @@
 {
   "generator.worldengine.universe": "World Engine",
   "biome.worldengine.barren": "Barren",
-  "biome.worldengine.void": "Void"
+  "biome.worldengine.void": "Void",
+  "block.worldengine.ship_core": "Ship Core"
 }
