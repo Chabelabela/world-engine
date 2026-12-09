@@ -20,10 +20,12 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -130,16 +132,27 @@ public class ShipGameTests {
             helper.assertTrue(state.sleeping(), "asleep: " + state);
             helper.assertTrue(Math.abs(result.ship().motion().y() - expected) < 0.01, "the record follows");
             helper.assertTrue(host.sectionCount() > 0, "terrain was fed");
-            for (int x = 0; x <= 4; x++) {
-                for (int z = 0; z <= 4; z++) {
-                    set(helper, x, 0, z, Blocks.AIR.defaultBlockState());
+            // Vanilla reports block changes only in ticking chunks, and a ship's own ticket takes effect a server tick
+            // later, after this test: make the test's chunks ticking now, as the seam mirror tests do.
+            ServerLevel level = helper.getLevel();
+            ChunkPos chunk = new ChunkPos(core.getX() >> 4, core.getZ() >> 4);
+            level.getChunkSource().addTicketWithRadius(TicketType.FORCED, chunk, 1);
+            level.getChunk(chunk.x(), chunk.z());
+            try {
+                for (int x = 0; x <= 4; x++) {
+                    for (int z = 0; z <= 4; z++) {
+                        set(helper, x, 0, z, Blocks.AIR.defaultBlockState());
+                    }
                 }
-            }
-            for (int t = 0; t < 40; t++) {
-                host.tick();
+                for (int t = 0; t < 40; t++) {
+                    host.tick();
+                }
+            } finally {
+                level.getChunkSource().removeTicketWithRadius(TicketType.FORCED, chunk, 1);
             }
             state = host.latest(id);
-            helper.assertTrue(state != null && state.motion().y() < expected - 1.5,
+            // It falls at least to the test area's shell, a block below the stone.
+            helper.assertTrue(state != null && state.motion().y() < expected - 0.9,
                     "it falls once the ground is gone: " + state);
             helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
         }
