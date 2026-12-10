@@ -23,6 +23,7 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 | [docs/superpowers/plans/2026-11-24-m2-overview.md](docs/superpowers/plans/2026-11-24-m2-overview.md) | Overview of M2, physics and ships: phases M2a–M2e, and the design decisions a Rapier probe measured |
 | [docs/superpowers/plans/2026-11-24-m2a-physics-core.md](docs/superpowers/plans/2026-11-24-m2a-physics-core.md) | Step-by-step plan for M2a: the physics core (`we-physics`, its C ABI, the Java bridge and the physics thread), done |
 | [docs/superpowers/plans/2026-12-09-m2b-ships-on-the-server.md](docs/superpowers/plans/2026-12-09-m2b-ships-on-the-server.md) | Step-by-step plan for M2b: the Ship Core, the shipyard, block densities, and ships that fall, rest and are saved, done |
+| [docs/superpowers/plans/2026-12-10-m2c-seeing-ships.md](docs/superpowers/plans/2026-12-10-m2c-seeing-ships.md) | Step-by-step plan for M2c: ships synced to the players near them, and drawn where they are, with block entities and the world's light |
 
 ## Building
 

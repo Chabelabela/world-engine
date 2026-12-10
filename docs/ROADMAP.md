@@ -284,6 +284,7 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - [M2 overview](superpowers/plans/2026-11-24-m2-overview.md): phases M2a–M2e and their order, and the design decisions a Rapier probe measured.
 - [M2a physics core](superpowers/plans/2026-11-24-m2a-physics-core.md): detailed, built and tested in CI first. Done.
 - [M2b ships on the server](superpowers/plans/2026-12-09-m2b-ships-on-the-server.md): detailed, built and GameTested in CI first. Done.
+- [M2c seeing ships](superpowers/plans/2026-12-10-m2c-seeing-ships.md): detailed, built and tested first, in a real client too, with and without Sodium.
 - `we-physics`: Rapier worlds on a worker thread at fixed 60 Hz. Colliders are built from blocks (merged boxes). Mass, center of mass and inertia come from a **block properties table** (datapack JSON with defaults per material, so modpacks can override it). **Core done in M2a** ([plan](superpowers/plans/2026-11-24-m2a-physics-core.md)): Rapier voxel colliders for ships and terrain, mass properties from per-block masses, forces at points, and a physics thread at 60 Hz. The block properties table comes with ships in M2b.
 - Ship assembly: a *Ship Core* block flood-fills the connected structure, which moves into a shipyard plot. Disassembly is optional. **Done in M2b** ([plan](superpowers/plans/2026-12-09-m2b-ships-on-the-server.md)): the Ship Core, the shipyard, the density table, and ships that fall, rest and are saved. They are drawn from M2c.
 - Ship rendering at the simulated transform through Minecraft's GPU API, including block entities. Players can interact with ship blocks, stand and walk on moving ships, and ships collide with terrain (colliders generated from nearby chunks on demand).
@@ -457,4 +458,4 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 9. ~~The owner runs M1's manual in-game checks (M0, M1d, M1e-1, M1e-2, M1f), then M2 (physics and ships) is planned.~~ Done: the checks passed on 2026-11-24, after a fix for structures generated off the faces. M2 is planned in five phases ([overview](superpowers/plans/2026-11-24-m2-overview.md)).
 10. ~~Execute the [M2a physics core plan](superpowers/plans/2026-11-24-m2a-physics-core.md).~~ Done (2026-12-08).
 11. ~~Execute the [M2b ships on the server plan](superpowers/plans/2026-12-09-m2b-ships-on-the-server.md).~~ Done (2026-12-09); its manual in-game checks (plan Task 9) are open.
-12. Plan and execute M2c: seeing ships.
+12. Execute the [M2c seeing ships plan](superpowers/plans/2026-12-10-m2c-seeing-ships.md).
