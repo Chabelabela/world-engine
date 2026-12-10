@@ -11,6 +11,7 @@ import io.github.chabelabela.worldengine.nativebridge.NativeLibraryLoader;
 import io.github.chabelabela.worldengine.planet.TerrainStamp;
 import io.github.chabelabela.worldengine.ship.BlockMasses;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import java.nio.file.Path;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -54,6 +55,8 @@ public final class WorldEngineMod implements ModInitializer {
         // Blocks too, so a world with Ship Cores loads even without the core.
         WorldEngineBlocks.register();
         BlockMasses.register();
+        // Ship payloads too, so clients and servers agree on them whether or not either has the core.
+        ShipPayloads.register();
 
         NativeCore loaded = loadCore();
         core = loaded;

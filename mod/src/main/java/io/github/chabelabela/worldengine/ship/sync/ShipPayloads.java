@@ -1,0 +1,300 @@
+package io.github.chabelabela.worldengine.ship.sync;
+
+import io.github.chabelabela.worldengine.WorldEngineMod;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import java.util.ArrayList;
+import java.util.List;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.util.Mth;
+import net.minecraft.util.SimpleBitStorage;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * What the server tells clients about ships (ADR 0001, option B), and the one thing a client asks back. A player who
+ * comes within sight of a ship gets {@link Start} and its blocks in {@link Sections} parts; then {@link Edits} as its
+ * blocks change, {@link Poses} while it moves, and {@link Forget} when it leaves their sight. A client whose copy's
+ * {@link ShipHash} doesn't match asks for it again with {@link Resync}.
+ */
+public final class ShipPayloads {
+    private ShipPayloads() {
+    }
+
+    /** Registers the payloads with Fabric. Call once, from the mod initializer. */
+    public static void register() {
+        PayloadTypeRegistry.clientboundPlay().register(Start.TYPE, Start.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Sections.TYPE, Sections.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Edits.TYPE, Edits.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Poses.TYPE, Poses.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Forget.TYPE, Forget.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
+    }
+
+    /**
+     * A ship's blocks follow in {@code sections} sections, which make up {@code hash}. {@code anchor} is the plot block
+     * that is its (0, 0, 0); {@code min} and {@code max} bound its blocks in its frame.
+     */
+    public record Start(int id, BlockPos anchor, int[] min, int[] max, int sections, long hash)
+            implements CustomPacketPayload {
+        public static final Type<Start> TYPE = new Type<>(WorldEngineMod.id("ship_start"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Start> CODEC = CustomPacketPayload.codec(
+                Start::write, Start::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeBlockPos(anchor);
+            for (int i = 0; i < 3; i++) {
+                buf.writeVarInt(min[i]);
+                buf.writeVarInt(max[i]);
+            }
+            buf.writeVarInt(sections);
+            buf.writeLong(hash);
+        }
+
+        private static Start read(RegistryFriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            BlockPos anchor = buf.readBlockPos();
+            int[] min = new int[3];
+            int[] max = new int[3];
+            for (int i = 0; i < 3; i++) {
+                min[i] = buf.readVarInt();
+                max[i] = buf.readVarInt();
+            }
+            return new Start(id, anchor, min, max, buf.readVarInt(), buf.readLong());
+        }
+
+        @Override
+        public Type<Start> type() {
+            return TYPE;
+        }
+    }
+
+    /** One section of a ship: its blocks, and its block entities by index in the section. */
+    public record Section(long key, BlockState[] states, List<BlockEntityTag> blockEntities) {
+        /** Palette of state ids, then each block's palette index packed as a chunk section packs them. */
+        void write(RegistryFriendlyByteBuf buf) {
+            buf.writeLong(key);
+            Int2IntOpenHashMap index = new Int2IntOpenHashMap();
+            IntArrayList palette = new IntArrayList();
+            int[] ids = new int[ShipCells.SECTION_BLOCKS];
+            for (int i = 0; i < ids.length; i++) {
+                int id = Block.getId(states[i]);
+                ids[i] = id;
+                if (!index.containsKey(id)) {
+                    index.put(id, palette.size());
+                    palette.add(id);
+                }
+            }
+            buf.writeVarIntArray(palette.toIntArray());
+            if (palette.size() > 1) {
+                int bits = Mth.ceillog2(palette.size());
+                SimpleBitStorage packed = new SimpleBitStorage(bits, ids.length);
+                for (int i = 0; i < ids.length; i++) {
+                    packed.set(i, index.get(ids[i]));
+                }
+                buf.writeLongArray(packed.getRaw());
+            }
+            buf.writeVarInt(blockEntities.size());
+            for (BlockEntityTag be : blockEntities) {
+                buf.writeShort(be.index());
+                ByteBufCodecs.TRUSTED_COMPOUND_TAG.encode(buf, be.tag());
+            }
+        }
+
+        static Section read(RegistryFriendlyByteBuf buf) {
+            long key = buf.readLong();
+            int[] palette = buf.readVarIntArray(ShipCells.SECTION_BLOCKS);
+            if (palette.length == 0) {
+                throw new IllegalArgumentException("A ship section with an empty palette");
+            }
+            BlockState[] states = new BlockState[ShipCells.SECTION_BLOCKS];
+            if (palette.length == 1) {
+                java.util.Arrays.fill(states, Block.stateById(palette[0]));
+            } else {
+                int bits = Mth.ceillog2(palette.length);
+                SimpleBitStorage packed = new SimpleBitStorage(bits, ShipCells.SECTION_BLOCKS, buf.readLongArray());
+                BlockState[] byIndex = new BlockState[palette.length];
+                for (int i = 0; i < palette.length; i++) {
+                    byIndex[i] = Block.stateById(palette[i]);
+                }
+                for (int i = 0; i < states.length; i++) {
+                    int p = packed.get(i);
+                    if (p >= byIndex.length) {
+                        throw new IllegalArgumentException("A ship section's block points past its palette");
+                    }
+                    states[i] = byIndex[p];
+                }
+            }
+            int count = buf.readVarInt();
+            List<BlockEntityTag> blockEntities = new ArrayList<>(Math.min(count, ShipCells.SECTION_BLOCKS));
+            for (int i = 0; i < count; i++) {
+                int index = buf.readShort() & (ShipCells.SECTION_BLOCKS - 1);
+                blockEntities.add(new BlockEntityTag(index, ByteBufCodecs.TRUSTED_COMPOUND_TAG.decode(buf)));
+            }
+            return new Section(key, states, blockEntities);
+        }
+
+        /** About how many bytes {@link #write} takes, to split a ship's sections into parts. */
+        int estimatedSize() {
+            return 4096 / 2 + 64 + 1024 * blockEntities.size();
+        }
+    }
+
+    /** A block entity's client update tag, at {@code index} in its section. */
+    public record BlockEntityTag(int index, CompoundTag tag) {
+    }
+
+    /** Some of the sections a {@link Start} announced. */
+    public record Sections(int id, List<Section> sections) implements CustomPacketPayload {
+        public static final Type<Sections> TYPE = new Type<>(WorldEngineMod.id("ship_sections"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Sections> CODEC = CustomPacketPayload.codec(
+                Sections::write, Sections::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeVarInt(sections.size());
+            for (Section section : sections) {
+                section.write(buf);
+            }
+        }
+
+        private static Sections read(RegistryFriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            int count = buf.readVarInt();
+            List<Section> sections = new ArrayList<>(Math.min(count, 4096));
+            for (int i = 0; i < count; i++) {
+                sections.add(Section.read(buf));
+            }
+            return new Sections(id, sections);
+        }
+
+        @Override
+        public Type<Sections> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Blocks of a ship that changed, by {@link ShipCells}-packed position in its frame, with their new state and, for
+     * those with a block entity, its update tag (null for none); then the copy's hash after them.
+     */
+    public record Edits(int id, long[] positions, BlockState[] states, CompoundTag[] tags, long hash)
+            implements CustomPacketPayload {
+        public static final Type<Edits> TYPE = new Type<>(WorldEngineMod.id("ship_edits"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Edits> CODEC = CustomPacketPayload.codec(
+                Edits::write, Edits::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeVarInt(positions.length);
+            for (int i = 0; i < positions.length; i++) {
+                buf.writeLong(positions[i]);
+                buf.writeVarInt(Block.getId(states[i]));
+                buf.writeBoolean(tags[i] != null);
+                if (tags[i] != null) {
+                    ByteBufCodecs.TRUSTED_COMPOUND_TAG.encode(buf, tags[i]);
+                }
+            }
+            buf.writeLong(hash);
+        }
+
+        private static Edits read(RegistryFriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            int count = buf.readVarInt();
+            if (count < 0 || count > 1 << 20) {
+                throw new IllegalArgumentException("Too many ship edits: " + count);
+            }
+            long[] positions = new long[count];
+            BlockState[] states = new BlockState[count];
+            CompoundTag[] tags = new CompoundTag[count];
+            for (int i = 0; i < count; i++) {
+                positions[i] = buf.readLong();
+                states[i] = Block.stateById(buf.readVarInt());
+                tags[i] = buf.readBoolean() ? ByteBufCodecs.TRUSTED_COMPOUND_TAG.decode(buf) : null;
+            }
+            return new Edits(id, positions, states, tags, buf.readLong());
+        }
+
+        @Override
+        public Type<Edits> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Where ships are at server tick {@code tick}: for ship {@code ids[i]}, its anchor block's corner at
+     * {@code positions[3i..3i+2]} and its rotation packed by {@link PoseCodec}. Only ships that moved are in it.
+     */
+    public record Poses(long tick, int[] ids, double[] positions, long[] rotations) implements CustomPacketPayload {
+        public static final Type<Poses> TYPE = new Type<>(WorldEngineMod.id("ship_poses"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Poses> CODEC = CustomPacketPayload.codec(
+                Poses::write, Poses::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarLong(tick);
+            buf.writeVarInt(ids.length);
+            for (int i = 0; i < ids.length; i++) {
+                buf.writeVarInt(ids[i]);
+                buf.writeDouble(positions[3 * i]);
+                buf.writeDouble(positions[3 * i + 1]);
+                buf.writeDouble(positions[3 * i + 2]);
+                buf.writeLong(rotations[i]);
+            }
+        }
+
+        private static Poses read(RegistryFriendlyByteBuf buf) {
+            long tick = buf.readVarLong();
+            int count = buf.readVarInt();
+            if (count < 0 || count > 1 << 16) {
+                throw new IllegalArgumentException("Too many ship poses: " + count);
+            }
+            int[] ids = new int[count];
+            double[] positions = new double[3 * count];
+            long[] rotations = new long[count];
+            for (int i = 0; i < count; i++) {
+                ids[i] = buf.readVarInt();
+                positions[3 * i] = buf.readDouble();
+                positions[3 * i + 1] = buf.readDouble();
+                positions[3 * i + 2] = buf.readDouble();
+                rotations[i] = buf.readLong();
+            }
+            return new Poses(tick, ids, positions, rotations);
+        }
+
+        @Override
+        public Type<Poses> type() {
+            return TYPE;
+        }
+    }
+
+    /** The ship left this player's sight, or is gone: drop its copy. */
+    public record Forget(int id) implements CustomPacketPayload {
+        public static final Type<Forget> TYPE = new Type<>(WorldEngineMod.id("ship_forget"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Forget> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeVarInt(p.id), buf -> new Forget(buf.readVarInt()));
+
+        @Override
+        public Type<Forget> type() {
+            return TYPE;
+        }
+    }
+
+    /** Client to server: this ship's copy doesn't match its hash; send it all again. */
+    public record Resync(int id) implements CustomPacketPayload {
+        public static final Type<Resync> TYPE = new Type<>(WorldEngineMod.id("ship_resync"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Resync> CODEC = CustomPacketPayload.codec(
+                (p, buf) -> buf.writeVarInt(p.id), buf -> new Resync(buf.readVarInt()));
+
+        @Override
+        public Type<Resync> type() {
+            return TYPE;
+        }
+    }
+}
