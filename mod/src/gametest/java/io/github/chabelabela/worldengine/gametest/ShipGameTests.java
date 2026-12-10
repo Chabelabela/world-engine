@@ -20,12 +20,10 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.TicketType;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -111,33 +109,30 @@ public class ShipGameTests {
 
     @GameTest
     public void aShipFallsOntoTheGroundAndComesToRest(GameTestHelper helper) {
-        try (ShipHost host = host(helper)) {
-            for (int x = 0; x <= 4; x++) {
-                for (int z = 0; z <= 4; z++) {
-                    set(helper, x, 0, z, Blocks.STONE.defaultBlockState());
-                }
+        ShipHost host = host(helper);
+        for (int x = 0; x <= 4; x++) {
+            for (int z = 0; z <= 4; z++) {
+                set(helper, x, 0, z, Blocks.STONE.defaultBlockState());
             }
-            BlockPos core = raft(helper, 5);
-            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
-            helper.assertTrue(result.ok(), "assembled: " + result.error());
-            int id = result.ship().id();
-            for (int t = 0; t < 200; t++) {
-                host.tick();
-            }
-            ShipState state = host.latest(id);
-            // The raft lands on the stone (its top at y = 1), so the core sits at y = 2.
-            double expected = helper.absolutePos(new BlockPos(0, 2, 0)).getY();
-            helper.assertTrue(state != null && Math.abs(state.motion().y() - expected) < 0.01,
-                    "rests at y = " + expected + ", got " + state);
-            helper.assertTrue(state.sleeping(), "asleep: " + state);
-            helper.assertTrue(Math.abs(result.ship().motion().y() - expected) < 0.01, "the record follows");
-            helper.assertTrue(host.sectionCount() > 0, "terrain was fed");
-            // Vanilla reports block changes only in ticking chunks, and a ship's own ticket takes effect a server tick
-            // later, after this test: make the test's chunks ticking now, as the seam mirror tests do.
-            ServerLevel level = helper.getLevel();
-            ChunkPos chunk = new ChunkPos(core.getX() >> 4, core.getZ() >> 4);
-            level.getChunkSource().addTicketWithRadius(TicketType.FORCED, chunk, 1);
-            level.getChunk(chunk.x(), chunk.z());
+        }
+        BlockPos core = raft(helper, 5);
+        ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+        helper.assertTrue(result.ok(), "assembled: " + result.error());
+        int id = result.ship().id();
+        for (int t = 0; t < 200; t++) {
+            host.tick();
+        }
+        ShipState state = host.latest(id);
+        // The raft lands on the stone (its top at y = 1), so the core sits at y = 2.
+        double expected = helper.absolutePos(new BlockPos(0, 2, 0)).getY();
+        helper.assertTrue(state != null && Math.abs(state.motion().y() - expected) < 0.01,
+                "rests at y = " + expected + ", got " + state);
+        helper.assertTrue(state.sleeping(), "asleep: " + state);
+        helper.assertTrue(Math.abs(result.ship().motion().y() - expected) < 0.01, "the record follows");
+        helper.assertTrue(host.sectionCount() > 0, "terrain was fed");
+        // Vanilla reports block changes only in ticking chunks: the ship's own ticket makes the chunks it needs
+        // ticking from the next server tick.
+        helper.runAfterDelay(3, () -> {
             try {
                 for (int x = 0; x <= 4; x++) {
                     for (int z = 0; z <= 4; z++) {
@@ -147,16 +142,16 @@ public class ShipGameTests {
                 for (int t = 0; t < 40; t++) {
                     host.tick();
                 }
+                ShipState fallen = host.latest(id);
+                // It falls at least to the test area's shell, a block below the stone.
+                helper.assertTrue(fallen != null && fallen.motion().y() < expected - 0.9,
+                        "it falls once the ground is gone: " + fallen);
+                helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
             } finally {
-                level.getChunkSource().removeTicketWithRadius(TicketType.FORCED, chunk, 1);
+                host.close();
             }
-            state = host.latest(id);
-            // It falls at least to the test area's shell, a block below the stone.
-            helper.assertTrue(state != null && state.motion().y() < expected - 0.9,
-                    "it falls once the ground is gone: " + state);
-            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
-        }
-        helper.succeed();
+            helper.succeed();
+        });
     }
 
     @GameTest

@@ -1,0 +1,495 @@
+package io.github.chabelabela.worldengine.ship.sync;
+
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.ShipGeometry;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.Ships;
+import io.github.chabelabela.worldengine.ship.Shipyard;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Keeps every player near a ship supplied with a copy of its blocks and with where it is (ADR 0001, option B), however
+ * far they are from its plot. Run by the level's {@code ShipHost}, on the server thread:
+ * <ul>
+ *   <li>Every {@link #TRACK_TICKS} ticks, and the tick after a ship is added, a player who has come within their view
+ *       distance of a ship gets {@link ShipPayloads.Start}, the ship's blocks in {@link ShipPayloads.Sections} parts of
+ *       about {@link #PART_BYTES}, and its pose; one who has gone {@link #HYSTERESIS} blocks beyond it gets
+ *       {@link ShipPayloads.Forget}.
+ *   <li>The server keeps its own {@link ShipCopy} of each ship someone sees. Block changes in its plot (every change
+ *       sent to clients passes through {@link #onBlockUpdated}) are compared with it once a tick, and what changed goes
+ *       out as {@link ShipPayloads.Edits}, with the block entities' update tags. Its plot chunks are kept loaded and
+ *       ticking meanwhile, so its blocks work and their changes are seen.
+ *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player.
+ * </ul>
+ * A ship's box is fixed when it is assembled: changes outside it are not sent.
+ */
+public final class ShipSync {
+    /** How often who sees which ship is checked. */
+    public static final int TRACK_TICKS = 10;
+    /** A player stops seeing a ship this many blocks beyond their view distance. */
+    public static final double HYSTERESIS = 16;
+    /** Sections go out in parts of about this many bytes. */
+    public static final int PART_BYTES = 256 * 1024;
+    /** A player gets a ship again on request at most this often. */
+    public static final int RESYNC_TICKS = 40;
+    /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
+    static final int TICKET_REFRESH_TICKS = 20;
+
+    /** Who can see ships: a player, or a GameTest's stand-in. */
+    public interface Viewer {
+        UUID id();
+
+        /** Where the viewer is, in the host's level. */
+        Vec3 position();
+
+        /** How far, in blocks, the viewer sees ships. */
+        double viewDistance();
+
+        void send(CustomPacketPayload payload);
+    }
+
+    /**
+     * The players in {@code level} whose client has World Engine, each seeing ships as far as they see chunks: their
+     * view distance, capped by the server's, as chunks are sent.
+     */
+    public static Collection<Viewer> players(ServerLevel level) {
+        int serverChunks = level.getServer().getPlayerList().getViewDistance();
+        List<Viewer> players = new ArrayList<>();
+        for (ServerPlayer player : level.players()) {
+            if (ServerPlayNetworking.canSend(player, ShipPayloads.Start.TYPE)) {
+                players.add(new PlayerViewer(player,
+                        16.0 * Mth.clamp(player.requestedViewDistance(), 2, Math.max(2, serverChunks))));
+            }
+        }
+        return players;
+    }
+
+    private record PlayerViewer(ServerPlayer player, double viewDistance) implements Viewer {
+        @Override
+        public UUID id() {
+            return player.getUUID();
+        }
+
+        @Override
+        public Vec3 position() {
+            return player.position();
+        }
+
+        @Override
+        public void send(CustomPacketPayload payload) {
+            if (!player.hasDisconnected()) {
+                ServerPlayNetworking.send(player, payload);
+            }
+        }
+    }
+
+    /** A ship someone sees: the server's copy of it, who sees it, and what is still to send. */
+    private static final class Watched {
+        final ShipRecord ship;
+        final ShipCopy copy;
+        final Set<UUID> viewers = new HashSet<>();
+        final LongLinkedOpenHashSet dirty = new LongLinkedOpenHashSet();
+        ShipMotion sent;
+
+        Watched(ShipRecord ship, ShipCopy copy) {
+            this.ship = ship;
+            this.copy = copy;
+            this.sent = ship.motion();
+        }
+    }
+
+    private final ServerLevel level;
+    private final Ships ships;
+    private final Supplier<Collection<Viewer>> viewers;
+    private final TicketType ticket;
+    private final Int2ObjectMap<Watched> watched = new Int2ObjectOpenHashMap<>();
+    private final Int2ObjectMap<Watched> watchedByPlot = new Int2ObjectOpenHashMap<>();
+    private final Map<UUID, Viewer> known = new HashMap<>();
+    private final Map<UUID, Long> lastResync = new HashMap<>();
+    private long ticks;
+    private boolean trackNext;
+
+    /**
+     * Syncs {@code ships}, whose plots are in {@code level}, to {@code viewers} (asked every {@link #TRACK_TICKS}
+     * ticks). {@code ticket} keeps seen ships' plot chunks loaded and ticking; null for none.
+     */
+    public ShipSync(ServerLevel level, Ships ships, Supplier<Collection<Viewer>> viewers, TicketType ticket) {
+        this.level = level;
+        this.ships = ships;
+        this.viewers = viewers;
+        this.ticket = ticket;
+    }
+
+    /** A block in the level changed: if it is part of a ship someone sees, it is compared next tick. */
+    public void onBlockUpdated(BlockPos pos) {
+        int plot = Shipyard.plotAt(pos.getX(), pos.getZ());
+        if (plot < 0) {
+            return;
+        }
+        Watched w = watchedByPlot.get(plot);
+        if (w == null) {
+            return;
+        }
+        BlockPos anchor = w.ship.anchor();
+        int x = pos.getX() - anchor.getX();
+        int y = pos.getY() - anchor.getY();
+        int z = pos.getZ() - anchor.getZ();
+        int[] min = w.ship.min();
+        int[] max = w.ship.max();
+        if (x >= min[0] && y >= min[1] && z >= min[2] && x <= max[0] && y <= max[1] && z <= max[2]) {
+            w.dirty.add(ShipCells.pack(x, y, z));
+        }
+    }
+
+    /** A ship was added: who sees it is checked next tick rather than up to {@link #TRACK_TICKS} later. */
+    public void added() {
+        trackNext = true;
+    }
+
+    /** Ship {@code id} is gone: everyone who saw it forgets it. */
+    public void removed(int id) {
+        Watched w = watched.remove(id);
+        if (w == null) {
+            return;
+        }
+        watchedByPlot.remove(w.ship.plot());
+        for (UUID viewer : w.viewers) {
+            Viewer v = known.get(viewer);
+            if (v != null) {
+                v.send(new ShipPayloads.Forget(id));
+            }
+        }
+    }
+
+    /**
+     * {@code viewer}'s client asks for ship {@code id} again, its copy having gone wrong: it gets the ship afresh, read
+     * from the plot, at most once every {@link #RESYNC_TICKS} ticks. If the server's own copy had gone wrong too, every
+     * other viewer of the ship gets it afresh as well.
+     */
+    public void resync(UUID viewer, int id) {
+        Watched w = watched.get(id);
+        Viewer v = known.get(viewer);
+        if (w == null || v == null || !w.viewers.contains(viewer)) {
+            return;
+        }
+        Long last = lastResync.get(viewer);
+        if (last != null && ticks - last < RESYNC_TICKS) {
+            return;
+        }
+        lastResync.put(viewer, ticks);
+        flush(w);
+        Watched fresh = new Watched(w.ship, read(w.ship));
+        fresh.viewers.addAll(w.viewers);
+        fresh.sent = w.sent;
+        watched.put(id, fresh);
+        watchedByPlot.put(w.ship.plot(), fresh);
+        boolean everyone = fresh.copy.hash() != w.copy.hash();
+        for (UUID other : fresh.viewers) {
+            Viewer o = known.get(other);
+            if (o != null && (everyone || other.equals(viewer))) {
+                sendShip(o, fresh);
+            }
+        }
+    }
+
+    /** One server tick, after the ships' motions were taken from the physics thread. */
+    public void tick() {
+        ticks++;
+        if (trackNext || ticks % TRACK_TICKS == 1) {
+            trackNext = false;
+            track();
+        }
+        for (Watched w : watched.values()) {
+            flush(w);
+        }
+        sendPoses();
+        if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
+            for (Watched w : watched.values()) {
+                keepPlotLoaded(w.ship);
+            }
+        }
+    }
+
+    /** The ids of the ships {@code viewer} has been sent and not told to forget. */
+    public Set<Integer> seenBy(UUID viewer) {
+        Set<Integer> seen = new HashSet<>();
+        for (Watched w : watched.values()) {
+            if (w.viewers.contains(viewer)) {
+                seen.add(w.ship.id());
+            }
+        }
+        return seen;
+    }
+
+    /** The server's copy of ship {@code id}, or null if no one sees it. */
+    public ShipCopy copyOf(int id) {
+        Watched w = watched.get(id);
+        return w == null ? null : w.copy;
+    }
+
+    /** Checks who sees which ship; see the class documentation. */
+    private void track() {
+        known.clear();
+        for (Viewer v : viewers.get()) {
+            known.put(v.id(), v);
+        }
+        lastResync.keySet().retainAll(known.keySet());
+        for (Watched w : List.copyOf(watched.values())) {
+            if (ships.get(w.ship.id()) != w.ship) {
+                removed(w.ship.id());
+            }
+        }
+        for (ShipRecord ship : ships.all()) {
+            Watched w = watched.get(ship.id());
+            if (w != null) {
+                w.viewers.retainAll(known.keySet());
+            }
+            double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), 0);
+            for (Viewer v : known.values()) {
+                double d = distance(box, v.position());
+                boolean sees = w != null && w.viewers.contains(v.id());
+                if (!sees && d <= v.viewDistance()) {
+                    if (w == null) {
+                        w = new Watched(ship, read(ship));
+                        watched.put(ship.id(), w);
+                        watchedByPlot.put(ship.plot(), w);
+                        if (ticket != null) {
+                            keepPlotLoaded(ship);
+                        }
+                    }
+                    w.viewers.add(v.id());
+                    sendShip(v, w);
+                } else if (sees && d > v.viewDistance() + HYSTERESIS) {
+                    w.viewers.remove(v.id());
+                    v.send(new ShipPayloads.Forget(ship.id()));
+                }
+            }
+            if (w != null && w.viewers.isEmpty()) {
+                watched.remove(ship.id());
+                watchedByPlot.remove(ship.plot());
+            }
+        }
+    }
+
+    /** The distance from {@code p} to {@code box} (min x, y, z, max x, y, z); 0 inside. */
+    static double distance(double[] box, Vec3 p) {
+        double dx = Math.max(0, Math.max(box[0] - p.x, p.x - box[3]));
+        double dy = Math.max(0, Math.max(box[1] - p.y, p.y - box[4]));
+        double dz = Math.max(0, Math.max(box[2] - p.z, p.z - box[5]));
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /** Sends {@code w}'s copy to {@code v}: a start, its sections in parts, and where it was last sent to be. */
+    private void sendShip(Viewer v, Watched w) {
+        ShipRecord ship = w.ship;
+        Long2ObjectMap<List<ShipPayloads.BlockEntityTag>> tags = new Long2ObjectOpenHashMap<>();
+        for (var be : w.copy.blockEntities().long2ObjectEntrySet()) {
+            long pos = be.getLongKey();
+            int x = ShipCells.x(pos);
+            int y = ShipCells.y(pos);
+            int z = ShipCells.z(pos);
+            tags.computeIfAbsent(ShipCells.sectionOf(x, y, z), k -> new ArrayList<>())
+                    .add(new ShipPayloads.BlockEntityTag(ShipCells.indexIn(x, y, z), be.getValue()));
+        }
+        var all = w.copy.sections();
+        v.send(new ShipPayloads.Start(ship.id(), ship.anchor(), ship.min(), ship.max(), all.size(), w.copy.hash()));
+        List<ShipPayloads.Section> part = new ArrayList<>();
+        int bytes = 0;
+        for (var entry : all.long2ObjectEntrySet()) {
+            long key = entry.getLongKey();
+            ShipPayloads.Section section = new ShipPayloads.Section(key, entry.getValue(),
+                    tags.getOrDefault(key, List.of()));
+            if (!part.isEmpty() && bytes + section.estimatedSize() > PART_BYTES) {
+                v.send(new ShipPayloads.Sections(ship.id(), List.copyOf(part)));
+                part.clear();
+                bytes = 0;
+            }
+            part.add(section);
+            bytes += section.estimatedSize();
+        }
+        if (!part.isEmpty()) {
+            v.send(new ShipPayloads.Sections(ship.id(), List.copyOf(part)));
+        }
+        v.send(posesOf(List.of(w), true));
+    }
+
+    /** Reads {@code ship}'s blocks and block entities from its plot, loading its chunks if needed. */
+    private ShipCopy read(ShipRecord ship) {
+        ShipCopy copy = new ShipCopy();
+        BlockPos anchor = ship.anchor();
+        int[] min = ship.min();
+        int[] max = ship.max();
+        int x0 = anchor.getX() + min[0];
+        int y0 = Math.max(anchor.getY() + min[1], level.getMinY());
+        int z0 = anchor.getZ() + min[2];
+        int x1 = anchor.getX() + max[0];
+        int y1 = Math.min(anchor.getY() + max[1], level.getMaxY());
+        int z1 = anchor.getZ() + max[2];
+        for (int cx = x0 >> 4; cx <= x1 >> 4; cx++) {
+            for (int cz = z0 >> 4; cz <= z1 >> 4; cz++) {
+                LevelChunk chunk = level.getChunk(cx, cz);
+                for (int sy = y0 >> 4; sy <= y1 >> 4; sy++) {
+                    LevelChunkSection section = chunk.getSection(level.getSectionIndexFromSectionY(sy));
+                    if (section.hasOnlyAir()) {
+                        continue;
+                    }
+                    for (int y = Math.max(y0, sy << 4); y <= Math.min(y1, (sy << 4) + 15); y++) {
+                        for (int z = Math.max(z0, cz << 4); z <= Math.min(z1, (cz << 4) + 15); z++) {
+                            for (int x = Math.max(x0, cx << 4); x <= Math.min(x1, (cx << 4) + 15); x++) {
+                                BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
+                                if (!state.isAir()) {
+                                    copy.set(x - anchor.getX(), y - anchor.getY(), z - anchor.getZ(), state);
+                                }
+                            }
+                        }
+                    }
+                }
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    BlockPos p = be.getBlockPos();
+                    if (p.getX() >= x0 && p.getX() <= x1 && p.getY() >= y0 && p.getY() <= y1 && p.getZ() >= z0
+                            && p.getZ() <= z1) {
+                        copy.setBlockEntity(p.getX() - anchor.getX(), p.getY() - anchor.getY(),
+                                p.getZ() - anchor.getZ(), be.getUpdateTag(level.registryAccess()));
+                    }
+                }
+            }
+        }
+        return copy;
+    }
+
+    /** Sends what changed in {@code w}'s plot since last tick to everyone who sees it. */
+    private void flush(Watched w) {
+        if (w.dirty.isEmpty()) {
+            return;
+        }
+        BlockPos anchor = w.ship.anchor();
+        List<Long> positions = new ArrayList<>();
+        List<BlockState> states = new ArrayList<>();
+        List<CompoundTag> tags = new ArrayList<>();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (long cell : w.dirty) {
+            int x = ShipCells.x(cell);
+            int y = ShipCells.y(cell);
+            int z = ShipCells.z(cell);
+            pos.set(anchor.getX() + x, anchor.getY() + y, anchor.getZ() + z);
+            BlockState state = level.getBlockState(pos);
+            BlockEntity be = level.getBlockEntity(pos);
+            CompoundTag tag = be == null ? null : be.getUpdateTag(level.registryAccess());
+            boolean changed = w.copy.set(x, y, z, state);
+            changed |= w.copy.setBlockEntity(x, y, z, tag);
+            if (changed) {
+                positions.add(cell);
+                states.add(state);
+                tags.add(tag);
+            }
+        }
+        w.dirty.clear();
+        if (positions.isEmpty()) {
+            return;
+        }
+        ShipPayloads.Edits edits = new ShipPayloads.Edits(w.ship.id(),
+                positions.stream().mapToLong(Long::longValue).toArray(), states.toArray(BlockState[]::new),
+                tags.toArray(CompoundTag[]::new), w.copy.hash());
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(edits);
+            }
+        }
+    }
+
+    /** Sends each viewer the poses of the ships they see that moved since they were last sent. */
+    private void sendPoses() {
+        List<Watched> moved = new ArrayList<>();
+        for (Watched w : watched.values()) {
+            if (!samePose(w.sent, w.ship.motion())) {
+                moved.add(w);
+            }
+        }
+        if (moved.isEmpty()) {
+            return;
+        }
+        for (Viewer v : known.values()) {
+            List<Watched> mine = new ArrayList<>();
+            for (Watched w : moved) {
+                if (w.viewers.contains(v.id())) {
+                    mine.add(w);
+                }
+            }
+            if (!mine.isEmpty()) {
+                v.send(posesOf(mine, false));
+            }
+        }
+        for (Watched w : moved) {
+            w.sent = w.ship.motion();
+        }
+    }
+
+    private static boolean samePose(ShipMotion a, ShipMotion b) {
+        return a.x() == b.x() && a.y() == b.y() && a.z() == b.z() && a.qx() == b.qx() && a.qy() == b.qy()
+                && a.qz() == b.qz() && a.qw() == b.qw();
+    }
+
+    /**
+     * The poses of {@code ships}: where they are this tick or, with {@code lastSent}, where they were last sent to be,
+     * as of the tick before, so this tick's poses still count.
+     */
+    private ShipPayloads.Poses posesOf(List<Watched> ships, boolean lastSent) {
+        int n = ships.size();
+        int[] ids = new int[n];
+        double[] positions = new double[3 * n];
+        long[] rotations = new long[n];
+        for (int i = 0; i < n; i++) {
+            Watched w = ships.get(i);
+            ShipMotion m = lastSent ? w.sent : w.ship.motion();
+            ids[i] = w.ship.id();
+            positions[3 * i] = m.x();
+            positions[3 * i + 1] = m.y();
+            positions[3 * i + 2] = m.z();
+            rotations[i] = PoseCodec.pack(m.qx(), m.qy(), m.qz(), m.qw());
+        }
+        return new ShipPayloads.Poses(lastSent ? ticks - 1 : ticks, ids, positions, rotations);
+    }
+
+    /**
+     * Keeps {@code ship}'s plot chunks loaded and ticking: radius 1, as a chunk only ticks (and vanilla only reports its
+     * block changes) one ticket level above merely loaded.
+     */
+    private void keepPlotLoaded(ShipRecord ship) {
+        BlockPos anchor = ship.anchor();
+        int[] min = ship.min();
+        int[] max = ship.max();
+        for (int cx = (anchor.getX() + min[0]) >> 4; cx <= (anchor.getX() + max[0]) >> 4; cx++) {
+            for (int cz = (anchor.getZ() + min[2]) >> 4; cz <= (anchor.getZ() + max[2]) >> 4; cz++) {
+                level.getChunkSource().addTicketWithRadius(ticket, new ChunkPos(cx, cz), 1);
+            }
+        }
+    }
+}
