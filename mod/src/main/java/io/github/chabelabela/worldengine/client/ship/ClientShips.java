@@ -1,0 +1,183 @@
+package io.github.chabelabela.worldengine.client.ship;
+
+import io.github.chabelabela.worldengine.level.UniverseTime;
+import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import it.unimi.dsi.fastutil.ints.Int2LongMap;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import java.util.Collection;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import org.joml.Vector3d;
+
+/**
+ * The ships this client has been sent, by id: it takes the server's {@link ShipPayloads}, keeps each ship's
+ * {@link ClientShip} up to date every client tick, and asks the server for a ship again when its copy has gone wrong.
+ * Everything is forgotten when the client leaves the level. Render thread only, except {@link #hides}.
+ */
+public final class ClientShips {
+    /** A ship is asked for again at most this often. */
+    static final int RESYNC_TICKS = 40;
+
+    private static final Int2ObjectMap<ClientShip> SHIPS = new Int2ObjectOpenHashMap<>();
+    private static final Int2LongMap LAST_RESYNC = new Int2LongOpenHashMap();
+    private static ClientLevel level;
+    private static ShipMesher.Settings settings;
+    private static long ticks;
+    /** True while the client is in a World Engine universe: its shipyard is then not drawn as terrain. */
+    private static volatile boolean universe;
+
+    private ClientShips() {
+    }
+
+    /** Registers the payload handlers and the client tick. Call once, from the client initializer. */
+    public static void register() {
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Start.TYPE, (payload, context) -> start(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Sections.TYPE,
+                (payload, context) -> sections(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Edits.TYPE, (payload, context) -> edits(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Poses.TYPE, (payload, context) -> poses(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Forget.TYPE, (payload, context) -> forget(payload));
+        ClientTickEvents.END_CLIENT_TICK.register(ClientShips::tick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
+    }
+
+    /**
+     * True if the block column (x, z) is in the shipyard of the universe level the client is in: ship plots are drawn
+     * as ships, never as terrain. Any thread.
+     */
+    public static boolean hides(int x, int z) {
+        return universe && x >= Shipyard.ORIGIN_X && Shipyard.plotAt(x, z) >= 0;
+    }
+
+    /** The ships known to this client. */
+    static Collection<ClientShip> all() {
+        return SHIPS.values();
+    }
+
+    /** For tests: the ids of the ships this client has. */
+    public static int[] ids() {
+        return SHIPS.keySet().toIntArray();
+    }
+
+    /**
+     * For tests: ship {@code id}'s copy's hash, or empty if the client doesn't have it complete, meshed and drawable.
+     */
+    public static java.util.OptionalLong drawnHash(int id) {
+        ClientShip ship = SHIPS.get(id);
+        if (ship == null || !ship.complete() || ship.meshing() || !ship.track.hasPose()) {
+            return java.util.OptionalLong.empty();
+        }
+        return java.util.OptionalLong.of(ship.copy.hash());
+    }
+
+    /** For tests: how many of ship {@code id}'s sections have meshes on the GPU (0 for no such ship). */
+    public static int meshedSections(int id) {
+        ClientShip ship = SHIPS.get(id);
+        return ship == null ? 0 : ship.meshes().size();
+    }
+
+    /** Forgets the ships if the client has changed level, and returns the level (null for none). */
+    private static ClientLevel currentLevel() {
+        ClientLevel now = Minecraft.getInstance().level;
+        if (now != level) {
+            clear();
+            level = now;
+            universe = now != null && UniverseTime.isUniverse(now);
+        }
+        return now;
+    }
+
+    private static void start(ShipPayloads.Start start) {
+        if (currentLevel() == null) {
+            return;
+        }
+        SHIPS.computeIfAbsent(start.id(), ClientShip::new).start(start);
+    }
+
+    private static void sections(ShipPayloads.Sections sections) {
+        ClientLevel now = currentLevel();
+        ClientShip ship = SHIPS.get(sections.id());
+        if (ship == null) {
+            resync(sections.id());
+        } else if (ship.sections(sections, now)) {
+            resync(sections.id());
+        }
+    }
+
+    private static void edits(ShipPayloads.Edits edits) {
+        ClientLevel now = currentLevel();
+        ClientShip ship = SHIPS.get(edits.id());
+        if (ship == null) {
+            resync(edits.id());
+        } else if (ship.edits(edits, now)) {
+            resync(edits.id());
+        }
+    }
+
+    private static void poses(ShipPayloads.Poses poses) {
+        currentLevel();
+        for (int i = 0; i < poses.ids().length; i++) {
+            int id = poses.ids()[i];
+            ClientShip ship = SHIPS.get(id);
+            if (ship == null) {
+                resync(id);
+                continue;
+            }
+            double[] q = PoseCodec.unpack(poses.rotations()[i]);
+            ship.track.add(new PoseTrack.Pose(poses.tick(), poses.positions()[3 * i], poses.positions()[3 * i + 1],
+                    poses.positions()[3 * i + 2], q[0], q[1], q[2], q[3]));
+        }
+    }
+
+    private static void forget(ShipPayloads.Forget forget) {
+        currentLevel();
+        ClientShip ship = SHIPS.remove(forget.id());
+        if (ship != null) {
+            ship.close();
+        }
+    }
+
+    /** Asks the server for ship {@code id} again, at most once every {@link #RESYNC_TICKS} ticks. */
+    private static void resync(int id) {
+        if (LAST_RESYNC.containsKey(id) && ticks - LAST_RESYNC.get(id) < RESYNC_TICKS) {
+            return;
+        }
+        LAST_RESYNC.put(id, ticks);
+        if (ClientPlayNetworking.canSend(ShipPayloads.Resync.TYPE)) {
+            ClientPlayNetworking.send(new ShipPayloads.Resync(id));
+        }
+    }
+
+    private static void tick(Minecraft minecraft) {
+        ClientLevel now = currentLevel();
+        ticks++;
+        if (now == null || SHIPS.isEmpty()) {
+            return;
+        }
+        ShipMesher.Settings current = new ShipMesher.Settings(minecraft.options.ambientOcclusion().get(),
+                minecraft.options.cutoutLeaves().get(), minecraft.getModelManager().getBlockStateModelSet(),
+                minecraft.getModelManager().getFluidStateModelSet(), minecraft.getBlockColors());
+        if (!current.equals(settings)) {
+            settings = current;
+            SHIPS.values().forEach(ClientShip::remeshAll);
+        }
+        Vector3d camera = new Vector3d(minecraft.gameRenderer.mainCamera().position().x,
+                minecraft.gameRenderer.mainCamera().position().y, minecraft.gameRenderer.mainCamera().position().z);
+        for (ClientShip ship : SHIPS.values()) {
+            ship.tick(now, ticks, settings, camera);
+        }
+    }
+
+    private static void clear() {
+        SHIPS.values().forEach(ClientShip::close);
+        SHIPS.clear();
+        LAST_RESYNC.clear();
+    }
+}
