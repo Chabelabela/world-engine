@@ -10,7 +10,9 @@
     "ServerLevelMixin"
   ],
   "client": [
-    "client.SkyRendererMixin"
+    "client.RenderSectionRegionMixin",
+    "client.SkyRendererMixin",
+    "client.SodiumLevelSliceMixin"
   ],
   "injectors": {
     "defaultRequire": 1
