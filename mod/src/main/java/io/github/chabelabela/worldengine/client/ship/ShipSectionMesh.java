@@ -45,24 +45,34 @@ final class ShipSectionMesh implements AutoCloseable {
         this.oz = ShipCells.z(key) << 4;
     }
 
-    /** Uploads {@code built}, meshed from {@code camera} (the ship's frame); null if it has nothing to draw. */
+    /**
+     * Uploads {@code built}, meshed from {@code camera} (the ship's frame); null if it has nothing to draw. If a buffer
+     * can't be created, the buffers made so far are closed.
+     */
     static ShipSectionMesh upload(long key, ShipMesher.Built built, Vector3fc camera) {
         if (built.meshes.isEmpty()) {
             return null;
         }
         ShipSectionMesh mesh = new ShipSectionMesh(key);
-        for (Map.Entry<ChunkSectionLayer, MeshData> entry : built.meshes.entrySet()) {
-            ChunkSectionLayer layer = entry.getKey();
-            MeshData data = entry.getValue();
-            GpuBuffer vertices = RenderSystem.getDevice().createBuffer(
-                    () -> "World Engine ship section " + layer.label(), GpuBuffer.USAGE_VERTEX, data.vertexBuffer());
-            mesh.layers.put(layer, new Layer(vertices, data.drawState().indexCount()));
-            if (layer == ChunkSectionLayer.TRANSLUCENT && data.indexBuffer() != null) {
-                mesh.sort = built.sort;
-                mesh.sortedIndices = RenderSystem.getDevice().createBuffer(
-                        () -> "World Engine ship section sorted indices", GpuBuffer.USAGE_INDEX, data.indexBuffer());
-                mesh.sortedFrom.set(camera);
+        try {
+            for (Map.Entry<ChunkSectionLayer, MeshData> entry : built.meshes.entrySet()) {
+                ChunkSectionLayer layer = entry.getKey();
+                MeshData data = entry.getValue();
+                GpuBuffer vertices = RenderSystem.getDevice().createBuffer(
+                        () -> "World Engine ship section " + layer.label(), GpuBuffer.USAGE_VERTEX,
+                        data.vertexBuffer());
+                mesh.layers.put(layer, new Layer(vertices, data.drawState().indexCount()));
+                if (layer == ChunkSectionLayer.TRANSLUCENT && data.indexBuffer() != null) {
+                    mesh.sort = built.sort;
+                    mesh.sortedIndices = RenderSystem.getDevice().createBuffer(
+                            () -> "World Engine ship section sorted indices", GpuBuffer.USAGE_INDEX,
+                            data.indexBuffer());
+                    mesh.sortedFrom.set(camera);
+                }
             }
+        } catch (RuntimeException | Error e) {
+            mesh.close();
+            throw e;
         }
         return mesh;
     }

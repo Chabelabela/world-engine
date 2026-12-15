@@ -10,6 +10,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -48,7 +49,8 @@ import net.minecraft.world.phys.Vec3;
  *       ticking meanwhile, so its blocks work and their changes are seen.
  *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player.
  * </ul>
- * A ship's box is fixed when it is assembled: changes outside it are not sent.
+ * A ship's box is fixed when it is assembled: changes outside it are not sent. A player who changes level is dropped
+ * at once with {@link #forgetViewer}: their client forgot every ship, whatever this sync last knew.
  */
 public final class ShipSync {
     /** How often who sees which ship is checked. */
@@ -57,8 +59,13 @@ public final class ShipSync {
     public static final double HYSTERESIS = 16;
     /** Sections go out in parts of about this many bytes. */
     public static final int PART_BYTES = 256 * 1024;
-    /** A player gets a ship again on request at most this often. */
-    public static final int RESYNC_TICKS = 40;
+    /**
+     * A player gets a given ship again on request at most this often: half the client's own spacing of its requests (40
+     * ticks), so that network jitter never makes the server drop one.
+     */
+    public static final int RESYNC_TICKS = 20;
+    /** A tick's changes to a ship go out in {@link ShipPayloads.Edits} of at most this many blocks. */
+    public static final int EDITS_PER_PAYLOAD = 4096;
     /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
     static final int TICKET_REFRESH_TICKS = 20;
 
@@ -84,14 +91,15 @@ public final class ShipSync {
         List<Viewer> players = new ArrayList<>();
         for (ServerPlayer player : level.players()) {
             if (ServerPlayNetworking.canSend(player, ShipPayloads.Start.TYPE)) {
-                players.add(new PlayerViewer(player,
+                players.add(new PlayerViewer(player, level,
                         16.0 * Mth.clamp(player.requestedViewDistance(), 2, Math.max(2, serverChunks))));
             }
         }
         return players;
     }
 
-    private record PlayerViewer(ServerPlayer player, double viewDistance) implements Viewer {
+    /** A player, seen from {@code level}: nothing is sent once they are in another level. */
+    private record PlayerViewer(ServerPlayer player, ServerLevel level, double viewDistance) implements Viewer {
         @Override
         public UUID id() {
             return player.getUUID();
@@ -104,7 +112,7 @@ public final class ShipSync {
 
         @Override
         public void send(CustomPacketPayload payload) {
-            if (!player.hasDisconnected()) {
+            if (!player.hasDisconnected() && player.level() == level) {
                 ServerPlayNetworking.send(player, payload);
             }
         }
@@ -115,6 +123,8 @@ public final class ShipSync {
         final ShipRecord ship;
         final ShipCopy copy;
         final Set<UUID> viewers = new HashSet<>();
+        /** The tick each viewer last asked for this ship again. */
+        final Object2LongOpenHashMap<UUID> lastResync = new Object2LongOpenHashMap<>();
         final LongLinkedOpenHashSet dirty = new LongLinkedOpenHashSet();
         ShipMotion sent;
 
@@ -132,7 +142,6 @@ public final class ShipSync {
     private final Int2ObjectMap<Watched> watched = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Watched> watchedByPlot = new Int2ObjectOpenHashMap<>();
     private final Map<UUID, Viewer> known = new HashMap<>();
-    private final Map<UUID, Long> lastResync = new HashMap<>();
     private long ticks;
     private boolean trackNext;
 
@@ -190,8 +199,9 @@ public final class ShipSync {
 
     /**
      * {@code viewer}'s client asks for ship {@code id} again, its copy having gone wrong: it gets the ship afresh, read
-     * from the plot, at most once every {@link #RESYNC_TICKS} ticks. If the server's own copy had gone wrong too, every
-     * other viewer of the ship gets it afresh as well.
+     * from the plot, at most once every {@link #RESYNC_TICKS} ticks for each ship. If the server's own copy had gone
+     * wrong too, every other
+     * viewer of the ship gets it afresh as well.
      */
     public void resync(UUID viewer, int id) {
         Watched w = watched.get(id);
@@ -199,14 +209,14 @@ public final class ShipSync {
         if (w == null || v == null || !w.viewers.contains(viewer)) {
             return;
         }
-        Long last = lastResync.get(viewer);
-        if (last != null && ticks - last < RESYNC_TICKS) {
+        if (w.lastResync.containsKey(viewer) && ticks - w.lastResync.getLong(viewer) < RESYNC_TICKS) {
             return;
         }
-        lastResync.put(viewer, ticks);
+        w.lastResync.put(viewer, ticks);
         flush(w);
         Watched fresh = new Watched(w.ship, read(w.ship));
         fresh.viewers.addAll(w.viewers);
+        fresh.lastResync.putAll(w.lastResync);
         fresh.sent = w.sent;
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
@@ -254,13 +264,31 @@ public final class ShipSync {
         return w == null ? null : w.copy;
     }
 
+    /**
+     * {@code viewer} has changed level, so their client has forgotten every ship: they are dropped from every ship they
+     * saw, without a {@link ShipPayloads.Forget}, and are sent them afresh when they next come within sight of one.
+     */
+    public void forgetViewer(UUID viewer) {
+        known.remove(viewer);
+        var it = watched.values().iterator();
+        while (it.hasNext()) {
+            Watched w = it.next();
+            if (w.viewers.remove(viewer)) {
+                w.lastResync.removeLong(viewer);
+                if (w.viewers.isEmpty()) {
+                    it.remove();
+                    watchedByPlot.remove(w.ship.plot());
+                }
+            }
+        }
+    }
+
     /** Checks who sees which ship; see the class documentation. */
     private void track() {
         known.clear();
         for (Viewer v : viewers.get()) {
             known.put(v.id(), v);
         }
-        lastResync.keySet().retainAll(known.keySet());
         for (Watched w : List.copyOf(watched.values())) {
             if (ships.get(w.ship.id()) != w.ship) {
                 removed(w.ship.id());
@@ -270,6 +298,7 @@ public final class ShipSync {
             Watched w = watched.get(ship.id());
             if (w != null) {
                 w.viewers.retainAll(known.keySet());
+                w.lastResync.keySet().retainAll(w.viewers);
             }
             double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), 0);
             for (Viewer v : known.values()) {
@@ -288,6 +317,7 @@ public final class ShipSync {
                     sendShip(v, w);
                 } else if (sees && d > v.viewDistance() + HYSTERESIS) {
                     w.viewers.remove(v.id());
+                    w.lastResync.removeLong(v.id());
                     v.send(new ShipPayloads.Forget(ship.id()));
                 }
             }
@@ -384,7 +414,10 @@ public final class ShipSync {
         return copy;
     }
 
-    /** Sends what changed in {@code w}'s plot since last tick to everyone who sees it. */
+    /**
+     * Sends what changed in {@code w}'s plot since last tick to everyone who sees it, in parts of at most
+     * {@link #EDITS_PER_PAYLOAD} blocks, each with the hash after its own changes.
+     */
     private void flush(Watched w) {
         if (w.dirty.isEmpty()) {
             return;
@@ -408,9 +441,17 @@ public final class ShipSync {
                 positions.add(cell);
                 states.add(state);
                 tags.add(tag);
+                if (positions.size() == EDITS_PER_PAYLOAD) {
+                    sendEdits(w, positions, states, tags);
+                }
             }
         }
         w.dirty.clear();
+        sendEdits(w, positions, states, tags);
+    }
+
+    /** Sends everyone who sees {@code w} these changes, with the copy's hash as it is after them; nothing for none. */
+    private void sendEdits(Watched w, List<Long> positions, List<BlockState> states, List<CompoundTag> tags) {
         if (positions.isEmpty()) {
             return;
         }
@@ -423,6 +464,9 @@ public final class ShipSync {
                 v.send(edits);
             }
         }
+        positions.clear();
+        states.clear();
+        tags.clear();
     }
 
     /** Sends each viewer the poses of the ships they see that moved since they were last sent. */

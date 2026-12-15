@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship.sync;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -133,6 +134,9 @@ public final class ShipPayloads {
                 }
             }
             int count = buf.readVarInt();
+            if (count < 0 || count > buf.readableBytes() / 3) {
+                throw new IllegalArgumentException("Too many block entities in a ship section: " + count);
+            }
             List<BlockEntityTag> blockEntities = new ArrayList<>(Math.min(count, ShipCells.SECTION_BLOCKS));
             for (int i = 0; i < count; i++) {
                 int index = buf.readShort() & (ShipCells.SECTION_BLOCKS - 1);
@@ -141,9 +145,24 @@ public final class ShipPayloads {
             return new Section(key, states, blockEntities);
         }
 
-        /** About how many bytes {@link #write} takes, to split a ship's sections into parts. */
+        /**
+         * About how many bytes {@link #write} takes, to split a ship's sections into parts: its key, its palette of
+         * distinct states (up to 3 bytes each), the packed indices if there is more than one state, and a block
+         * entity count, with 1 KiB assumed for each block entity.
+         */
         int estimatedSize() {
-            return 4096 / 2 + 64 + 1024 * blockEntities.size();
+            IntOpenHashSet distinct = new IntOpenHashSet();
+            for (BlockState state : states) {
+                distinct.add(Block.getId(state));
+            }
+            int palette = distinct.size();
+            int size = 8 + 5 + 3 * palette + 5 + 1024 * blockEntities.size();
+            if (palette > 1) {
+                int perLong = 64 / Mth.ceillog2(palette);
+                int longs = (ShipCells.SECTION_BLOCKS + perLong - 1) / perLong;
+                size += 8 * longs + 5;
+            }
+            return size;
         }
     }
 
@@ -168,6 +187,9 @@ public final class ShipPayloads {
         private static Sections read(RegistryFriendlyByteBuf buf) {
             int id = buf.readVarInt();
             int count = buf.readVarInt();
+            if (count < 0 || count > buf.readableBytes() / 11) {
+                throw new IllegalArgumentException("Too many ship sections: " + count);
+            }
             List<Section> sections = new ArrayList<>(Math.min(count, 4096));
             for (int i = 0; i < count; i++) {
                 sections.add(Section.read(buf));
@@ -208,7 +230,7 @@ public final class ShipPayloads {
         private static Edits read(RegistryFriendlyByteBuf buf) {
             int id = buf.readVarInt();
             int count = buf.readVarInt();
-            if (count < 0 || count > 1 << 20) {
+            if (count < 0 || count > buf.readableBytes() / 10) {
                 throw new IllegalArgumentException("Too many ship edits: " + count);
             }
             long[] positions = new long[count];

@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -22,11 +23,16 @@ import org.joml.Vector3d;
  * Everything is forgotten when the client leaves the level. Render thread only, except {@link #hides}.
  */
 public final class ClientShips {
-    /** A ship is asked for again at most this often. */
+    /**
+     * A ship is asked for again at most this often, the wait doubling with each try (up to 32 times as long) until the
+     * copy is right.
+     */
     static final int RESYNC_TICKS = 40;
 
     private static final Int2ObjectMap<ClientShip> SHIPS = new Int2ObjectOpenHashMap<>();
     private static final Int2LongMap LAST_RESYNC = new Int2LongOpenHashMap();
+    /** How many times each ship has been asked for since its copy was last right. */
+    private static final Int2IntOpenHashMap RESYNC_TRIES = new Int2IntOpenHashMap();
     private static ClientLevel level;
     private static ShipMesher.Settings settings;
     private static long ticks;
@@ -45,7 +51,11 @@ public final class ClientShips {
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Poses.TYPE, (payload, context) -> poses(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Forget.TYPE, (payload, context) -> forget(payload));
         ClientTickEvents.END_CLIENT_TICK.register(ClientShips::tick);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            clear();
+            level = null;
+            universe = false;
+        });
     }
 
     /**
@@ -139,17 +149,24 @@ public final class ClientShips {
     private static void forget(ShipPayloads.Forget forget) {
         currentLevel();
         ClientShip ship = SHIPS.remove(forget.id());
+        LAST_RESYNC.remove(forget.id());
+        RESYNC_TRIES.remove(forget.id());
         if (ship != null) {
             ship.close();
         }
     }
 
-    /** Asks the server for ship {@code id} again, at most once every {@link #RESYNC_TICKS} ticks. */
+    /**
+     * Asks the server for ship {@code id} again, unless it was asked {@link #RESYNC_TICKS} ticks ago, or longer for
+     * each earlier try.
+     */
     private static void resync(int id) {
-        if (LAST_RESYNC.containsKey(id) && ticks - LAST_RESYNC.get(id) < RESYNC_TICKS) {
+        int tries = RESYNC_TRIES.get(id);
+        if (LAST_RESYNC.containsKey(id) && ticks - LAST_RESYNC.get(id) < (long) RESYNC_TICKS << Math.min(tries, 5)) {
             return;
         }
         LAST_RESYNC.put(id, ticks);
+        RESYNC_TRIES.put(id, tries + 1);
         if (ClientPlayNetworking.canSend(ShipPayloads.Resync.TYPE)) {
             ClientPlayNetworking.send(new ShipPayloads.Resync(id));
         }
@@ -172,6 +189,13 @@ public final class ClientShips {
                 minecraft.gameRenderer.mainCamera().position().y, minecraft.gameRenderer.mainCamera().position().z);
         for (ClientShip ship : SHIPS.values()) {
             ship.tick(now, ticks, settings, camera);
+            if (ship.complete()) {
+                if (ship.wrong()) {
+                    resync(ship.id);
+                } else {
+                    RESYNC_TRIES.remove(ship.id);
+                }
+            }
         }
     }
 
@@ -179,5 +203,6 @@ public final class ClientShips {
         SHIPS.values().forEach(ClientShip::close);
         SHIPS.clear();
         LAST_RESYNC.clear();
+        RESYNC_TRIES.clear();
     }
 }

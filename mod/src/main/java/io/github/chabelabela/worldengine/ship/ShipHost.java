@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -113,6 +115,21 @@ public final class ShipHost implements AutoCloseable {
             ShipHost host = of(context.player().level());
             if (host != null) {
                 host.sync.resync(context.player().getUUID(), payload.id());
+            }
+        });
+        // A client forgets every ship when it changes level, so the sync must not think it still has them.
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register((player, origin, destination) -> {
+            ShipHost host = of(origin);
+            if (host != null) {
+                host.sync.forgetViewer(player.getUUID());
+            }
+        });
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (oldPlayer.level() != newPlayer.level()) {
+                ShipHost host = of(oldPlayer.level());
+                if (host != null) {
+                    host.sync.forgetViewer(newPlayer.getUUID());
+                }
             }
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {

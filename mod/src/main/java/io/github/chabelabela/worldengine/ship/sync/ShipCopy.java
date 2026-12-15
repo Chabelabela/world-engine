@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship.sync;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Arrays;
 import java.util.Objects;
 import net.minecraft.nbt.CompoundTag;
@@ -12,13 +13,16 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * A copy of one ship's blocks in its frame, kept by the server for the players who see the ship and by each of those
  * clients (ADR 0001, option B). Blocks are held in 16x16x16 sections by {@link ShipCells} key; a section array is never
- * changed once shared, but replaced, so a {@link #sections()} snapshot can be read on another thread. Block entities
- * are kept as their client update tags. The {@link ShipHash} follows every change.
+ * changed once it has been handed out by {@link #sections()}, but replaced (by a clone, the first time it changes
+ * after), so a snapshot can be read on another thread. Block entities are kept as their client update tags. The
+ * {@link ShipHash} follows every change.
  */
 public final class ShipCopy {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
     private Long2ObjectMap<BlockState[]> sections = new Long2ObjectOpenHashMap<>();
+    /** The keys whose current array this copy made itself since the last {@link #sections()}: not shared. */
+    private final LongOpenHashSet owned = new LongOpenHashSet();
     private final Long2ObjectMap<CompoundTag> blockEntities = new Long2ObjectOpenHashMap<>();
     private final ShipHash hash = new ShipHash();
 
@@ -41,8 +45,11 @@ public final class ShipCopy {
         if (section == null) {
             changed = new BlockState[ShipCells.SECTION_BLOCKS];
             Arrays.fill(changed, AIR);
-        } else {
+            owned.add(key);
+        } else if (owned.add(key)) {
             changed = section.clone();
+        } else {
+            changed = section;
         }
         changed[index] = state;
         sections.put(key, changed);
@@ -56,6 +63,7 @@ public final class ShipCopy {
             throw new IllegalArgumentException("A section has 4096 blocks, not " + states.length);
         }
         BlockState[] old = sections.put(key, states);
+        owned.remove(key);
         int ox = ShipCells.x(key) << 4;
         int oy = ShipCells.y(key) << 4;
         int oz = ShipCells.z(key) << 4;
@@ -110,8 +118,12 @@ public final class ShipCopy {
         return blockEntities;
     }
 
-    /** A snapshot of the sections by key, safe to read on another thread while this copy changes. */
+    /**
+     * A snapshot of the sections by key, safe to read on another thread while this copy changes: every array in it is
+     * shared from now on, so the copy clones one before it next changes it.
+     */
     public Long2ObjectMap<BlockState[]> sections() {
+        owned.clear();
         return new Long2ObjectOpenHashMap<>(sections);
     }
 
@@ -126,6 +138,7 @@ public final class ShipCopy {
     /** Forgets every block. */
     public void clear() {
         sections = new Long2ObjectOpenHashMap<>();
+        owned.clear();
         blockEntities.clear();
         hash.reset();
     }

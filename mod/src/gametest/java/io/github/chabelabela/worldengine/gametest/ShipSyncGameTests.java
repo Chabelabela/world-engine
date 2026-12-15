@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipCopy;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
@@ -269,6 +270,124 @@ public class ShipSyncGameTests {
             helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 2,
                     "not again within " + ShipSync.RESYNC_TICKS + " ticks");
         }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aViewerWhoLeftTheLevelIsSentTheShipAgain(GameTestHelper helper) {
+        List<ShipSync.Viewer> viewers = new ArrayList<>();
+        try (ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers)) {
+            ShipRecord ship = ship(helper, host);
+            Viewer viewer = new Viewer(helper.getLevel(), near(ship));
+            viewers.add(viewer);
+            host.tick();
+            helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 1, "seen once");
+            // Its client forgot every ship on changing level, though it is back before the next track.
+            host.sync().forgetViewer(viewer.id());
+            helper.assertTrue(host.sync().seenBy(viewer.id()).isEmpty(), "no longer seen by them");
+            helper.assertTrue(host.sync().copyOf(ship.id()) == null, "no one sees it: the server's copy dropped");
+            for (int t = 0; t < ShipSync.TRACK_TICKS && viewer.received(ShipPayloads.Start.class).size() < 2; t++) {
+                host.tick();
+            }
+            helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 2, "sent again");
+            helper.assertTrue(viewer.received(ShipPayloads.Forget.class).isEmpty(), "no forget was sent");
+            helper.assertTrue(host.sync().seenBy(viewer.id()).contains(ship.id()), "seen again");
+            assertInSync(helper, viewer, host, ship);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void eachShipAViewerAsksForIsSentAgain(GameTestHelper helper) {
+        List<ShipSync.Viewer> viewers = new ArrayList<>();
+        try (ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers)) {
+            ShipRecord first = ship(helper, host);
+            ShipRecord second = ship(helper, host);
+            Viewer viewer = new Viewer(helper.getLevel(), near(first));
+            viewers.add(viewer);
+            host.tick();
+            helper.assertTrue(viewer.copies.containsKey(first.id()) && viewer.copies.containsKey(second.id()),
+                    "both ships seen");
+            host.sync().resync(viewer.id(), first.id());
+            host.sync().resync(viewer.id(), second.id());
+            helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 4, "both sent again: "
+                    + viewer.received(ShipPayloads.Start.class));
+            assertInSync(helper, viewer, host, first);
+            assertInSync(helper, viewer, host, second);
+            host.sync().resync(viewer.id(), first.id());
+            host.sync().resync(viewer.id(), second.id());
+            helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 4,
+                    "neither again within " + ShipSync.RESYNC_TICKS + " ticks");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMassEditIsSentInParts(GameTestHelper helper) {
+        List<ShipSync.Viewer> viewers = new ArrayList<>();
+        ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers);
+        // A floor of 69 x 69 planks, over 4096 blocks, around the 3x3 one and the core of the usual ship.
+        int half = 34;
+        ServerLevel level = helper.getLevel();
+        BlockPos origin = helper.absolutePos(new BlockPos(2, 5, 2));
+        for (int x = -half; x <= half; x++) {
+            for (int z = -half; z <= half; z++) {
+                level.setBlock(origin.offset(x, -1, z), Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+            }
+        }
+        ShipRecord ship = ship(helper, host);
+        Viewer viewer = new Viewer(helper.getLevel(), near(ship));
+        viewers.add(viewer);
+        host.tick();
+        helper.runAfterDelay(3, () -> {
+            try {
+                BlockPos anchor = ship.anchor();
+                int changed = 0;
+                for (int x = -half; x <= half; x++) {
+                    for (int z = -half; z <= half; z++) {
+                        level.setBlock(anchor.offset(x, -1, z), Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+                        changed++;
+                    }
+                }
+                host.tick();
+                List<ShipPayloads.Edits> edits = viewer.received(ShipPayloads.Edits.class);
+                int positions = edits.stream().mapToInt(e -> e.positions().length).sum();
+                helper.assertTrue(edits.size() > 1, "more than one payload: " + edits.size());
+                helper.assertTrue(edits.stream().allMatch(e -> e.positions().length <= ShipSync.EDITS_PER_PAYLOAD),
+                        "none above " + ShipSync.EDITS_PER_PAYLOAD);
+                helper.assertTrue(positions > ShipSync.EDITS_PER_PAYLOAD && positions <= changed,
+                        "the changes are all in them: " + positions + " of " + changed);
+                helper.assertTrue(viewer.copies.get(ship.id()).get(5, -1, 5).is(Blocks.STONE), "a block changed");
+                assertInSync(helper, viewer, host, ship);
+            } finally {
+                host.close();
+            }
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void aSnapshotDoesNotChangeWithTheCopy(GameTestHelper helper) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState gold = Blocks.GOLD_BLOCK.defaultBlockState();
+        BlockState dirt = Blocks.DIRT.defaultBlockState();
+        ShipCopy copy = new ShipCopy();
+        copy.set(1, 1, 1, stone);
+        copy.set(2, 2, 2, stone);
+        var first = copy.sections();
+        long key = first.keySet().iterator().nextLong();
+        copy.set(3, 3, 3, gold);
+        helper.assertTrue(first.get(key)[ShipCells.indexIn(3, 3, 3)].isAir(), "the first snapshot has no gold");
+        helper.assertTrue(first.get(key)[ShipCells.indexIn(1, 1, 1)] == stone, "but the stone");
+        helper.assertTrue(copy.get(3, 3, 3) == gold && copy.get(1, 1, 1) == stone, "the copy has both");
+        var second = copy.sections();
+        copy.set(4, 4, 4, dirt);
+        copy.set(1, 1, 1, dirt);
+        helper.assertTrue(second.get(key)[ShipCells.indexIn(4, 4, 4)].isAir(), "the second has no dirt");
+        helper.assertTrue(second.get(key)[ShipCells.indexIn(1, 1, 1)] == stone, "and its stone");
+        helper.assertTrue(second.get(key)[ShipCells.indexIn(3, 3, 3)] == gold, "and its gold");
+        helper.assertTrue(first.get(key)[ShipCells.indexIn(3, 3, 3)].isAir(), "the first is still as it was");
+        helper.assertTrue(copy.get(4, 4, 4) == dirt && copy.get(1, 1, 1) == dirt, "the copy has the dirt");
         helper.succeed();
     }
 }

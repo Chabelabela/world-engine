@@ -48,6 +48,8 @@ final class ClientShip implements AutoCloseable {
     final PoseTrack track = new PoseTrack();
     private int expectedSections;
     private long expectedHash;
+    /** The hash the server last said the ship's blocks have: from its start, then from each edit. */
+    private long serverHash;
     private int receivedSections;
     private boolean complete;
     private final Long2ObjectMap<ShipSectionMesh> meshes = new Long2ObjectOpenHashMap<>();
@@ -77,6 +79,7 @@ final class ClientShip implements AutoCloseable {
         max = start.max().clone();
         expectedSections = start.sections();
         expectedHash = start.hash();
+        serverHash = start.hash();
         receivedSections = 0;
         copy.clear();
         blockEntities.clear();
@@ -111,6 +114,7 @@ final class ClientShip implements AutoCloseable {
     /** Blocks of the ship changed; true if the copy no longer matches the server's hash. */
     boolean edits(ShipPayloads.Edits edits, ClientLevel level) {
         copy.apply(edits);
+        serverHash = edits.hash();
         for (long pos : edits.positions()) {
             int x = ShipCells.x(pos);
             int y = ShipCells.y(pos);
@@ -167,8 +171,9 @@ final class ClientShip implements AutoCloseable {
             try {
                 take(job.join());
             } catch (RuntimeException e) {
-                WorldEngineMod.LOGGER.error("Ship {}: meshing failed; it is drawn again when it changes", id, e);
+                WorldEngineMod.LOGGER.error("Ship {}: meshing failed; it is meshed again when it changes", id, e);
                 failed = true;
+                remeshAll = true;
             }
             job = null;
         }
@@ -311,6 +316,11 @@ final class ClientShip implements AutoCloseable {
 
     boolean complete() {
         return complete;
+    }
+
+    /** True if the copy is complete but doesn't match the hash the server last gave: it is to be asked for again. */
+    boolean wrong() {
+        return complete && copy.hash() != serverHash;
     }
 
     /** The ship's light from the last finished mesh, or null before it. */
