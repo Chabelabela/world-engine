@@ -4478,6 +4478,13 @@ git push
 - **Shaders (Iris)** are untested (ROADMAP §6: best effort).
 - **The terrain around every ship ticks,** and the chunks next to it are loaded, wherever the ship is. Many ships spread out cost memory and ticking (measured in M2e).
 
+Found in the code review and left for later:
+
+- **Changes vanilla doesn't report aren't synced:** a change in a plot chunk before its ticket makes it tick (the first tick or two a ship is watched), and block-entity data that changes without a block update, as for vanilla's own clients. Block entities aren't in the hash, so a wrong one isn't noticed until the block changes.
+- **A ship's tints (grass, leaves, water) are taken where it is when it is meshed,** and kept until its sections are meshed again.
+- **Every meshing job works out the whole ship's light,** however small the change (measured in M2e).
+- **If a Sodium update renames what the Sodium mixin targets,** the mixin, optional so that the mod runs without Sodium, does nothing, and plots are drawn as terrain at the shipyard, far from players.
+
 ## Self-review against the M2 overview, ROADMAP and ADR 0001
 
 | Requirement | Where |
