@@ -326,16 +326,20 @@ public class ShipSyncGameTests {
     public void aMassEditIsSentInParts(GameTestHelper helper) {
         List<ShipSync.Viewer> viewers = new ArrayList<>();
         ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers);
-        // A floor of 69 x 69 planks, over 4096 blocks, around the 3x3 one and the core of the usual ship.
+        // A floor of 69 x 69 planks, over 4096 blocks, with a Ship Core on it: built 64 blocks above the test, as it is
+        // far wider than the 5 blocks between tests, and nothing else is built up there.
         int half = 34;
         ServerLevel level = helper.getLevel();
-        BlockPos origin = helper.absolutePos(new BlockPos(2, 5, 2));
+        BlockPos core = helper.absolutePos(new BlockPos(2, 5, 2)).above(64);
         for (int x = -half; x <= half; x++) {
             for (int z = -half; z <= half; z++) {
-                level.setBlock(origin.offset(x, -1, z), Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+                level.setBlock(core.offset(x, -1, z), Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
             }
         }
-        ShipRecord ship = ship(helper, host);
+        level.setBlock(core, WorldEngineBlocks.shipCore().defaultBlockState(), Block.UPDATE_ALL);
+        ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+        helper.assertTrue(result.ok(), "assembled: " + result.error());
+        ShipRecord ship = result.ship();
         Viewer viewer = new Viewer(helper.getLevel(), near(ship));
         viewers.add(viewer);
         host.tick();

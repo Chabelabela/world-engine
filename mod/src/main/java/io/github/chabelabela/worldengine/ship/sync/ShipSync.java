@@ -200,8 +200,7 @@ public final class ShipSync {
     /**
      * {@code viewer}'s client asks for ship {@code id} again, its copy having gone wrong: it gets the ship afresh, read
      * from the plot, at most once every {@link #RESYNC_TICKS} ticks for each ship. If the server's own copy had gone
-     * wrong too, every other
-     * viewer of the ship gets it afresh as well.
+     * wrong too, every other viewer of the ship gets it afresh as well.
      */
     public void resync(UUID viewer, int id) {
         Watched w = watched.get(id);
