@@ -15,6 +15,9 @@ import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
+import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
+import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -59,6 +62,7 @@ import net.minecraft.world.phys.Vec3;
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
  *   <li>sets each ship's gravity from the planet below it ({@link PlanetSpec#gravityAt}), none in empty space;
  *   <li>moves those aboard with the ships ({@link HostRiders});
+ *   <li>flies the ships as their pilots say ({@link ShipFlight});
  *   <li>has its {@link ShipSync} send players near each ship its blocks, where it is and who is aboard;
  *   <li>and queues the next three physics steps, unless the physics thread is already {@link #MAX_PENDING_TICKS}
  *       ticks behind: then the ships slow down rather than fall further behind.
@@ -108,6 +112,7 @@ public final class ShipHost implements AutoCloseable {
     private final Gravity gravity;
     private final ShipSync sync;
     private final HostRiders riders;
+    private final ShipFlight flight;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
@@ -125,6 +130,7 @@ public final class ShipHost implements AutoCloseable {
         this.gravity = gravity;
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
         this.riders = new HostRiders(level);
+        this.flight = new ShipFlight(physics);
         LIVE.add(this);
     }
 
@@ -140,6 +146,12 @@ public final class ShipHost implements AutoCloseable {
             ShipHost host = of(context.player().level());
             if (host != null) {
                 host.sync.resync(context.player().getUUID(), payload.id());
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Pilot.TYPE, (payload, context) -> {
+            SeatEntity seat = SeatEntity.of(context.player());
+            if (seat != null) {
+                seat.press(new PilotKeys(payload.keys()));
             }
         });
         // A client forgets every ship when it changes level, so the sync must not think it still has them.
@@ -286,6 +298,8 @@ public final class ShipHost implements AutoCloseable {
             BlockPos anchor = ship.anchor();
             ship.reachTo(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ());
         }
+        ship.parts().set(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
+                pos.getZ() - ship.anchor().getZ(), now);
         changes.body |= !BlockShapes.sameBody(level, pos, old, now);
         ships.setDirty();
         sync.onBlockUpdated(pos);
@@ -369,6 +383,7 @@ public final class ShipHost implements AutoCloseable {
             return false;
         }
         ShipBlocks blocks = new ShipBlocks();
+        ship.parts().clear();
         if (!readPlot(ship, blocks, null, null)) {
             WorldEngineMod.LOGGER.error("Ship {}'s plot {} has nothing to collide with; forgetting the ship", id,
                     ship.plot());
@@ -377,6 +392,7 @@ public final class ShipHost implements AutoCloseable {
         }
         double g = gravity.at(motion.x(), motion.y(), motion.z());
         lastGravity.put(id, g);
+        ship.setGravity(g);
         physics.submit(world -> {
             world.addShip(id, motion, blocks);
             world.setShipGravity(id, g);
@@ -417,6 +433,7 @@ public final class ShipHost implements AutoCloseable {
                         continue;
                     }
                     collides |= BlockShapes.addToShip(blocks, dx, dy, dz, level, pos, state);
+                    ship.parts().set(dx, dy, dz, state);
                     if (low != null) {
                         low[0] = Math.min(low[0], dx);
                         low[1] = Math.min(low[1], dy);
@@ -504,6 +521,7 @@ public final class ShipHost implements AutoCloseable {
             world.setShipGravity(id, g);
             ship.setMass(after);
         });
+        flight.forget(id);
     }
 
     /** Removes ship {@code id} and clears its plot; false if there is no such ship. */
@@ -519,6 +537,7 @@ public final class ShipHost implements AutoCloseable {
         sync.removed(id);
         clearPlot(ship);
         lastGravity.remove(id);
+        flight.forget(id);
         if (added.remove(id)) {
             physics.submit(world -> world.removeShip(id));
         }
@@ -577,6 +596,13 @@ public final class ShipHost implements AutoCloseable {
             ships.setDirty();
         }
         riders.tick(all);
+        if (!stopped) {
+            for (ShipRecord ship : all) {
+                if (added.contains(ship.id()) && flight.tick(ship, riders.seats())) {
+                    ships.setDirty();
+                }
+            }
+        }
         sync.tick(riders);
         if (stopped) {
             return;
@@ -669,6 +695,7 @@ public final class ShipHost implements AutoCloseable {
         Double last = lastGravity.get(ship.id());
         if (last == null || Math.abs(last - g) > 1e-6) {
             lastGravity.put(ship.id(), g);
+            ship.setGravity(g);
             int id = ship.id();
             physics.submit(world -> world.setShipGravity(id, g));
         }

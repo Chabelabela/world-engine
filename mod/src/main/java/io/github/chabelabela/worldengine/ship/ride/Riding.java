@@ -30,6 +30,8 @@ public final class Riding {
     boolean standing;
     /** It is an arrow that sticks in one of the ship's blocks. */
     boolean stuck;
+    /** It sits in one of the ship's seats, which says where it is ({@link ShipRides#sit}). */
+    boolean seated;
     /** The plot block it stands on, or null. */
     BlockPos support;
     /** The ship stopped it to the side in its last move. */
@@ -84,6 +86,11 @@ public final class Riding {
     /** True if it stands on the ship, rather than jumping or falling aboard it. */
     public boolean standing() {
         return ship != 0 && standing;
+    }
+
+    /** True if it sits in one of the ship's seats. */
+    public boolean seated() {
+        return ship != 0 && seated;
     }
 
     /** True if its place in its ship is told rather than worked out here. */

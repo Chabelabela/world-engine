@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -61,7 +62,7 @@ public final class ShipRides {
     public static boolean takesPart(Entity entity) {
         return !entity.noPhysics && !entity.isSpectator() && !entity.isPassenger() && !entity.isRemoved()
                 && entity.getPistonPushReaction() != PushReaction.IGNORE_ENTITY
-                && !(entity instanceof BlockAttachedEntity)
+                && !(entity instanceof BlockAttachedEntity) && !(entity instanceof SeatEntity)
                 && (!(entity instanceof Projectile) || Riding.of(entity) != null && Riding.of(entity).stuck);
     }
 
@@ -331,6 +332,7 @@ public final class ShipRides {
         riding.frame = null;
         riding.standing = false;
         riding.stuck = false;
+        riding.seated = false;
         riding.support = null;
         riding.told = null;
         riding.asked = null;
@@ -495,6 +497,23 @@ public final class ShipRides {
     }
 
     /**
+     * {@code entity} sits in a seat of {@code ship}, its feet at {@code place}: upright in the ship, and turned with it
+     * at once, unlike one who stands on it.
+     */
+    public static void sit(Entity entity, RideShip ship, Vec3 place) {
+        tell(entity, ship, place, Direction.UP, false);
+        Riding riding = Riding.of(entity);
+        riding.seated = true;
+        riding.asked = null;
+        riding.landing = 0;
+        riding.held = false;
+        riding.carried = Vec3.ZERO;
+        riding.turned = 0;
+        riding.leanBefore = ship.before().axis(Direction.UP);
+        riding.lean = ship.frame().axis(Direction.UP);
+    }
+
+    /**
      * Where {@code entity} is in the world by the place it was told to have in its ship, where the ship is by now; null
      * if it wasn't told any. It must be put there.
      */
@@ -651,6 +670,13 @@ public final class ShipRides {
     static boolean fitsAt(Entity entity, RideShip ship, Vec3 place, Direction up) {
         return ShipCollider.fits(aboveFeet(place, up, entity.getBbWidth(), entity.getBbHeight()),
                 PlotBlocks.of(ship, entity, ship.toPlot(place).y));
+    }
+
+    /** Whether {@code entity} fits at {@code place} of {@code ship}, standing along {@code up} on one of its blocks. */
+    public static boolean standsAt(Entity entity, RideShip ship, Vec3 place, Direction up) {
+        return fitsAt(entity, ship, place, up) && !ShipCollider.fits(ShipCollider.box(
+                place.subtract(up(up).scale(SUNK)), up, entity.getBbWidth(), 2 * SUNK), PlotBlocks.of(ship, entity,
+                ship.toPlot(place).y));
     }
 
     /** Whether a box {@code width} by {@code height} at {@code entity}'s feet is clear of the blocks of ships. */

@@ -42,7 +42,9 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Forget.TYPE, Forget.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Riders.TYPE, Riders.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlaceAboard.TYPE, PlaceAboard.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Controls.TYPE, Controls.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Pilot.TYPE, Pilot.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Aboard.TYPE, Aboard.CODEC);
     }
 
@@ -455,5 +457,45 @@ public final class ShipPayloads {
 
     private static boolean standingOf(int stance) {
         return (stance & 8) != 0;
+    }
+
+    /**
+     * How a ship's pilot has set it: its throttle, 0 to 1, and whether its reaction wheels hold it steady; and what it
+     * has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s².
+     */
+    public record Controls(int ship, float throttle, boolean assist, float mass, float gravity)
+            implements CustomPacketPayload {
+        public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
+                Controls::write, Controls::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeFloat(throttle);
+            buf.writeBoolean(assist);
+            buf.writeFloat(mass);
+            buf.writeFloat(gravity);
+        }
+
+        private static Controls read(RegistryFriendlyByteBuf buf) {
+            return new Controls(buf.readVarInt(), buf.readFloat(), buf.readBoolean(), buf.readFloat(), buf.readFloat());
+        }
+
+        @Override
+        public Type<Controls> type() {
+            return TYPE;
+        }
+    }
+
+    /** What the hands of the pilot who sends this do from now on: the bits of a {@code PilotKeys}. */
+    public record Pilot(int keys) implements CustomPacketPayload {
+        public static final Type<Pilot> TYPE = new Type<>(WorldEngineMod.id("ship_pilot"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Pilot> CODEC = CustomPacketPayload.codec(
+                (payload, buf) -> buf.writeVarInt(payload.keys), buf -> new Pilot(buf.readVarInt()));
+
+        @Override
+        public Type<Pilot> type() {
+            return TYPE;
+        }
     }
 }

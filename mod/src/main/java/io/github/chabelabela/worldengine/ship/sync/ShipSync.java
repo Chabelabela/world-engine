@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
+import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipGeometry;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
@@ -133,11 +134,13 @@ public final class ShipSync {
         /** Who is aboard, by entity id, as the viewers were last told. */
         final Int2ObjectMap<ShipPayloads.Rider> riders = new Int2ObjectOpenHashMap<>();
         ShipMotion sent;
+        ShipPayloads.Controls controls;
 
         Watched(ShipRecord ship, ShipCopy copy) {
             this.ship = ship;
             this.copy = copy;
             this.sent = ship.motion();
+            this.controls = controlsOf(ship);
         }
     }
 
@@ -224,6 +227,7 @@ public final class ShipSync {
         fresh.viewers.addAll(w.viewers);
         fresh.lastResync.putAll(w.lastResync);
         fresh.sent = w.sent;
+        fresh.controls = w.controls;
         fresh.riders.putAll(w.riders);
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
@@ -247,6 +251,7 @@ public final class ShipSync {
         sendPoses();
         for (Watched w : watched.values()) {
             sendRiders(w, riders.aboard(w.ship.id()));
+            sendControls(w);
         }
         if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
             for (Watched w : watched.values()) {
@@ -376,6 +381,7 @@ public final class ShipSync {
             v.send(new ShipPayloads.Sections(ship.id(), List.copyOf(part)));
         }
         v.send(posesOf(List.of(w), true));
+        v.send(w.controls);
         if (!w.riders.isEmpty()) {
             v.send(new ShipPayloads.Riders(ship.id(), List.copyOf(w.riders.values()), new int[0]));
         }
@@ -530,6 +536,28 @@ public final class ShipSync {
             Viewer v = known.get(id);
             if (v != null) {
                 v.send(riders);
+            }
+        }
+    }
+
+    private static ShipPayloads.Controls controlsOf(ShipRecord ship) {
+        ShipMass mass = ship.mass();
+        // Gravity to a tenth: it changes all the time as a ship climbs.
+        return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(),
+                mass == null ? 0 : (float) mass.mass(), Math.round(ship.gravity() * 10) / 10F);
+    }
+
+    /** Tells everyone who sees {@code w} how it is set and what it has to lift, if that changed. */
+    private void sendControls(Watched w) {
+        ShipPayloads.Controls now = controlsOf(w.ship);
+        if (now.equals(w.controls)) {
+            return;
+        }
+        w.controls = now;
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(now);
             }
         }
     }

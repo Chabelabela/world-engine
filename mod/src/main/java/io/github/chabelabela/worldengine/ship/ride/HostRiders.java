@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship.ride;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -57,6 +58,7 @@ public final class HostRiders {
     private final ServerLevel level;
     private final Set<Entity> aboard = Collections.newSetFromMap(new IdentityHashMap<>());
     private Int2ObjectMap<List<ShipPayloads.Rider>> places = new Int2ObjectOpenHashMap<>();
+    private final List<SeatEntity> seats = new ArrayList<>();
 
     public HostRiders(ServerLevel level) {
         this.level = level;
@@ -77,6 +79,11 @@ public final class HostRiders {
                 near.add(entity); // it may have been taken far from its ship
             }
         }
+        for (SeatEntity seat : seats) {
+            if (!seat.isRemoved()) {
+                near.add(seat);
+            }
+        }
         for (RideShip ship : ships) {
             near.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.REACH),
                     entity -> !(entity instanceof Player)));
@@ -84,7 +91,16 @@ public final class HostRiders {
         near.addAll(level.players());
         aboard.clear();
         places = new Int2ObjectOpenHashMap<>();
+        seats.clear();
         for (Entity entity : near) {
+            if (entity instanceof SeatEntity seat) {
+                carrySeat(seat);
+                seats.add(seat);
+                continue;
+            }
+            if (SeatEntity.of(entity) != null) {
+                continue; // carried with their seat, which clients keep in its place themselves
+            }
             if (ShipRides.decides(entity)) {
                 ShipRides.follow(entity);
             } else {
@@ -101,8 +117,28 @@ public final class HostRiders {
         }
     }
 
+    /** The seats someone sits in, as of the last tick. */
+    public Collection<SeatEntity> seats() {
+        return seats;
+    }
+
+    /** A seat, and whoever sits in it, are where the ship has it. */
+    private static void carrySeat(SeatEntity seat) {
+        seat.stay();
+        for (Entity passenger : seat.getPassengers()) {
+            seat.positionRider(passenger);
+            movedAlong(passenger);
+        }
+    }
+
     /** {@code ship} is about to be gone: everyone aboard goes on with the speed it had. */
     public void leave(RideShip ship) {
+        for (SeatEntity seat : seats) {
+            if (seat.ship() == ship) {
+                aboard.addAll(seat.getPassengers());
+                seat.ejectPassengers();
+            }
+        }
         for (Entity entity : aboard) {
             if (Riding.ship(entity) == ship.id()) {
                 ShipRides.leave(entity);
@@ -135,6 +171,11 @@ public final class HostRiders {
     /** Puts a player at {@code at} without asking their client, whose own ship takes them there. */
     private static void put(Entity entity, Vec3 at) {
         entity.setPos(at);
+        movedAlong(entity);
+    }
+
+    /** A player was moved with a ship, which isn't a move of theirs. */
+    private static void movedAlong(Entity entity) {
         if (entity instanceof ServerPlayer player && player.connection != null) {
             player.connection.resetPosition();
             ((Listener) player.connection).worldengine$movedAlong();
@@ -145,6 +186,9 @@ public final class HostRiders {
     /** {@code player}'s client told where they are aboard a ship, or that they are aboard none. */
     public static void told(ServerPlayer player, ShipPayloads.Aboard payload) {
         Riding riding = Riding.of(player);
+        if (riding != null && riding.seated()) {
+            return; // told before their client knew that they sat down
+        }
         int now = riding == null ? 0 : riding.ship;
         RideShip ship = RideShips.get(player.level(), payload.ship());
         if (ship == null || !finite(payload.place()) || !ShipRides.inReach(ship, payload.place())
@@ -224,6 +268,9 @@ public final class HostRiders {
      */
     public static void teleported(ServerPlayer player) {
         Riding riding = Riding.of(player);
+        if (riding != null && riding.seated()) {
+            return; // vanilla puts whoever sits down on their seat
+        }
         RideShip ship = ShipRides.shipOf(player);
         Vec3 at = player.position();
         if (ship == null || riding.told == null
@@ -257,8 +304,13 @@ public final class HostRiders {
     /** Where {@code player} is aboard a ship, to be saved with them; null if they are aboard none. */
     public static Berth berth(ServerPlayer player) {
         Riding riding = Riding.of(player);
-        return riding == null || riding.ship == 0 || riding.told == null ? null
-                : new Berth(riding.ship, riding.told, riding.up);
+        if (riding == null || riding.ship == 0 || riding.told == null) {
+            return null;
+        }
+        SeatEntity seat = SeatEntity.of(player);
+        RideShip ship = seat == null ? null : seat.ship();
+        return ship == null ? new Berth(riding.ship, riding.told, riding.up)
+                : new Berth(riding.ship, seat.beside(ship, player), ship.frame().up(Direction.UP));
     }
 
     /** {@code player} joined: back aboard the ship they left the game on, wherever it is now. */

@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.mixin;
 
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.ValueInput;
@@ -28,6 +29,14 @@ abstract class ServerPlayerMixin implements HostRiders.Sleeper {
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
     private void worldengine$saveBerth(ValueOutput output, CallbackInfo ci) {
         output.storeNullable(WORLDENGINE$BERTH, HostRiders.Berth.CODEC, HostRiders.berth((ServerPlayer) (Object) this));
+    }
+
+    /** Seats aren't saved: whoever sits in one comes back beside it. */
+    @Inject(method = "saveParentVehicle", at = @At("HEAD"), cancellable = true)
+    private void worldengine$noSeat(ValueOutput output, CallbackInfo ci) {
+        if (SeatEntity.of((ServerPlayer) (Object) this) != null) {
+            ci.cancel();
+        }
     }
 
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))

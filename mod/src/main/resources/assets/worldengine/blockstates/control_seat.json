@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "worldengine:block/control_seat"
+    },
+    "facing=east": {
+      "model": "worldengine:block/control_seat",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "worldengine:block/control_seat",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "worldengine:block/control_seat",
+      "y": 270
+    }
+  }
+}

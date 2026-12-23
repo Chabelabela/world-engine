@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "worldengine:block/thruster"
+    },
+    "facing=up": {
+      "model": "worldengine:block/thruster",
+      "x": 180
+    },
+    "facing=south": {
+      "model": "worldengine:block/thruster",
+      "x": 90
+    },
+    "facing=north": {
+      "model": "worldengine:block/thruster",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west": {
+      "model": "worldengine:block/thruster",
+      "x": 90,
+      "y": 90
+    },
+    "facing=east": {
+      "model": "worldengine:block/thruster",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

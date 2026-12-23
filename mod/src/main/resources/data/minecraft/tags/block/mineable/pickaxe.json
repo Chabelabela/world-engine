@@ -1,0 +1,8 @@
+{
+  "values": [
+    "worldengine:ship_core",
+    "worldengine:thruster",
+    "worldengine:reaction_wheel",
+    "worldengine:control_seat"
+  ]
+}

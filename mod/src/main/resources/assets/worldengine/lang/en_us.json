@@ -2,5 +2,11 @@
   "generator.worldengine.universe": "World Engine",
   "biome.worldengine.barren": "Barren",
   "biome.worldengine.void": "Void",
-  "block.worldengine.ship_core": "Ship Core"
+  "block.worldengine.ship_core": "Ship Core",
+  "block.worldengine.thruster": "Thruster",
+  "block.worldengine.reaction_wheel": "Reaction Wheel",
+  "block.worldengine.control_seat": "Control Seat",
+  "block.worldengine.control_seat.no_ship": "This seat isn't part of a ship yet: use the structure's Ship Core first",
+  "block.worldengine.control_seat.taken": "Someone is sitting here",
+  "entity.worldengine.seat": "Control Seat"
 }

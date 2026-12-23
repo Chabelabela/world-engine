@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import java.util.List;
@@ -26,10 +27,15 @@ public final class ShipRecord implements RideShip {
             Codec.INT.listOf(3, 3).fieldOf("min").forGetter(s -> List.of(s.min[0], s.min[1], s.min[2])),
             Codec.INT.listOf(3, 3).fieldOf("max").forGetter(s -> List.of(s.max[0], s.max[1], s.max[2])),
             Codec.INT.fieldOf("blocks").forGetter(ShipRecord::blockCount),
-            Codec.DOUBLE.listOf(13, 13).fieldOf("motion").forGetter(s -> motionList(s.motion)))
-            .apply(i, (id, plot, anchorY, min, max, blocks, motion) -> new ShipRecord(id, plot, anchorY,
-                    new int[] {min.get(0), min.get(1), min.get(2)}, new int[] {max.get(0), max.get(1), max.get(2)},
-                    blocks, motionOf(motion))));
+            Codec.DOUBLE.listOf(13, 13).fieldOf("motion").forGetter(s -> motionList(s.motion)),
+            Codec.floatRange(0, 1).optionalFieldOf("throttle", 0F).forGetter(ShipRecord::throttle),
+            Codec.BOOL.optionalFieldOf("assist", true).forGetter(ShipRecord::assist))
+            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist) -> {
+                ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
+                        new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
+                ship.setControls(throttle, assist);
+                return ship;
+            }));
 
     private final int id;
     private final int plot;
@@ -42,6 +48,10 @@ public final class ShipRecord implements RideShip {
     private volatile ShipMass mass;
     private ShipFrame frame;
     private ShipFrame before;
+    private final ShipParts parts = new ShipParts();
+    private float throttle;
+    private boolean assist = true;
+    private double gravity;
 
     ShipRecord(int id, int plot, int anchorY, int[] min, int[] max, int blockCount, ShipMotion motion) {
         this.id = id;
@@ -146,9 +156,38 @@ public final class ShipRecord implements RideShip {
         return new ShipFrame(m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw());
     }
 
+    /** What makes the ship fly. */
+    public ShipParts parts() {
+        return parts;
+    }
+
+    /** How far open the pilot left the throttle, 0 to 1. */
+    public float throttle() {
+        return throttle;
+    }
+
+    /** Whether the reaction wheels hold the ship steady by themselves. */
+    public boolean assist() {
+        return assist;
+    }
+
+    public void setControls(float throttle, boolean assist) {
+        this.throttle = throttle;
+        this.assist = assist;
+    }
+
     /** The ship's mass properties, or null until the physics thread has added it. */
     public ShipMass mass() {
         return mass;
+    }
+
+    /** How strongly the planet below pulls the ship, in m/s². */
+    public double gravity() {
+        return gravity;
+    }
+
+    void setGravity(double gravity) {
+        this.gravity = gravity;
     }
 
     void setMass(ShipMass mass) {
