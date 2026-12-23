@@ -4,27 +4,40 @@
   "package": "io.github.chabelabela.worldengine.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "AbstractArrowMixin",
     "AttributeTrackSamplerMixin",
+    "BucketItemMixin",
     "EntityMixin",
     "EnvironmentAttributeSystemMixin",
     "EnvironmentAttributeValueSamplerMixin",
+    "FallingBlockEntityMixin",
+    "LevelMixin",
     "LivingEntityMixin",
+    "PlayerListMixin",
     "PlayerMixin",
     "ServerGamePacketListenerImplMixin",
     "ServerLevelMixin",
+    "ServerPlayerGameModeMixin",
     "ServerPlayerMixin"
   ],
   "client": [
+    "client.AbstractSoundInstanceMixin",
     "client.CameraMixin",
     "client.ClientChunkCacheMixin",
     "client.ClientLevelMixin",
     "client.ClientPacketListenerMixin",
     "client.EntityRendererMixin",
+    "client.LevelExtractorMixin",
+    "client.LevelRendererMixin",
     "client.LivingEntityRendererMixin",
     "client.LocalPlayerMixin",
+    "client.MultiPlayerGameModeMixin",
+    "client.ParticleMixin",
+    "client.QuadParticleGroupMixin",
     "client.RenderSectionRegionMixin",
     "client.SkyRendererMixin",
-    "client.SodiumLevelSliceMixin"
+    "client.SodiumLevelSliceMixin",
+    "client.SoundEngineMixin"
   ],
   "injectors": {
     "defaultRequire": 1

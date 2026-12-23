@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
@@ -10,6 +11,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -22,7 +24,8 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.LightLayer;
-import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -35,6 +38,10 @@ import org.joml.Vector3f;
  * One ship as a client sees it: its copy of the ship's blocks (filled by the server's start, sections and edits), where
  * the server says it is ({@link PoseTrack}), its meshes on the GPU, and its block entities. Meshing runs off the render
  * thread, one job at a time per ship ({@link ShipMesher}); everything else is on the render thread.
+ *
+ * <p>The ship's blocks are also in its plot in the client's level ({@link PlotChunks}), where the player's own changes
+ * to them show at once, before the server confirms them, as vanilla's do in the world. Where the plot differs from the
+ * copy, that is a guess: it is drawn, and collided with, but the copy stays as the server has it.
  */
 final class ClientShip implements RideShip, AutoCloseable {
     /**
@@ -42,11 +49,24 @@ final class ClientShip implements RideShip, AutoCloseable {
      * the world's light to be known there.
      */
     static final int LIGHT_TICKS = 10;
+    /** A guess the server hasn't confirmed or corrected for this long is dropped. */
+    static final int GUESS_TICKS = 100;
+    /** How vanilla sets a block the server tells of. */
+    private static final int SERVER_FLAGS = Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE;
+
+    /** A block of the plot that isn't the copy's, since {@code tick}. */
+    private record Guess(BlockState state, long tick) {
+    }
 
     final int id;
     private BlockPos anchor;
+    /** The box of the server's blocks, and of those with the guesses. */
+    private int[] serverMin;
+    private int[] serverMax;
     private int[] min;
     private int[] max;
+    private AABB box;
+    private final Long2ObjectMap<Guess> guesses = new Long2ObjectOpenHashMap<>();
     final ShipCopy copy = new ShipCopy();
     final PoseTrack track = new PoseTrack();
     private final PlotChunks plots;
@@ -119,7 +139,12 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     @Override
     public AABB box() {
-        return new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+        return box;
+    }
+
+    @Override
+    public ShipFrame aimFrame() {
+        return ClientShips.aimFrame(this);
     }
 
     @Override
@@ -128,11 +153,13 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     /** The server starts sending the ship (again): its copy is refilled; its meshes stay until the new ones are ready. */
-    void start(ShipPayloads.Start start) {
+    void start(ShipPayloads.Start start, ClientLevel level) {
         forgetPlot();
+        guesses.clear();
         anchor = start.anchor();
-        min = start.min().clone();
-        max = start.max().clone();
+        serverMin = start.min().clone();
+        serverMax = start.max().clone();
+        fitBox(level);
         expectedSections = start.sections();
         expectedHash = start.hash();
         serverHash = start.hash();
@@ -154,14 +181,14 @@ final class ClientShip implements RideShip, AutoCloseable {
             int oy = ShipCells.y(section.key()) << 4;
             int oz = ShipCells.z(section.key()) << 4;
             BlockState[] states = section.states();
-            for (int i = 0; i < states.length && level != null; i++) {
+            for (int i = 0; i < states.length; i++) {
                 if (!states[i].isAir()) {
                     plots.setBlock(level, anchor.offset(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15)), states[i]);
                 }
             }
             for (ShipPayloads.BlockEntityTag be : section.blockEntities()) {
                 int i = be.index();
-                refreshBlockEntity(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15), level);
+                refreshBlockEntity(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15), level, true);
             }
         }
         remeshAll = true;
@@ -174,75 +201,136 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     /** Blocks of the ship changed; true if the copy no longer matches the server's hash. */
-    boolean edits(ShipPayloads.Edits edits, ClientLevel level) {
+    boolean edits(ShipPayloads.Edits edits, ClientLevel level, long tick) {
+        serverMin = edits.min().clone();
+        serverMax = edits.max().clone();
+        fitBox(level);
         copy.apply(edits);
         serverHash = edits.hash();
         for (long pos : edits.positions()) {
             int x = ShipCells.x(pos);
             int y = ShipCells.y(pos);
             int z = ShipCells.z(pos);
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        dirty.add(ShipCells.sectionOf(x + dx, y + dy, z + dz));
-                    }
-                }
-            }
-            if (level != null) {
-                plots.setBlock(level, anchor.offset(x, y, z), copy.get(x, y, z));
-            }
-            refreshBlockEntity(x, y, z, level);
+            // If the player has changed it too, vanilla keeps this until the server has seen that change.
+            level.setServerVerifiedBlockState(anchor.offset(x, y, z), copy.get(x, y, z), SERVER_FLAGS);
+            blockChanged(x, y, z, level, tick);
+            refreshBlockEntity(x, y, z, level, true);
         }
-        failed = false;
         return complete && copy.hash() != edits.hash();
     }
 
-    /** Makes the client block entity at (x, y, z) of the ship's frame match the copy's block and tag. */
-    private void refreshBlockEntity(int x, int y, int z, ClientLevel level) {
+    /** The plot's block at (x, y, z) of the ship's frame, or the copy's, may have changed. */
+    void blockChanged(int x, int y, int z, ClientLevel level, long tick) {
         long key = ShipCells.pack(x, y, z);
-        BlockEntity old = blockEntities.remove(key);
-        if (old != null) {
+        BlockState now = level.getBlockState(anchor.offset(x, y, z));
+        if (now != copy.get(x, y, z)) {
+            guesses.put(key, new Guess(now, tick));
+        } else {
+            guesses.remove(key);
+        }
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    dirty.add(ShipCells.sectionOf(x + dx, y + dy, z + dz));
+                }
+            }
+        }
+        failed = false;
+        fitBox(level);
+        refreshBlockEntity(x, y, z, level, false);
+    }
+
+    /** Drops the guesses that the server should have confirmed or corrected long ago. */
+    private void dropOldGuesses(ClientLevel level, long tick) {
+        for (long pos : guesses.keySet().toLongArray()) {
+            Guess guess = guesses.get(pos);
+            if (guess != null && tick - guess.tick() > GUESS_TICKS) {
+                int x = ShipCells.x(pos);
+                int y = ShipCells.y(pos);
+                int z = ShipCells.z(pos);
+                level.setServerVerifiedBlockState(anchor.offset(x, y, z), copy.get(x, y, z), SERVER_FLAGS);
+                blockChanged(x, y, z, level, tick);
+            }
+        }
+    }
+
+    /** Fits the box around the server's blocks and the guesses; the plot has room for a block more all around. */
+    private void fitBox(ClientLevel level) {
+        min = serverMin.clone();
+        max = serverMax.clone();
+        for (Long2ObjectMap.Entry<Guess> entry : guesses.long2ObjectEntrySet()) {
+            if (!entry.getValue().state().isAir()) {
+                int[] at = {ShipCells.x(entry.getLongKey()), ShipCells.y(entry.getLongKey()),
+                    ShipCells.z(entry.getLongKey())};
+                for (int i = 0; i < 3; i++) {
+                    min[i] = Math.min(min[i], at[i]);
+                    max[i] = Math.max(max[i], at[i]);
+                }
+            }
+        }
+        box = new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+        plots.ensure(level, Shipyard.plotAt(anchor.getX(), anchor.getZ()),
+                anchor.offset(min[0] - 1, min[1], min[2] - 1), anchor.offset(max[0] + 1, max[1], max[2] + 1));
+    }
+
+    /** The copy's sections with the guesses in them, for another thread to read. */
+    private Long2ObjectMap<BlockState[]> sections() {
+        Long2ObjectMap<BlockState[]> sections = copy.sections();
+        LongSet guessedIn = new LongOpenHashSet();
+        for (Long2ObjectMap.Entry<Guess> entry : guesses.long2ObjectEntrySet()) {
+            int x = ShipCells.x(entry.getLongKey());
+            int y = ShipCells.y(entry.getLongKey());
+            int z = ShipCells.z(entry.getLongKey());
+            long key = ShipCells.sectionOf(x, y, z);
+            BlockState[] states = sections.get(key);
+            if (guessedIn.add(key)) {
+                if (states == null) {
+                    states = new BlockState[ShipCells.SECTION_BLOCKS];
+                    Arrays.fill(states, Blocks.AIR.defaultBlockState());
+                } else {
+                    states = states.clone();
+                }
+                sections.put(key, states);
+            }
+            states[ShipCells.indexIn(x, y, z)] = entry.getValue().state();
+        }
+        return sections;
+    }
+
+    /**
+     * Keeps the block entity that the plot has at (x, y, z) of the ship's frame, if any, to draw it; with
+     * {@code load}, it first takes the server's data.
+     */
+    private void refreshBlockEntity(int x, int y, int z, ClientLevel level, boolean load) {
+        long key = ShipCells.pack(x, y, z);
+        BlockEntity now = level.getBlockEntity(anchor.offset(x, y, z));
+        BlockEntity old = blockEntities.get(key);
+        if (old != now) {
+            blockEntities.remove(key);
             renderStates.remove(old);
-            plots.setBlockEntity(old.getBlockPos(), null);
+            if (now != null) {
+                blockEntities.put(key, now);
+            }
         }
-        BlockState state = copy.get(x, y, z);
-        CompoundTag tag = copy.blockEntity(key);
-        if (level == null || anchor == null || !state.hasBlockEntity()
-                || !(state.getBlock() instanceof EntityBlock block)) {
-            return;
-        }
-        // At its plot position, so that renderers which look at neighbours (a double chest) find the plot's.
-        BlockEntity be = block.newBlockEntity(anchor.offset(x, y, z), state);
-        if (be == null) {
-            return;
-        }
-        be.setLevel(level);
+        CompoundTag tag = load && now != null ? copy.blockEntity(key) : null;
         if (tag != null) {
             try {
-                be.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag));
+                now.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag));
             } catch (RuntimeException e) {
                 WorldEngineMod.LOGGER.warn("Ship {}: could not load the block entity at {} {} {}", id, x, y, z, e);
             }
         }
-        blockEntities.put(key, be);
-        plots.setBlockEntity(be.getBlockPos(), be);
     }
 
     /** One client tick: the world's light, and meshing. */
     void tick(ClientLevel level, long tick, ShipMesher.Settings settings, Vector3d camera) {
+        if (!guesses.isEmpty()) {
+            dropOldGuesses(level, tick);
+        }
         if (!lightSampled || tick % LIGHT_TICKS == 0) {
             sampleLight(level);
         }
-        if (job != null && job.isDone()) {
-            try {
-                take(job.join());
-            } catch (RuntimeException e) {
-                WorldEngineMod.LOGGER.error("Ship {}: meshing failed; it is meshed again when it changes", id, e);
-                failed = true;
-                remeshAll = true;
-            }
-            job = null;
-        }
+        takeMeshes();
         boolean lightKnown = lightSampled || ++unlitTicks > LIGHT_TICKS;
         if (job == null && lightKnown && complete && !failed && track.hasPose()
                 && (remeshAll || lightChanged || !dirty.isEmpty())) {
@@ -336,12 +424,27 @@ final class ClientShip implements RideShip, AutoCloseable {
         int height = (Math.floorDiv(max[1], 16) + 2) * 16 - minY;
         jobCamera = new Vector3f((float) local.x, (float) local.y, (float) local.z);
         jobWasAll = remeshAll;
-        ShipMesher.Input input = new ShipMesher.Input(copy.sections(), new LongOpenHashSet(dirty), remeshAll, skyMax,
+        ShipMesher.Input input = new ShipMesher.Input(sections(), new LongOpenHashSet(dirty), remeshAll, skyMax,
                 outsideBlock, light, jobCamera, level, tintAt, minY, height, settings);
         dirty.clear();
         remeshAll = false;
         lightChanged = false;
         job = CompletableFuture.supplyAsync(() -> ShipMesher.run(input), Util.backgroundExecutor());
+    }
+
+    /** Takes the new meshes, if they are ready: every frame, so that what a player builds shows as soon as it can. */
+    void takeMeshes() {
+        if (job == null || !job.isDone()) {
+            return;
+        }
+        try {
+            take(job.join());
+        } catch (RuntimeException e) {
+            WorldEngineMod.LOGGER.error("Ship {}: meshing failed; it is meshed again when it changes", id, e);
+            failed = true;
+            remeshAll = true;
+        }
+        job = null;
     }
 
     /** Uploads a finished job's meshes, replacing the sections it meshed (all of them, if it meshed all). */
@@ -378,8 +481,7 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     private void forgetPlot() {
         if (anchor != null) {
-            plots.forget((anchor.getX() + min[0]) >> 4, (anchor.getZ() + min[2]) >> 4, (anchor.getX() + max[0]) >> 4,
-                    (anchor.getZ() + max[2]) >> 4);
+            plots.forget(Shipyard.plotAt(anchor.getX(), anchor.getZ()));
         }
     }
 
@@ -395,6 +497,11 @@ final class ClientShip implements RideShip, AutoCloseable {
     /** True if the copy is complete but doesn't match the hash the server last gave: it is to be asked for again. */
     boolean wrong() {
         return complete && copy.hash() != serverHash;
+    }
+
+    /** How many blocks of the plot aren't the copy's. */
+    int guesses() {
+        return guesses.size();
     }
 
     /** The ship's light from the last finished mesh, or null before it. */

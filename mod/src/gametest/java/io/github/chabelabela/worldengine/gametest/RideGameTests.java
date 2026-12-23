@@ -53,7 +53,7 @@ public class RideGameTests {
     private static final int HIGH = 60;
 
     /** A 7x7 deck of planks with its Ship Core in the middle, a wall along its east edge and a roof beside it. */
-    private static final class Deck implements AutoCloseable {
+    static final class Deck implements AutoCloseable {
         final GameTestHelper helper;
         final ServerLevel level;
         final ShipHost host;
@@ -127,7 +127,7 @@ public class RideGameTests {
         }
     }
 
-    private static double[] roll(double degrees) {
+    static double[] roll(double degrees) {
         double half = Math.toRadians(degrees) / 2;
         return new double[] {0, 0, Math.sin(half), Math.cos(half)};
     }
@@ -376,7 +376,7 @@ public class RideGameTests {
 
     // ------------------------------------------------------------------------------------------------ players
 
-    private static ServerPlayer player(GameTestHelper helper, Vec3 at) {
+    static ServerPlayer player(GameTestHelper helper, Vec3 at) {
         ServerLevel level = helper.getLevel();
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(
                 new GameProfile(UUID.randomUUID(), "rider"), false);
@@ -403,7 +403,7 @@ public class RideGameTests {
     }
 
     /** What a client sends each tick its player is aboard: where in the ship, then the move. */
-    private static void send(ServerPlayer player, int ship, Vec3 place, Vec3 world) {
+    static void send(ServerPlayer player, int ship, Vec3 place, Vec3 world) {
         HostRiders.told(player, ship == 0 ? ShipPayloads.Aboard.NONE
                 : new ShipPayloads.Aboard(ship, place, Direction.UP, true));
         player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(world, true, false));

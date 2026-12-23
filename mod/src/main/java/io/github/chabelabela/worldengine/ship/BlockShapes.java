@@ -50,6 +50,19 @@ public final class BlockShapes {
         return boxes == null || !boxes.isEmpty();
     }
 
+    /** True if a ship's body is the same with {@code a} at {@code pos} as with {@code b}: shape and mass. */
+    static boolean sameBody(BlockGetter level, BlockPos pos, BlockState a, BlockState b) {
+        if (a.isAir() || b.isAir()) {
+            return a.isAir() && b.isAir();
+        }
+        if (BlockMasses.density(a) != BlockMasses.density(b)) {
+            return false;
+        }
+        VoxelShape one = a.getCollisionShape(level, pos);
+        VoxelShape other = b.getCollisionShape(level, pos);
+        return one == other || one.toAabbs().equals(other.toAabbs());
+    }
+
     private static double clamp(double v) {
         return Math.max(-1, Math.min(2, v));
     }

@@ -5,6 +5,7 @@ import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
@@ -15,6 +16,7 @@ import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
@@ -40,13 +43,17 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Runs the ships of one level. It owns their physics world, on its own {@link PhysicsThread}, and every server tick:
  * <ul>
  *   <li>takes the ships' latest motion from the physics thread into {@link Ships}, which is saved with the level;
+ *   <li>takes what changed in the ships' plots: a ship whose shape or mass changed is built again for the physics
+ *       world, where it is and moving as it was ({@link #takeChanges});
  *   <li>gives the physics world the terrain around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
@@ -70,6 +77,8 @@ public final class ShipHost implements AutoCloseable {
     public static final int MAX_PENDING_TICKS = 2;
     /** Gravity is checked this often. */
     public static final int GRAVITY_TICKS = 20;
+    /** A changed ship is built again at most every tick, and one tick less often for each this many blocks. */
+    static final int BLOCKS_PER_TICK = 4096;
     /** The chunks a ship needs stay loaded this long after it last needed them. */
     static final long TICKET_TICKS = 40;
     /** GameTest hosts' gravity everywhere: their level puts tests far from every planet. */
@@ -79,6 +88,14 @@ public final class ShipHost implements AutoCloseable {
     @FunctionalInterface
     public interface Gravity {
         double at(double x, double y, double z);
+    }
+
+    /** What changed in a ship's plot since it was last taken. */
+    private static final class Changes {
+        /** The ship's shape or mass changed. */
+        boolean body;
+        /** Where liquids got to. */
+        final Set<BlockPos> liquids = new HashSet<>();
     }
 
     private static TicketType shipTicket;
@@ -95,6 +112,8 @@ public final class ShipHost implements AutoCloseable {
     private final Set<Long> dirty = new HashSet<>();
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
     private final Map<Integer, Double> lastGravity = new HashMap<>();
+    private final Map<Integer, Changes> changed = new TreeMap<>();
+    private final Map<Integer, Long> built = new HashMap<>(); // ship → tick its body was last built again
     private long ticks;
     private boolean stopped;
 
@@ -151,6 +170,13 @@ public final class ShipHost implements AutoCloseable {
                             + "session", e);
                     universe = null;
                 }
+            }
+        });
+        // Before vanilla confirms the players' own changes to them, which it does right after ticking the levels.
+        ServerTickEvents.END_LEVEL_TICK.register(level -> {
+            if (universe != null && universe.level == level) {
+                universe.takeChanges();
+                universe.sync.sendChanges();
             }
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -237,6 +263,34 @@ public final class ShipHost implements AutoCloseable {
         }
     }
 
+    /** Every block that is set passes through here: ships hear of what changes in their plots. */
+    public static void onBlockChanged(ServerLevel level, BlockPos pos, BlockState old, BlockState now) {
+        int plot = Shipyard.plotAt(pos.getX(), pos.getZ());
+        if (plot < 0 || old == now) {
+            return;
+        }
+        for (ShipHost host : LIVE) {
+            ShipRecord ship = host.level == level ? host.ships.inPlot(plot) : null;
+            if (ship != null && host.added.contains(ship.id())) {
+                host.changed(ship, pos, old, now);
+            }
+        }
+    }
+
+    private void changed(ShipRecord ship, BlockPos pos, BlockState old, BlockState now) {
+        Changes changes = changed.computeIfAbsent(ship.id(), id -> new Changes());
+        ship.setBlockCount(ship.blockCount() + (now.isAir() ? 0 : 1) - (old.isAir() ? 0 : 1));
+        if (now.getBlock() instanceof LiquidBlock) {
+            changes.liquids.add(pos.immutable());
+        } else if (!now.isAir()) {
+            BlockPos anchor = ship.anchor();
+            ship.reachTo(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ());
+        }
+        changes.body |= !BlockShapes.sameBody(level, pos, old, now);
+        ships.setDirty();
+        sync.onBlockUpdated(pos);
+    }
+
     public ServerLevel level() {
         return level;
     }
@@ -315,7 +369,7 @@ public final class ShipHost implements AutoCloseable {
             return false;
         }
         ShipBlocks blocks = new ShipBlocks();
-        if (!readPlot(ship, blocks)) {
+        if (!readPlot(ship, blocks, null, null)) {
             WorldEngineMod.LOGGER.error("Ship {}'s plot {} has nothing to collide with; forgetting the ship", id,
                     ship.plot());
             ships.remove(id);
@@ -344,8 +398,11 @@ public final class ShipHost implements AutoCloseable {
         return true;
     }
 
-    /** Adds the blocks of {@code ship}'s plot to {@code blocks}, in the ship's frame; true if any collides. */
-    private boolean readPlot(ShipRecord ship, ShipBlocks blocks) {
+    /**
+     * Adds the blocks of {@code ship}'s plot to {@code blocks}, in the ship's frame, and widens the box from
+     * {@code low} to {@code high} (null for none) to hold them; true if any collides.
+     */
+    private boolean readPlot(ShipRecord ship, ShipBlocks blocks, int[] low, int[] high) {
         BlockPos anchor = ship.anchor();
         int[] min = ship.min();
         int[] max = ship.max();
@@ -356,8 +413,17 @@ public final class ShipHost implements AutoCloseable {
                 for (int dx = min[0]; dx <= max[0]; dx++) {
                     pos.set(anchor.getX() + dx, anchor.getY() + dy, anchor.getZ() + dz);
                     BlockState state = level.getBlockState(pos);
-                    if (!state.isAir()) {
-                        collides |= BlockShapes.addToShip(blocks, dx, dy, dz, level, pos, state);
+                    if (state.isAir()) {
+                        continue;
+                    }
+                    collides |= BlockShapes.addToShip(blocks, dx, dy, dz, level, pos, state);
+                    if (low != null) {
+                        low[0] = Math.min(low[0], dx);
+                        low[1] = Math.min(low[1], dy);
+                        low[2] = Math.min(low[2], dz);
+                        high[0] = Math.max(high[0], dx);
+                        high[1] = Math.max(high[1], dy);
+                        high[2] = Math.max(high[2], dz);
                     }
                 }
             }
@@ -365,12 +431,91 @@ public final class ShipHost implements AutoCloseable {
         return collides;
     }
 
+    /**
+     * Takes what changed in the ships' plots since the last time: liquids run off, and ships whose shape or mass
+     * changed are built again.
+     */
+    void takeChanges() {
+        if (changed.isEmpty()) {
+            return;
+        }
+        for (Changes changes : List.copyOf(changed.values())) {
+            List<BlockPos> liquids = List.copyOf(changes.liquids);
+            changes.liquids.clear();
+            for (BlockPos pos : liquids) {
+                if (level.getBlockState(pos).getBlock() instanceof LiquidBlock) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), ShipAssembly.REMOVE_FLAGS);
+                }
+            }
+        }
+        for (int id : List.copyOf(changed.keySet())) {
+            ShipRecord ship = ships.get(id);
+            if (ship == null || !changed.get(id).body) {
+                changed.remove(id);
+            } else if (ticks - built.getOrDefault(id, Long.MIN_VALUE / 2) > ship.blockCount() / BLOCKS_PER_TICK) {
+                changed.remove(id);
+                built.put(id, ticks);
+                rebuild(ship);
+            }
+        }
+    }
+
+    /**
+     * Builds {@code ship}'s body again from its plot, moving as it was. A ship with nothing left is gone; one with
+     * nothing left to collide with falls apart.
+     */
+    private void rebuild(ShipRecord ship) {
+        int id = ship.id();
+        if (ship.blockCount() > ShipBlocks.MAX_BLOCKS) {
+            WorldEngineMod.LOGGER.warn("Ship {} has {} blocks, over the {} it may have; it moves as it did before",
+                    id, ship.blockCount(), ShipBlocks.MAX_BLOCKS);
+            return;
+        }
+        ShipBlocks blocks = new ShipBlocks();
+        int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
+        int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+        if (!readPlot(ship, blocks, low, high)) {
+            if (blocks.size() > 0) {
+                BlockPos anchor = ship.anchor();
+                for (BlockPos pos : BlockPos.betweenClosed(anchor.offset(low[0], low[1], low[2]),
+                        anchor.offset(high[0], high[1], high[2]))) {
+                    level.destroyBlock(pos, true);
+                }
+            }
+            remove(id);
+            return;
+        }
+        ship.setBox(low, high);
+        ship.setBlockCount(blocks.size());
+        double g = lastGravity.getOrDefault(id, 0.0);
+        physics.submit(world -> {
+            ShipMass before = world.shipMass(id);
+            ShipMotion motion = world.ships().stream().filter(s -> s.id() == id).findFirst().orElseThrow().motion();
+            world.removeShip(id);
+            world.addShip(id, motion, blocks);
+            ShipMass after = world.shipMass(id);
+            // The centre of mass is another point of the ship now, which moves differently if the ship turns.
+            Vec3 way = new ShipFrame(0, 0, 0, motion.qx(), motion.qy(), motion.qz(), motion.qw()).toWorld(
+                    new Vec3(after.cx() - before.cx(), after.cy() - before.cy(), after.cz() - before.cz()));
+            Vec3 more = new Vec3(motion.wx(), motion.wy(), motion.wz()).cross(way);
+            world.setShipMotion(id, new ShipMotion(motion.x(), motion.y(), motion.z(), motion.qx(), motion.qy(),
+                    motion.qz(), motion.qw(), motion.vx() + more.x, motion.vy() + more.y, motion.vz() + more.z,
+                    motion.wx(), motion.wy(), motion.wz()));
+            world.setShipGravity(id, g);
+            ship.setMass(after);
+        });
+    }
+
     /** Removes ship {@code id} and clears its plot; false if there is no such ship. */
     public boolean remove(int id) {
-        ShipRecord ship = ships.remove(id);
+        ShipRecord ship = ships.get(id);
         if (ship == null) {
             return false;
         }
+        riders.leave(ship);
+        ships.remove(id);
+        changed.remove(id);
+        built.remove(id);
         sync.removed(id);
         clearPlot(ship);
         lastGravity.remove(id);
@@ -424,6 +569,10 @@ public final class ShipHost implements AutoCloseable {
         }
         Collection<ShipRecord> all = ships.all();
         all.forEach(ShipRecord::nextTick);
+        if (!stopped) {
+            takeChanges();
+            all = ships.all();
+        }
         if (!stopped && takeMotions()) {
             ships.setDirty();
         }

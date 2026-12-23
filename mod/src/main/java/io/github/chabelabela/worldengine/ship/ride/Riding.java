@@ -28,6 +28,8 @@ public final class Riding {
     Direction up = Direction.UP;
     /** It stands on the ship, rather than jumping or falling aboard it. */
     boolean standing;
+    /** It is an arrow that sticks in one of the ship's blocks. */
+    boolean stuck;
     /** The plot block it stands on, or null. */
     BlockPos support;
     /** The ship stopped it to the side in its last move. */

@@ -53,8 +53,8 @@ import net.minecraft.world.phys.Vec3;
  *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player, and then, for each ship,
  *       those aboard who moved in it, in {@link ShipPayloads.Riders}.
  * </ul>
- * A ship's box is fixed when it is assembled: changes outside it are not sent. A player who changes level is dropped
- * at once with {@link #forgetViewer}: their client forgot every ship, whatever this sync last knew.
+ * A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
+ * this sync last knew.
  */
 public final class ShipSync {
     /** How often who sees which ship is checked. */
@@ -173,13 +173,14 @@ public final class ShipSync {
             return;
         }
         BlockPos anchor = w.ship.anchor();
-        int x = pos.getX() - anchor.getX();
-        int y = pos.getY() - anchor.getY();
-        int z = pos.getZ() - anchor.getZ();
-        int[] min = w.ship.min();
-        int[] max = w.ship.max();
-        if (x >= min[0] && y >= min[1] && z >= min[2] && x <= max[0] && y <= max[1] && z <= max[2]) {
-            w.dirty.add(ShipCells.pack(x, y, z));
+        w.dirty.add(ShipCells.pack(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(),
+                pos.getZ() - anchor.getZ()));
+    }
+
+    /** Sends what changed in the ships' plots so far, rather than with the next {@link #tick}. */
+    public void sendChanges() {
+        for (Watched w : watched.values()) {
+            flush(w);
         }
     }
 
@@ -242,9 +243,7 @@ public final class ShipSync {
             trackNext = false;
             track();
         }
-        for (Watched w : watched.values()) {
-            flush(w);
-        }
+        sendChanges();
         sendPoses();
         for (Watched w : watched.values()) {
             sendRiders(w, riders.aboard(w.ship.id()));
@@ -467,7 +466,7 @@ public final class ShipSync {
         if (positions.isEmpty()) {
             return;
         }
-        ShipPayloads.Edits edits = new ShipPayloads.Edits(w.ship.id(),
+        ShipPayloads.Edits edits = new ShipPayloads.Edits(w.ship.id(), w.ship.min(), w.ship.max(),
                 positions.stream().mapToLong(Long::longValue).toArray(), states.toArray(BlockState[]::new),
                 tags.toArray(CompoundTag[]::new), w.copy.hash());
         for (UUID id : w.viewers) {
@@ -562,15 +561,15 @@ public final class ShipSync {
     }
 
     /**
-     * Keeps {@code ship}'s plot chunks loaded and ticking: radius 1, as a chunk only ticks (and vanilla only reports its
-     * block changes) one ticket level above merely loaded.
+     * Keeps {@code ship}'s plot chunks, and those it may be built into next, loaded and ticking: radius 1, as a chunk
+     * only ticks (and vanilla only reports its block changes) one ticket level above merely loaded.
      */
     private void keepPlotLoaded(ShipRecord ship) {
         BlockPos anchor = ship.anchor();
         int[] min = ship.min();
         int[] max = ship.max();
-        for (int cx = (anchor.getX() + min[0]) >> 4; cx <= (anchor.getX() + max[0]) >> 4; cx++) {
-            for (int cz = (anchor.getZ() + min[2]) >> 4; cz <= (anchor.getZ() + max[2]) >> 4; cz++) {
+        for (int cx = (anchor.getX() + min[0] - 1) >> 4; cx <= (anchor.getX() + max[0] + 1) >> 4; cx++) {
+            for (int cz = (anchor.getZ() + min[2] - 1) >> 4; cz <= (anchor.getZ() + max[2] + 1) >> 4; cz++) {
                 level.getChunkSource().addTicketWithRadius(ticket, new ChunkPos(cx, cz), 1);
             }
         }

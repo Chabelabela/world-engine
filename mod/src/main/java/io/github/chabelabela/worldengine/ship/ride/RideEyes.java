@@ -19,7 +19,7 @@ public final class RideEyes {
     /** As above, for eyes that are {@code height} above the feet. */
     public static Vec3 lean(Entity entity, Vec3 eyes, double height, float partialTick) {
         Riding riding = Riding.of(entity);
-        if (riding == null || riding.upright()) {
+        if (riding == null || riding.upright() || ShipUse.seems(entity)) {
             return eyes;
         }
         Vec3 lean = riding.lean(partialTick);
@@ -29,6 +29,7 @@ public final class RideEyes {
     /** The height {@code y} of vanilla's eyes, as low as {@code entity}'s are by its lean. */
     public static double lean(Entity entity, double y) {
         Riding riding = Riding.of(entity);
-        return riding == null || riding.upright() ? y : y + (riding.lean(1).y - 1) * entity.getEyeHeight();
+        return riding == null || riding.upright() || ShipUse.seems(entity) ? y
+                : y + (riding.lean(1).y - 1) * entity.getEyeHeight();
     }
 }

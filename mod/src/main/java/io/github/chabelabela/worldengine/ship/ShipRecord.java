@@ -34,9 +34,10 @@ public final class ShipRecord implements RideShip {
     private final int id;
     private final int plot;
     private final int anchorY;
-    private final int[] min;
-    private final int[] max;
-    private final int blockCount;
+    private int[] min;
+    private int[] max;
+    private AABB box;
+    private int blockCount;
     private volatile ShipMotion motion;
     private volatile ShipMass mass;
     private ShipFrame frame;
@@ -46,8 +47,7 @@ public final class ShipRecord implements RideShip {
         this.id = id;
         this.plot = plot;
         this.anchorY = anchorY;
-        this.min = min.clone();
-        this.max = max.clone();
+        setBox(min, max);
         this.blockCount = blockCount;
         this.motion = motion;
         this.frame = frameOf(motion);
@@ -86,6 +86,25 @@ public final class ShipRecord implements RideShip {
         return blockCount;
     }
 
+    void setBlockCount(int blockCount) {
+        this.blockCount = blockCount;
+    }
+
+    /** The ship's blocks now fill the box from {@code min} to {@code max} (inclusive), in its frame. */
+    void setBox(int[] min, int[] max) {
+        this.min = min.clone();
+        this.max = max.clone();
+        this.box = new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+    }
+
+    /** The ship has a block at (x, y, z) of its frame: its box reaches there from now on. */
+    void reachTo(int x, int y, int z) {
+        if (!box.contains(x + 0.5, y + 0.5, z + 0.5)) {
+            setBox(new int[] {Math.min(min[0], x), Math.min(min[1], y), Math.min(min[2], z)},
+                    new int[] {Math.max(max[0], x), Math.max(max[1], y), Math.max(max[2], z)});
+        }
+    }
+
     public ShipMotion motion() {
         return motion;
     }
@@ -115,7 +134,7 @@ public final class ShipRecord implements RideShip {
 
     @Override
     public AABB box() {
-        return new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+        return box;
     }
 
     @Override

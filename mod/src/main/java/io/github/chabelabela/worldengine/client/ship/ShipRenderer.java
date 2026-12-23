@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedSet;
 import net.fabricmc.fabric.api.client.rendering.v1.FeatureRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhases;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -24,6 +25,7 @@ import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.feature.FeatureFrameContext;
 import net.minecraft.client.renderer.feature.FeatureRenderer;
 import net.minecraft.client.renderer.feature.FeatureRendererType;
+import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.feature.submit.TranslucentSubmit;
 import net.minecraft.client.renderer.oit.OitStage;
 import net.minecraft.client.renderer.rendertype.PreparedRenderType;
@@ -31,6 +33,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -106,6 +109,7 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
         boolean cameraInWater = inWater(cam.x, cam.y, cam.z);
         List<Submit> afterWater = new ArrayList<>();
         for (ClientShip ship : ClientShips.all()) {
+            ship.takeMeshes();
             PoseTrack.Pose pose = ship.track.at(partialTick);
             if (pose == null || ship.meshes().isEmpty() && ship.blockEntities().isEmpty()) {
                 continue;
@@ -130,7 +134,9 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
                 }
             }
             if (!visible.isEmpty()) {
-                collector.submitCustom(SubmitRenderPhases.SOLID, new Submit(matrix, camLocal, visible, false, 0));
+                // Before what is drawn over blocks in the same phase: the cracks in them.
+                collector.order(-1).submitCustom(SubmitRenderPhases.SOLID,
+                        new Submit(matrix, camLocal, visible, false, 0));
                 if (translucent) {
                     double[] box = ship.worldBox(pose);
                     double x = (box[0] + box[3]) / 2;
@@ -183,30 +189,42 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
                     centre.y + 1, centre.z + 1))) {
                 continue;
             }
-            BlockEntityRenderState state = extract(dispatcher, ship, be, partialTick, cameraAtPlot);
+            poseStack.pushPose();
+            poseStack.mulPose(matrix);
+            poseStack.translate(x, y, z);
+            BlockEntityRenderState state = extract(dispatcher, ship, be, partialTick, cameraAtPlot,
+                    cracks(be, poseStack));
             if (state == null) {
+                poseStack.popPose();
                 continue;
             }
             int emission = be.getBlockState().getLightEmission();
             state.lightCoords = LightCoordsUtil.pack(Math.max(light.block(x, y, z), emission), light.sky(x, y, z));
-            poseStack.pushPose();
-            poseStack.mulPose(matrix);
-            poseStack.translate(x, y, z);
             dispatcher.submit(state, poseStack, collector, camera);
             poseStack.popPose();
         }
     }
 
+    /** The cracks in {@code be}'s block, which is drawn at {@code poseStack}, or null if nobody is breaking it. */
+    private static ModelFeatureRenderer.CrumblingOverlay cracks(BlockEntity be, PoseStack poseStack) {
+        ClientLevel level = Minecraft.getInstance().level;
+        SortedSet<BlockDestructionProgress> progress = level == null ? null
+                : level.destructionProgress().get(be.getBlockPos().asLong());
+        return progress == null || progress.isEmpty() ? null
+                : new ModelFeatureRenderer.CrumblingOverlay(progress.last().getProgress(), poseStack.last().copy());
+    }
+
     /** {@code be}'s render state this frame, or null if it has no renderer or is too far to draw. */
     @SuppressWarnings("unchecked")
     private static <E extends BlockEntity, S extends BlockEntityRenderState> S extract(
-            BlockEntityRenderDispatcher dispatcher, ClientShip ship, E be, float partialTick, Vec3 cameraAtPlot) {
+            BlockEntityRenderDispatcher dispatcher, ClientShip ship, E be, float partialTick, Vec3 cameraAtPlot,
+            ModelFeatureRenderer.CrumblingOverlay cracks) {
         BlockEntityRenderer<E, S> renderer = dispatcher.getRenderer(be);
         if (renderer == null || !be.getType().isValid(be.getBlockState()) || !renderer.shouldRender(be, cameraAtPlot)) {
             return null;
         }
         S state = (S) ship.renderState(be, renderer::createRenderState);
-        renderer.extractRenderState(be, state, partialTick, cameraAtPlot, null);
+        renderer.extractRenderState(be, state, partialTick, cameraAtPlot, cracks);
         return state;
     }
 

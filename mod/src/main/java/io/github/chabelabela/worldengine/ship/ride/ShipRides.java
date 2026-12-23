@@ -54,11 +54,15 @@ public final class ShipRides {
 
     // ------------------------------------------------------------------------------------------------ who takes part
 
-    /** True if ships stop and carry {@code entity}: not ghosts, passengers (their vehicle is), markers or arrows. */
+    /**
+     * True if ships stop and carry {@code entity}: not ghosts, passengers (their vehicle is) or markers, nor arrows
+     * unless they stick in one.
+     */
     public static boolean takesPart(Entity entity) {
         return !entity.noPhysics && !entity.isSpectator() && !entity.isPassenger() && !entity.isRemoved()
                 && entity.getPistonPushReaction() != PushReaction.IGNORE_ENTITY
-                && !(entity instanceof BlockAttachedEntity) && !(entity instanceof Projectile);
+                && !(entity instanceof BlockAttachedEntity)
+                && (!(entity instanceof Projectile) || Riding.of(entity) != null && Riding.of(entity).stuck);
     }
 
     /** True if this side works out where {@code entity} goes, rather than being told. */
@@ -79,6 +83,12 @@ public final class ShipRides {
      */
     static ShipFrame frame(Riding riding, RideShip ship) {
         return riding != null && riding.ship == ship.id() && riding.frame != null ? riding.frame : ship.frame();
+    }
+
+    /** As {@link #frame}, but where a ship {@code entity} isn't aboard is drawn: what it aims at. */
+    static ShipFrame aimFrame(Entity entity, RideShip ship) {
+        Riding riding = Riding.of(entity);
+        return riding != null && riding.ship == ship.id() && riding.frame != null ? riding.frame : ship.aimFrame();
     }
 
     // ------------------------------------------------------------------------------------------------ moving
@@ -218,11 +228,11 @@ public final class ShipRides {
     }
 
     /** The box of an entity standing at {@code feet}, but for the little its feet may be inside what it stands on. */
-    private static AABB aboveFeet(Vec3 feet, Direction up, double width, double height) {
+    static AABB aboveFeet(Vec3 feet, Direction up, double width, double height) {
         return ShipCollider.box(feet.add(up(up).scale(SUNK)), up, width, height - SUNK);
     }
 
-    private static Vec3 up(Direction up) {
+    static Vec3 up(Direction up) {
         return new Vec3(up.getStepX(), up.getStepY(), up.getStepZ());
     }
 
@@ -288,6 +298,21 @@ public final class ShipRides {
         riding.standing = true;
     }
 
+    /** {@code entity}, whose velocity is relative to {@code ship}, is aboard it from now on, though not standing. */
+    static void board(Entity entity, RideShip ship) {
+        Riding riding = Riding.make(entity);
+        forget(riding);
+        riding.ship = ship.id();
+        riding.frame = ship.frame();
+        riding.up = ship.frame().up(null);
+    }
+
+    /** {@code arrow} sticks in {@code ship} where it is, and stays there until it {@link #leave leaves}. */
+    public static void stick(Entity arrow, RideShip ship) {
+        board(arrow, ship);
+        Riding.of(arrow).stuck = true;
+    }
+
     /** {@code entity} isn't aboard any ship any more: it goes on with the speed the ship had there. */
     public static void leave(Entity entity) {
         Riding riding = Riding.of(entity);
@@ -305,6 +330,7 @@ public final class ShipRides {
         riding.ship = 0;
         riding.frame = null;
         riding.standing = false;
+        riding.stuck = false;
         riding.support = null;
         riding.told = null;
         riding.asked = null;
@@ -370,7 +396,9 @@ public final class ShipRides {
         riding.frame = to;
         turn(entity, riding, from.yawTo(to));
         Direction up = to.up(riding.up);
-        if (up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
+        if (riding.stuck) {
+            riding.up = up;
+        } else if (up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
             riding.up = up;
             Vec3 feet = to.toShip(entity.position());
             Vec3 out = ShipCollider.free(ShipCollider.box(feet, up, entity.getBbWidth(), entity.getBbHeight()), up,

@@ -101,6 +101,15 @@ public final class HostRiders {
         }
     }
 
+    /** {@code ship} is about to be gone: everyone aboard goes on with the speed it had. */
+    public void leave(RideShip ship) {
+        for (Entity entity : aboard) {
+            if (Riding.ship(entity) == ship.id()) {
+                ShipRides.leave(entity);
+            }
+        }
+    }
+
     /** Where each entity aboard ship {@code id} is in it, as of the last tick. */
     public List<ShipPayloads.Rider> aboard(int id) {
         return places.getOrDefault(id, List.of());

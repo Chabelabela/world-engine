@@ -2,6 +2,8 @@ package io.github.chabelabela.worldengine.content;
 
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
 import java.util.Locale;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -30,6 +32,10 @@ public final class ShipCoreBlock extends Block {
         if (host == null) {
             tell(player, "Ships need a World Engine world, with its native core loaded");
             return InteractionResult.FAIL;
+        }
+        if (Plots.at(level, pos) instanceof ShipRecord ship) {
+            tell(player, String.format(Locale.ROOT, "Ship %d: %,d blocks", ship.id(), ship.blockCount()));
+            return InteractionResult.SUCCESS_SERVER;
         }
         ShipAssembly.Result result = ShipAssembly.assemble(host, pos);
         tell(player, result.ok()

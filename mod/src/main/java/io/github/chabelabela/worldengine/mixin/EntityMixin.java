@@ -5,12 +5,15 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
+import io.github.chabelabela.worldengine.ship.ride.ShipUse;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PositionPath;
 import net.minecraft.world.level.Level;
@@ -28,19 +31,43 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Ships stop, hold up and carry entities (M2d, {@link ShipRides}). */
 @Mixin(Entity.class)
-abstract class EntityMixin implements Riding.Holder {
+abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
     @Shadow
     public Optional<BlockPos> mainSupportingBlockPos;
     @Shadow
     public boolean horizontalCollision;
     @Shadow
     private boolean onGroundNoBlocks;
+    @Shadow
+    private Vec3 position;
+    @Shadow
+    private BlockPos blockPosition;
+    @Shadow
+    private float yRot;
+    @Shadow
+    private float xRot;
+    @Shadow
+    public float yRotO;
+    @Shadow
+    public float xRotO;
 
     @Shadow
     public abstract Level level();
 
+    @Shadow
+    public abstract void setPos(Vec3 position);
+
     @Unique
     private Riding worldengine$riding;
+    /** Where it really is, while it seems to be in a ship's plot, and which way it looks. */
+    @Unique
+    private Vec3 worldengine$really;
+    @Unique
+    private BlockPos worldengine$reallyIn;
+    @Unique
+    private Vec3 worldengine$seeming;
+    @Unique
+    private float[] worldengine$looks;
 
     @Override
     public Riding worldengine$riding() {
@@ -50,6 +77,52 @@ abstract class EntityMixin implements Riding.Holder {
     @Override
     public void worldengine$setRiding(Riding riding) {
         worldengine$riding = riding;
+    }
+
+    @Override
+    public Vec3 worldengine$really() {
+        return worldengine$really;
+    }
+
+    @Override
+    public void worldengine$seem(Vec3 at, float yaw, float pitch) {
+        LivingEntity living = (Object) this instanceof LivingEntity l ? l : null;
+        worldengine$really = position;
+        worldengine$reallyIn = blockPosition;
+        worldengine$looks = new float[] {yRot, xRot, yRotO, xRotO, living == null ? 0 : living.yHeadRot,
+            living == null ? 0 : living.yHeadRotO};
+        worldengine$seeming = at;
+        // Straight into the fields: nobody is to take it for a move.
+        position = at;
+        blockPosition = BlockPos.containing(at);
+        yRot = yRotO = yaw;
+        xRot = xRotO = pitch;
+        if (living != null) {
+            living.yHeadRot = living.yHeadRotO = yaw;
+        }
+    }
+
+    @Override
+    public void worldengine$beBack() {
+        Vec3 now = position;
+        boolean moved = now != worldengine$seeming;
+        position = worldengine$really;
+        blockPosition = worldengine$reallyIn;
+        yRot = worldengine$looks[0];
+        xRot = worldengine$looks[1];
+        yRotO = worldengine$looks[2];
+        xRotO = worldengine$looks[3];
+        if ((Object) this instanceof LivingEntity living) {
+            living.yHeadRot = worldengine$looks[4];
+            living.yHeadRotO = worldengine$looks[5];
+        }
+        worldengine$really = null;
+        worldengine$reallyIn = null;
+        worldengine$seeming = null;
+        worldengine$looks = null;
+        if (moved) {
+            setPos(Plots.toWorld(level(), now));
+        }
     }
 
     @WrapOperation(method = "move", at = @At(value = "INVOKE",

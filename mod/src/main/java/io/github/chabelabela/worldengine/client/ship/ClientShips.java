@@ -1,8 +1,11 @@
 package io.github.chabelabela.worldengine.client.ship;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -12,12 +15,19 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.LightCoordsUtil;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3d;
 
 /**
@@ -31,6 +41,8 @@ public final class ClientShips {
      * copy is right.
      */
     static final int RESYNC_TICKS = 40;
+    /** Ships this near to the player, in blocks, have their torches burn and their leaves drip. */
+    private static final double ANIMATED = 16;
 
     private static final Int2ObjectMap<ClientShip> SHIPS = new Int2ObjectOpenHashMap<>();
     private static final PlotChunks PLOTS = new PlotChunks();
@@ -44,6 +56,10 @@ public final class ClientShips {
     private static long ticks;
     /** True while the client is in a World Engine universe: its shipyard is then not drawn as terrain. */
     private static volatile boolean universe;
+    /** The ships have gone on to the next tick, but the entities haven't yet. */
+    private static boolean entitiesWait;
+    /** How far through the tick whoever aims does so. */
+    private static float aimAt = 1;
 
     private ClientShips() {
     }
@@ -116,6 +132,12 @@ public final class ClientShips {
         return java.util.OptionalLong.of(ship.copy.hash());
     }
 
+    /** For tests: how many of ship {@code id}'s blocks here aren't as the server has them. */
+    public static int guesses(int id) {
+        ClientShip ship = SHIPS.get(id);
+        return ship == null ? 0 : ship.guesses();
+    }
+
     /** For tests: how many of ship {@code id}'s sections have meshes on the GPU (0 for no such ship). */
     public static int meshedSections(int id) {
         ClientShip ship = SHIPS.get(id);
@@ -134,10 +156,10 @@ public final class ClientShips {
     }
 
     private static void start(ShipPayloads.Start start) {
-        if (currentLevel() == null) {
-            return;
+        ClientLevel now = currentLevel();
+        if (now != null) {
+            SHIPS.computeIfAbsent(start.id(), id -> new ClientShip(id, PLOTS)).start(start, now);
         }
-        SHIPS.computeIfAbsent(start.id(), id -> new ClientShip(id, PLOTS)).start(start);
     }
 
     private static void sections(ShipPayloads.Sections sections) {
@@ -155,7 +177,7 @@ public final class ClientShips {
         ClientShip ship = SHIPS.get(edits.id());
         if (ship == null) {
             resync(edits.id());
-        } else if (ship.edits(edits, now)) {
+        } else if (ship.edits(edits, now, ticks)) {
             resync(edits.id());
         }
     }
@@ -210,6 +232,112 @@ public final class ClientShips {
         }
         SHIPS.values().forEach(ClientShip::advance);
         findPlaced();
+        entitiesWait = true;
+    }
+
+    /** The entities are about to go on to where they are at the end of this tick, as the ships have. */
+    public static void entitiesMove() {
+        entitiesWait = false;
+    }
+
+    // ------------------------------------------------------------------------------------------------ aiming
+
+    /** What {@code look} sees, looking {@code partialTick} of the way through the tick, as the frame is drawn. */
+    public static <T> T lookAt(float partialTick, Supplier<T> look) {
+        float before = aimAt;
+        aimAt = partialTick;
+        try {
+            return look.get();
+        } finally {
+            aimAt = before;
+        }
+    }
+
+    /**
+     * Where {@code ship} is for whoever aims at it now: with the entities, which go on to the next tick after the ships
+     * do, or between ticks where the frame shows it.
+     */
+    static ShipFrame aimFrame(ClientShip ship) {
+        if (entitiesWait) {
+            return ship.before();
+        }
+        PoseTrack.Pose pose = aimAt == 1 ? null : ship.track.at(aimAt);
+        return pose == null ? ship.frame()
+                : new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+    }
+
+    // ------------------------------------------------------------------------------------------------ blocks
+
+    /** The ship whose plot has {@code pos}, or null. */
+    private static ClientShip at(BlockPos pos) {
+        int plot = SHIPS.isEmpty() ? -1 : Shipyard.plotAt(pos.getX(), pos.getZ());
+        if (plot >= 0) {
+            for (ClientShip ship : SHIPS.values()) {
+                if (Shipyard.plotAt(ship.anchor().getX(), ship.anchor().getZ()) == plot) {
+                    return ship;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** A block of {@code changed} was set; true if it is a ship's, which vanilla has nothing to draw of. */
+    public static boolean blockChanged(ClientLevel changed, BlockPos pos) {
+        ClientShip ship = changed == level ? at(pos) : null;
+        if (ship == null) {
+            return false;
+        }
+        BlockPos anchor = ship.anchor();
+        ship.blockChanged(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ(), changed,
+                ticks);
+        return true;
+    }
+
+    /** True if {@code pos} of {@code in} is in the plot of a ship this client has. */
+    public static boolean isPlot(ClientLevel in, BlockPos pos) {
+        return in == level && at(pos) != null;
+    }
+
+    /**
+     * Moves {@code poseStack} to the block {@code pos} of a ship's plot, as that ship is drawn; false if it is in none.
+     */
+    public static boolean moveTo(BlockPos pos, PoseStack poseStack, Vec3 camera, float partialTick) {
+        ClientShip ship = at(pos);
+        PoseTrack.Pose pose = ship == null ? null : ship.track.at(partialTick);
+        if (pose == null) {
+            return false;
+        }
+        poseStack.translate(pose.x() - camera.x, pose.y() - camera.y, pose.z() - camera.z);
+        poseStack.mulPose(new Matrix4f().rotation(new Quaternionf(pose.qx(), pose.qy(), pose.qz(), pose.qw())));
+        BlockPos anchor = ship.anchor();
+        poseStack.translate(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ());
+        return true;
+    }
+
+    /** The light at {@code at}, a place in {@code ship}'s frame, or -1 if it isn't known. */
+    static int light(RideShip ship, Vec3 at) {
+        ShipLight light = ship instanceof ClientShip client ? client.light() : null;
+        if (light == null) {
+            return -1;
+        }
+        int x = Mth.floor(at.x);
+        int y = Mth.floor(at.y);
+        int z = Mth.floor(at.z);
+        return LightCoordsUtil.pack(light.block(x, y, z), light.sky(x, y, z));
+    }
+
+    /** What burns, drips or glitters around the player of {@code now}, in the ships near them, as in the world. */
+    private static void animate(Minecraft minecraft, ClientLevel now) {
+        if (minecraft.player == null || minecraft.isPaused()) {
+            return;
+        }
+        Vec3 player = minecraft.player.position();
+        for (ClientShip ship : placed) {
+            if (ship.known() && ship.worldBox().inflate(ANIMATED).contains(player)) {
+                BlockPos at = BlockPos.containing(ship.toPlot(ship.frame().toShip(player)));
+                now.animateTick(at.getX(), at.getY(), at.getZ());
+            }
+        }
     }
 
     private static void findPlaced() {
@@ -219,6 +347,7 @@ public final class ClientShips {
     private static void tick(Minecraft minecraft) {
         ClientLevel now = currentLevel();
         ticks++;
+        entitiesWait = false;
         if (now == null || SHIPS.isEmpty()) {
             return;
         }
@@ -231,6 +360,7 @@ public final class ClientShips {
         }
         Vector3d camera = new Vector3d(minecraft.gameRenderer.mainCamera().position().x,
                 minecraft.gameRenderer.mainCamera().position().y, minecraft.gameRenderer.mainCamera().position().z);
+        animate(minecraft, now);
         for (ClientShip ship : SHIPS.values()) {
             ship.tick(now, ticks, settings, camera);
             if (ship.complete()) {

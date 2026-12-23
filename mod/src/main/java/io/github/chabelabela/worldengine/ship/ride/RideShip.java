@@ -20,6 +20,11 @@ public interface RideShip {
     /** Where the ship was the tick before. */
     ShipFrame before();
 
+    /** Where the ship is for whoever looks at it now: on a client, where it is drawn. */
+    default ShipFrame aimFrame() {
+        return frame();
+    }
+
     /** False while its blocks aren't known yet: on a client that is still being sent them. */
     boolean known();
 

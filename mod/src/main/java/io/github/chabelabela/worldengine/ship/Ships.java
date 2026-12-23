@@ -5,6 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -24,6 +25,7 @@ public final class Ships extends SavedData {
     private int nextId;
     private int nextPlot;
     private final Map<Integer, ShipRecord> ships = new TreeMap<>();
+    private final Map<Integer, ShipRecord> byPlot = new HashMap<>();
     /** {@link #ships}' values, kept between changes: they are asked for many times a tick. */
     private List<ShipRecord> all;
 
@@ -34,7 +36,10 @@ public final class Ships extends SavedData {
     private Ships(int nextId, int nextPlot, List<ShipRecord> ships) {
         this.nextId = nextId;
         this.nextPlot = nextPlot;
-        ships.forEach(s -> this.ships.put(s.id(), s));
+        for (ShipRecord ship : ships) {
+            this.ships.put(ship.id(), ship);
+            byPlot.put(ship.plot(), ship);
+        }
     }
 
     /**
@@ -49,6 +54,7 @@ public final class Ships extends SavedData {
     ShipRecord create(int anchorY, int[] min, int[] max, int blockCount, ShipMotion motion) {
         ShipRecord ship = new ShipRecord(nextId++, nextPlot++, anchorY, min, max, blockCount, motion);
         ships.put(ship.id(), ship);
+        byPlot.put(ship.plot(), ship);
         all = null;
         setDirty();
         return ship;
@@ -59,10 +65,16 @@ public final class Ships extends SavedData {
         return ships.get(id);
     }
 
+    /** The ship whose plot is {@code plot}, or null. */
+    ShipRecord inPlot(int plot) {
+        return byPlot.get(plot);
+    }
+
     /** Forgets ship {@code id}; returns it, or null if there was none. */
     ShipRecord remove(int id) {
         ShipRecord removed = ships.remove(id);
         if (removed != null) {
+            byPlot.remove(removed.plot());
             all = null;
             setDirty();
         }

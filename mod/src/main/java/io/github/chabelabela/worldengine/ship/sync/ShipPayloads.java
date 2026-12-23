@@ -213,16 +213,21 @@ public final class ShipPayloads {
 
     /**
      * Blocks of a ship that changed, by {@link ShipCells}-packed position in its frame, with their new state and, for
-     * those with a block entity, its update tag (null for none); then the copy's hash after them.
+     * those with a block entity, its update tag (null for none); then the copy's hash after them. The ship's blocks now
+     * fill the box from {@code min} to {@code max}.
      */
-    public record Edits(int id, long[] positions, BlockState[] states, CompoundTag[] tags, long hash)
-            implements CustomPacketPayload {
+    public record Edits(int id, int[] min, int[] max, long[] positions, BlockState[] states, CompoundTag[] tags,
+            long hash) implements CustomPacketPayload {
         public static final Type<Edits> TYPE = new Type<>(WorldEngineMod.id("ship_edits"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Edits> CODEC = CustomPacketPayload.codec(
                 Edits::write, Edits::read);
 
         private void write(RegistryFriendlyByteBuf buf) {
             buf.writeVarInt(id);
+            for (int i = 0; i < 3; i++) {
+                buf.writeVarInt(min[i]);
+                buf.writeVarInt(max[i]);
+            }
             buf.writeVarInt(positions.length);
             for (int i = 0; i < positions.length; i++) {
                 buf.writeLong(positions[i]);
@@ -237,6 +242,12 @@ public final class ShipPayloads {
 
         private static Edits read(RegistryFriendlyByteBuf buf) {
             int id = buf.readVarInt();
+            int[] min = new int[3];
+            int[] max = new int[3];
+            for (int i = 0; i < 3; i++) {
+                min[i] = buf.readVarInt();
+                max[i] = buf.readVarInt();
+            }
             int count = buf.readVarInt();
             if (count < 0 || count > buf.readableBytes() / 10) {
                 throw new IllegalArgumentException("Too many ship edits: " + count);
@@ -249,7 +260,7 @@ public final class ShipPayloads {
                 states[i] = Block.stateById(buf.readVarInt());
                 tags[i] = buf.readBoolean() ? ByteBufCodecs.TRUSTED_COMPOUND_TAG.decode(buf) : null;
             }
-            return new Edits(id, positions, states, tags, buf.readLong());
+            return new Edits(id, min, max, positions, states, tags, buf.readLong());
         }
 
         @Override
