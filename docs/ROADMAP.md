@@ -48,7 +48,7 @@ The vision is the right ambition. These adjustments keep it buildable.
 | Rendering in Vulkan or OpenGL | Render through **Minecraft's own GPU abstraction** and stay compatible with Sodium. | Mojang is switching backends. Raw GL or Vulkan calls would break. |
 | A custom client-server protocol | Use **Fabric custom payloads** over the vanilla connection. | No second port, NAT or server-host problems. Works on every server. |
 | Procedural generation in Rust plus GPU compute | **Rust on the CPU first.** Add GPU compute only where profiling shows a need. | Determinism and testability. Dedicated servers usually have no GPU. |
-| Fluid dynamics, heat transfer and energy conservation everywhere | **Targeted models**: atmospheric drag, re-entry heating and structural breakup first, then thermal and power networks. **Fluid dynamics is revisited after 0.1** (see the open decisions in §8). | Full fluid dynamics isn't tractable at game rates today. Players feel the targeted effects anyway. |
+| Fluid dynamics, heat transfer and energy conservation everywhere | **Targeted models**: buoyancy and flooding of ships (M2f), atmospheric drag, re-entry heating and structural breakup first, then thermal and power networks. **Fluid dynamics is revisited after 0.1** (see the open decisions in §8). | Full fluid dynamics isn't tractable at game rates today. Players feel the targeted effects anyway. |
 | Every planet runs geology, ecosystems and evolution live | Simulate **"pre-history" once at world creation**, then run a slow coarse live simulation, then **catch up** when chunks load. | This delivers "millions of years of evolution" for seconds of compute. |
 | "A sufficiently massive object influences orbital trajectories" | **Patched conics** (one dominant body at a time) through M8. Full N-body arrives in M9, when planetary engines need it. | Stable, deterministic and cheap. It allows time warp, and client and server compute identical results. |
 | "Life could evolve according to environmental conditions" | **Both, combined** (M6). **Populations** run the day-to-day ecosystem: species spread, compete and cycle as predators and prey. **Genetic evolution** changes the species themselves: traits are inherited, mutate and are selected by the environment, and new species split off. | Populations keep the live simulation cheap and readable. Evolution makes each planet's life unique and gives "millions of years of simulated evolution" real meaning. |
@@ -205,7 +205,7 @@ world-engine/
 │       ├── content/            M2  blocks and items
 │       └── client/render/      M2  ship rendering; M4 space, LOD, atmosphere
 ├── docs/                       vision, roadmap, design records, plans
-└── .github/workflows/ci.yml    5-platform native builds + mod jar
+└── .github/workflows/ci.yml    native builds (Windows, Linux; macOS on request) + mod jar
 ```
 
 ---
@@ -278,10 +278,10 @@ The sizes below are **rough planning ranges for one experienced developer workin
 
 **Exit:** walk or fly around the home planet's equator and over a pole, and return to the start. Terrain never visibly breaks at seams. Sunrise and sunset follow planet rotation. Fabric GameTests for seam crossing and edit mirroring pass. The handoff design record is accepted.
 
-### M2 — Physics and ships · *"blocks that fly"*
+### M2 — Physics and ships · *"blocks that fly, and float"*
 **Goal:** Any block structure can become a rigid body with correct mass properties and fly in the surface frame.
 **Plans:**
-- [M2 overview](superpowers/plans/2026-11-24-m2-overview.md): phases M2a–M2e and their order, and the design decisions a Rapier probe measured.
+- [M2 overview](superpowers/plans/2026-11-24-m2-overview.md): phases M2a–M2f and their order, and the design decisions a Rapier probe measured.
 - [M2a physics core](superpowers/plans/2026-11-24-m2a-physics-core.md): detailed, built and tested in CI first. Done.
 - [M2b ships on the server](superpowers/plans/2026-12-09-m2b-ships-on-the-server.md): detailed, built and GameTested in CI first. Done.
 - [M2c seeing ships](superpowers/plans/2026-12-10-m2c-seeing-ships.md): detailed, built and tested first, in a real client too, with and without Sodium. Done.
@@ -290,8 +290,14 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - Ship rendering at the simulated transform through Minecraft's GPU API, including block entities. Players can interact with ship blocks, stand and walk on moving ships, and ships collide with terrain (colliders generated from nearby chunks on demand).
 - Minimal flight parts, there only to exercise the physics: thruster (fixed thrust, infinite fuel for now), control seat, reaction wheel.
 - Net sync v1: ship transforms at 20 Hz with client interpolation. Multiplayer is tested from the start.
+- **Floating (M2f): boats and submarines.** Ships float, trim, heel and sink as real ones do:
+  - *Buoyancy by displacement:* every part of the hull under water is pushed up by the weight of the water it displaces, where it displaces it. So a boat's shape and loading decide how deep it sits, how it leans, and whether it rights itself or capsizes. Densities come from the block properties table: wood floats, iron sinks unless it is hollow.
+  - *Hulls hold air:* the dry space inside counts, whether it is closed (a submarine) or open at the top (a boat), up to the point where water would pour in. The world's water is neither drawn nor felt inside a dry hull.
+  - *Flooding:* a hole below the waterline lets water in, by its size and depth, and the ship settles and sinks.
+  - *Water resistance*, so boats coast to a stop and sinking ships reach a steady speed.
+  - *Parts:* propeller, rudder, and ballast tanks with pumps, which let a submarine dive, hold its depth and surface.
 
-**Exit:** build a rocket in creative mode and fly it. An off-center thruster makes it tumble. Two players walk around on a moving ship and see the same thing. Twenty idle ships cost under 2 ms per tick.
+**Exit:** build a rocket in creative mode and fly it. An off-center thruster makes it tumble. Two players walk around on a moving ship and see the same thing. Twenty idle ships cost under 2 ms per tick. A boat floats level, carries its load and capsizes when overloaded on one side; a submarine dives, holds its depth and surfaces.
 
 ### M3 — Planetary system · *"orbits are real"*
 **Goal:** Bodies on rails, ships in real orbits, and seamless handoff between surface and orbit.
@@ -320,7 +326,8 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - Atmosphere model: layered per planet, with pressure, temperature and density by altitude. Composition is added in M6.
 - Aerodynamics: drag on every exposed face, computed from the ship's voxel surface, plus lift from wing and control-surface blocks. Planes and spaceplanes fly, not only rockets.
 - Re-entry heating per face. Blocks past their heat tolerance are destroyed.
-- Simple structural failure: each block connection has a strength. An overstressed connection splits the ship into separate bodies.
+- Splashdown: a capsule that lands in water floats, with M2f's buoyancy.
+- Simple structural failure: each block connection has a strength. An overstressed connection splits the ship into separate bodies. Water pressure loads hulls too, so a submarine has a crush depth.
 - Flight UX: navball, SAS attitude hold, throttle, staging UI, and maneuver nodes (stretch goal).
 - Moon content: regolith and craters, low-gravity movement, vacuum, and a simple oxygen suit.
 - **Autopilot scenario test:** the headless `we-sim` flies the whole mission with a scripted autopilot (gravity turn, circularize, transfer, capture, powered landing, ascent, return, re-entry). It becomes a CI gate.
@@ -420,7 +427,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 | 2 | The Vulkan switch breaks rendering code | High | High | Render only through Minecraft's GPU abstraction. Track snapshots during M4. Keep the renderer modular. |
 | 3 | Version churn (about 4 drops a year) | High | Med | Pin a version per milestone. Keep adapters thin, mixins few, and list them in `docs/MIXINS.md`. |
 | 4 | Physics cost of large block ships | Med | High | Merge boxes into compound colliders. Put inactive ships to sleep. Cap ship size in v1 (e.g. 32k blocks). Profile in M2. |
-| 5 | Native binaries: platform quirks, glibc, antivirus false positives, store policies | Med | Med | CI on all 5 targets. glibc baseline. Open-source the core. Check store rules early. |
+| 5 | Native binaries: platform quirks, glibc, antivirus false positives, store policies | Med | Med | CI on Windows and Linux on every push, macOS on request (GitHub often has no free Mac runner). glibc baseline. Open-source the core. Check store rules early. |
 | 6 | Scope creep: the vision is enormous | **High** | **High** | The North Star gate: no M6+ work until M5 passes. Keep a "not now" list (below). |
 | 7 | Mixin conflicts with popular mods | Med | Med | Few mixins. A CI smoke test that launches with Sodium. Keep the compatibility table current. |
 | 8 | Multiplayer desync or bandwidth | Med | Med | Server-authoritative. Deterministic rails. Interest management. Measure bytes per second per ship. |
@@ -443,7 +450,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 | Play mode first | Creative sandbox until M5, survival progression after 0.1 | Survival from the start (more content, slower to the North Star) |
 | Team | Solo, with a rendering collaborator sought by M2 | Recruit earlier and run M4 alongside M2 and M3 |
 | Identity | Mod id `worldengine`, package `io.github.chabelabela.worldengine` | Your own domain |
-| Fluid dynamics | **Revisit after 0.1.** Until then: targeted models (drag, lift, re-entry heating) and vanilla fluids | A grid-based fluid simulation for water and air in bounded volumes (flooding, pressure loss in hulls, rivers that reshape terrain) |
+| Fluid dynamics | **Revisit after 0.1.** Until then: targeted models (buoyancy and flooding in M2f, then drag, lift and re-entry heating) and vanilla fluids | A grid-based fluid simulation for water and air in bounded volumes (water sloshing in hulls, pressure loss, rivers that reshape terrain) |
 
 ## 9. Next steps
 
@@ -455,8 +462,9 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 6. ~~Execute the [M1e-1 seam crossing plan](superpowers/plans/2026-11-22-m1e1-seam-crossing.md).~~ Done; its manual in-game checks (plan Task 6) are open.
 7. ~~Execute the [M1e-2 overlap bands plan](superpowers/plans/2026-11-22-m1e2-overlap-bands.md).~~ Done; its manual in-game checks (plan Task 7) are open.
 8. ~~Plan and execute M1f (per-planet time of day) from ADR 0001.~~ Done; its manual in-game checks (plan Task 7) are open. **M1's code is complete.**
-9. ~~The owner runs M1's manual in-game checks (M0, M1d, M1e-1, M1e-2, M1f), then M2 (physics and ships) is planned.~~ Done: the checks passed on 2026-11-24, after a fix for structures generated off the faces. M2 is planned in five phases ([overview](superpowers/plans/2026-11-24-m2-overview.md)).
+9. ~~The owner runs M1's manual in-game checks (M0, M1d, M1e-1, M1e-2, M1f), then M2 (physics and ships) is planned.~~ Done: the checks passed on 2026-11-24, after a fix for structures generated off the faces. M2 is planned in phases ([overview](superpowers/plans/2026-11-24-m2-overview.md)).
 10. ~~Execute the [M2a physics core plan](superpowers/plans/2026-11-24-m2a-physics-core.md).~~ Done (2026-12-08).
 11. ~~Execute the [M2b ships on the server plan](superpowers/plans/2026-12-09-m2b-ships-on-the-server.md).~~ Done (2026-12-09); its manual in-game checks are now part of M2c's.
-12. ~~Execute the [M2c seeing ships plan](superpowers/plans/2026-12-10-m2c-seeing-ships.md).~~ Done (2026-12-15); its manual in-game checks (plan Task 10), which include M2b's, are open.
+12. ~~Execute the [M2c seeing ships plan](superpowers/plans/2026-12-10-m2c-seeing-ships.md).~~ Done (2026-12-15). Its in-game checks (plan Task 10), which include M2b's, passed on 2026-12-23 in scripted real clients on software rendering, after four fixes; how it plays on a real graphics card is still to be judged.
 13. Plan and execute M2d: riding and building aboard.
+14. Then M2e (flight and the exit test) and M2f (floating: boats and submarines), before M3.
