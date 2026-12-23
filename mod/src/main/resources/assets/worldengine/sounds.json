@@ -1,0 +1,11 @@
+{
+  "thruster": {
+    "subtitle": "subtitles.worldengine.thruster",
+    "sounds": [
+      {
+        "name": "worldengine:thruster",
+        "attenuation_distance": 96
+      }
+    ]
+  }
+}

@@ -152,6 +152,7 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
                 }
             }
             submitBlockEntities(ship, pose, rotation, matrix, local, camera, partialTick, collector);
+            Plumes.submit(ship, matrix, partialTick, collector);
         }
         afterWater.sort(Comparator.comparingDouble(Submit::distanceToCameraSq).reversed());
         for (Submit submit : afterWater) {

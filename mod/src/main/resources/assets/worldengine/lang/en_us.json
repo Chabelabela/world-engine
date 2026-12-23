@@ -8,5 +8,22 @@
   "block.worldengine.control_seat": "Control Seat",
   "block.worldengine.control_seat.no_ship": "This seat isn't part of a ship yet: use the structure's Ship Core first",
   "block.worldengine.control_seat.taken": "Someone is sitting here",
-  "entity.worldengine.seat": "Control Seat"
+  "entity.worldengine.seat": "Control Seat",
+  "key.category.worldengine.flight": "World Engine: Flight",
+  "key.worldengine.roll_left": "Roll Left",
+  "key.worldengine.roll_right": "Roll Right",
+  "key.worldengine.cut_throttle": "Cut Throttle",
+  "key.worldengine.assist": "Assist On/Off",
+  "hud.worldengine.throttle": "Throttle",
+  "hud.worldengine.speed": "Speed",
+  "hud.worldengine.climb": "Climb",
+  "hud.worldengine.height": "Height",
+  "hud.worldengine.lift": "Thrust/weight",
+  "hud.worldengine.mass": "Mass",
+  "hud.worldengine.assist": "Assist",
+  "hud.worldengine.on": "On",
+  "hud.worldengine.off": "Off",
+  "hud.worldengine.no_wheels": "No wheels",
+  "subtitles.worldengine.thruster": "Thruster roars",
+  "hud.worldengine.hint": "%1$s: more throttle, %2$s: less, %3$s: get up"
 }

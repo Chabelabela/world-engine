@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.client.ship;
 
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -97,6 +98,10 @@ public final class ClientRiders {
 
     /** An entity's tick begins; its old position has been saved ({@code ClientLevelMixin}). */
     public static void beforeTick(Entity entity) {
+        if (entity instanceof SeatEntity seat) {
+            seat.stay();
+            return;
+        }
         if (entity instanceof LocalPlayer player && placing != null) {
             place(player);
         }

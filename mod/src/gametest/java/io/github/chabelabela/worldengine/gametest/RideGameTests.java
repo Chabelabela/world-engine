@@ -8,6 +8,7 @@ import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
@@ -315,6 +316,19 @@ public class RideGameTests {
                         "and walks on it: " + walked);
                 pig.discard();
             }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMobInsideTheHullGetsOut(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            // In the lowest block of the wall, over the deck.
+            Pig pig = deck.pig(deck.at(2.6, 0.4, 0));
+            deck.tick(10, pig);
+            Vec3 place = deck.place(pig);
+            helper.assertTrue(Riding.ship(pig) == deck.ship.id() && pig.onGround()
+                    && ShipRides.standsAt(pig, deck.ship, place, Direction.UP), "it stands on the ship: " + place);
         }
         helper.succeed();
     }

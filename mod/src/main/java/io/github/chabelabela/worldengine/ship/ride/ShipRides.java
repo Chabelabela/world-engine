@@ -294,6 +294,7 @@ public final class ShipRides {
             riding.frame = ship.frame();
             riding.up = ship.frame().up(null);
             riding.told = null;
+            riding.boarded = true;
             entity.setDeltaMovement(entity.getDeltaMovement().subtract(ship.velocityAt(entity.position())));
         }
         riding.standing = true;
@@ -330,6 +331,7 @@ public final class ShipRides {
     private static void forget(Riding riding) {
         riding.ship = 0;
         riding.frame = null;
+        riding.boarded = false;
         riding.standing = false;
         riding.stuck = false;
         riding.seated = false;
@@ -387,7 +389,12 @@ public final class ShipRides {
     private static void carry(Entity entity, Riding riding, RideShip ship) {
         ShipFrame from = riding.frame;
         ShipFrame to = ship.frame();
+        boolean boarded = riding.boarded;
+        riding.boarded = false;
         if (from.samePlace(to)) {
+            if (boarded) {
+                getOut(entity, riding, ship);
+            }
             return;
         }
         Vec3 at = entity.position();
@@ -400,14 +407,22 @@ public final class ShipRides {
         Direction up = to.up(riding.up);
         if (riding.stuck) {
             riding.up = up;
-        } else if (up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
+        } else if (boarded || up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
             riding.up = up;
-            Vec3 feet = to.toShip(entity.position());
-            Vec3 out = ShipCollider.free(ShipCollider.box(feet, up, entity.getBbWidth(), entity.getBbHeight()), up,
-                    PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
-            if (out != null && out.lengthSqr() > 0) {
-                entity.setPos(to.toWorld(feet.add(out)));
-            }
+            getOut(entity, riding, ship);
+        }
+    }
+
+    /** Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep. */
+    private static void getOut(Entity entity, Riding riding, RideShip ship) {
+        Vec3 feet = riding.frame.toShip(entity.position());
+        if (fitsAt(entity, ship, feet, riding.up)) {
+            return;
+        }
+        Vec3 out = ShipCollider.free(ShipCollider.box(feet, riding.up, entity.getBbWidth(), entity.getBbHeight()),
+                riding.up, PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
+        if (out != null) {
+            entity.setPos(riding.frame.toWorld(feet.add(out)));
         }
     }
 

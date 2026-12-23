@@ -35,7 +35,7 @@ public class ShipSyncGameTests {
     private static final AtomicInteger PLOTS = new AtomicInteger(200_000);
 
     /** A stand-in player: where it is, what it was sent, and the copies it keeps, as a client would. */
-    static final class Viewer implements ShipSync.Viewer {
+    static class Viewer implements ShipSync.Viewer {
         final UUID id = UUID.randomUUID();
         final RegistryAccess registries;
         final List<CustomPacketPayload> received = new ArrayList<>();
@@ -189,6 +189,32 @@ public class ShipSyncGameTests {
             host.tick();
             helper.assertTrue(near.received(ShipPayloads.Poses.class).size() == before + 2, "a pose per tick");
             helper.assertTrue(near.received(ShipPayloads.Start.class).size() == 1, "the blocks are sent once");
+        }
+        helper.succeed();
+    }
+
+    /** Vanilla tells of the blocks that went at the start of a tick: later, and whoever stands on them falls in. */
+    @GameTest
+    public void aShipIsSentBeforeItsBlocksGo(GameTestHelper helper) {
+        List<ShipSync.Viewer> viewers = new ArrayList<>();
+        try (ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers)) {
+            BlockPos core = helper.absolutePos(new BlockPos(2, 5, 2));
+            List<Boolean> there = new ArrayList<>();
+            Viewer viewer = new Viewer(helper.getLevel(), Vec3.atCenterOf(core)) {
+                @Override
+                public void send(CustomPacketPayload payload) {
+                    super.send(payload);
+                    there.add(helper.getLevel().getBlockState(core).is(WorldEngineBlocks.shipCore()));
+                }
+            };
+            viewers.add(viewer);
+            ShipRecord ship = ship(helper, host);
+            helper.assertTrue(!viewer.received(ShipPayloads.Poses.class).isEmpty() && !there.contains(false),
+                    "sent while its blocks are still in the world: " + there);
+            assertInSync(helper, viewer, host, ship);
+            host.tick();
+            helper.assertTrue(viewer.received(ShipPayloads.Start.class).size() == 1, "and only once");
+            assertInSync(helper, viewer, host, ship);
         }
         helper.succeed();
     }

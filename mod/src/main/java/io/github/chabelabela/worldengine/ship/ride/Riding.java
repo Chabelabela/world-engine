@@ -28,6 +28,8 @@ public final class Riding {
     Direction up = Direction.UP;
     /** It stands on the ship, rather than jumping or falling aboard it. */
     boolean standing;
+    /** It has just come aboard, and may be inside the ship's blocks: a client may hear of a ship late. */
+    boolean boarded;
     /** It is an arrow that sticks in one of the ship's blocks. */
     boolean stuck;
     /** It sits in one of the ship's seats, which says where it is ({@link ShipRides#sit}). */
@@ -91,6 +93,11 @@ public final class Riding {
     /** True if it sits in one of the ship's seats. */
     public boolean seated() {
         return ship != 0 && seated;
+    }
+
+    /** Its feet's place in its ship, if it sits in one of the ship's seats. */
+    public Vec3 place() {
+        return told;
     }
 
     /** True if its place in its ship is told rather than worked out here. */

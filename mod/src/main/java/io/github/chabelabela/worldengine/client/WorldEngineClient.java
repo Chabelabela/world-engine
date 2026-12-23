@@ -2,7 +2,10 @@ package io.github.chabelabela.worldengine.client;
 
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.client.ship.ShipRenderer;
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.minecraft.client.renderer.entity.NoopRenderer;
 
 /** World Engine on the client: ships the server sends are kept ({@link ClientShips}) and drawn ({@link ShipRenderer}). */
 public final class WorldEngineClient implements ClientModInitializer {
@@ -10,5 +13,6 @@ public final class WorldEngineClient implements ClientModInitializer {
     public void onInitializeClient() {
         ClientShips.register();
         ShipRenderer.register();
+        EntityRendererRegistry.register(WorldEngineBlocks.seat(), NoopRenderer::new);
     }
 }

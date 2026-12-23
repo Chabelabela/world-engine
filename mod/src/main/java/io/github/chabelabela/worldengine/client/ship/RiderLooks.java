@@ -1,12 +1,15 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import net.fabricmc.fabric.api.client.rendering.v1.FabricRenderState;
 import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -24,11 +27,34 @@ public final class RiderLooks {
     public static void saveLean(Entity entity, EntityRenderState state, float partialTick) {
         Riding riding = Riding.of(entity);
         Quaternionf lean = null;
-        if (riding != null && !riding.upright()) {
+        SeatEntity seat = SeatEntity.of(entity);
+        if (seat != null && state instanceof LivingEntityRenderState living
+                && ShipRides.shipOf(entity) instanceof ClientShip ship && ship.placed()) {
+            lean = sit(entity, seat, ship, living, partialTick);
+        } else if (riding != null && !riding.upright()) {
             Vec3 up = riding.lean(partialTick);
             lean = new Quaternionf().rotationTo(0, 1, 0, (float) up.x, (float) up.y, (float) up.z);
         }
         ((FabricRenderState) state).setData(LEAN, lean);
+    }
+
+    /** Whoever sits in a ship faces the way their seat does and turns their head, all as the ship is turned. */
+    private static Quaternionf sit(Entity entity, SeatEntity seat, ClientShip ship, LivingEntityRenderState state,
+            float partialTick) {
+        PoseTrack.Pose pose = ship.track.at(partialTick);
+        ShipFrame frame = new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+        Vec3 look = frame.turnToShip(Vec3.directionFromRotation(entity.getViewXRot(partialTick),
+                entity.getViewYRot(partialTick)));
+        float body = seat.facing().toYRot();
+        state.bodyRot = body;
+        state.yRot = Mth.clamp(PilotSeat.yawOf(look, body) - body, -85, 85);
+        state.xRot = PilotSeat.pitchOf(look);
+        return new Quaternionf((float) pose.qx(), (float) pose.qy(), (float) pose.qz(), (float) pose.qw());
+    }
+
+    /** What is drawn from {@code state} stands upright. */
+    public static void forgetLean(EntityRenderState state) {
+        ((FabricRenderState) state).setData(LEAN, null);
     }
 
     /** Turns {@code poses}, at an entity's feet, by the lean kept in {@code state}. */

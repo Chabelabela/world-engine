@@ -115,6 +115,8 @@ public final class ShipAssembly {
             host.clearPlot(ship);
             return failure("None of its blocks has anything to collide with in its plot");
         }
+        // A client must have the ship by the time it hears that the blocks are gone, or whoever stands on them falls.
+        host.sync().sendAdded();
         for (BlockPos source : sources) {
             level.setBlock(source, Blocks.AIR.defaultBlockState(), REMOVE_FLAGS);
         }

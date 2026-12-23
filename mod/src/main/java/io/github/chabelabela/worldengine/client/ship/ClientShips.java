@@ -58,6 +58,8 @@ public final class ClientShips {
     private static volatile boolean universe;
     /** The ships have gone on to the next tick, but the entities haven't yet. */
     private static boolean entitiesWait;
+    /** A ship that isn't there for now ({@link #seeThrough}), or null. */
+    private static ClientShip seenThrough;
     /** How far through the tick whoever aims does so. */
     private static float aimAt = 1;
 
@@ -80,7 +82,17 @@ public final class ClientShips {
             currentLevel();
             ClientRiders.placeAboard(payload);
         });
-        RideShips.setClient(asked -> asked == level ? placed : List.of());
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Controls.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientShip ship = SHIPS.get(payload.ship());
+            if (ship != null) {
+                ship.setControls(payload);
+            }
+        });
+        PilotSeat.register();
+        FlightPanel.register();
+        RideShips.setClient(asked -> asked != level ? List.of() : seenThrough == null ? placed
+                : placed.stream().filter(ship -> ship != seenThrough).toList());
         ClientTickEvents.START_CLIENT_TICK.register(ClientShips::advance);
         ClientTickEvents.END_CLIENT_TICK.register(ClientShips::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -253,6 +265,16 @@ public final class ClientShips {
         }
     }
 
+    /** What {@code look} sees through the ship this client's player flies. */
+    public static <T> T seeThrough(Supplier<T> look) {
+        seenThrough = PilotSeat.ship();
+        try {
+            return look.get();
+        } finally {
+            seenThrough = null;
+        }
+    }
+
     /**
      * Where {@code ship} is for whoever aims at it now: with the entities, which go on to the next tick after the ships
      * do, or between ticks where the frame shows it.
@@ -363,6 +385,10 @@ public final class ClientShips {
         animate(minecraft, now);
         for (ClientShip ship : SHIPS.values()) {
             ship.tick(now, ticks, settings, camera);
+            if (!minecraft.isPaused()) {
+                Plumes.tick(ship, now, minecraft.gameRenderer.mainCamera().position());
+                ship.roar(minecraft.getSoundManager());
+            }
             if (ship.complete()) {
                 if (ship.wrong()) {
                     resync(ship.id);

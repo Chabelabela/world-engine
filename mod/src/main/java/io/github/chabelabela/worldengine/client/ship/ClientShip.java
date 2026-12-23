@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
@@ -18,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
@@ -30,6 +32,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
@@ -69,7 +72,13 @@ final class ClientShip implements RideShip, AutoCloseable {
     private final Long2ObjectMap<Guess> guesses = new Long2ObjectOpenHashMap<>();
     final ShipCopy copy = new ShipCopy();
     final PoseTrack track = new PoseTrack();
+    /** What makes it fly: those of its blocks that burn and turn it. */
+    final ShipParts parts = new ShipParts();
     private final PlotChunks plots;
+    private ShipPayloads.Controls controls;
+    private Vec3 velocity = Vec3.ZERO;
+    private ThrusterSound sound;
+    private boolean closed;
     private ShipFrame frame;
     private ShipFrame before;
     private int expectedSections;
@@ -115,6 +124,55 @@ final class ClientShip implements RideShip, AutoCloseable {
         if (before == null) {
             before = frame;
         }
+        if (box != null) {
+            Vec3 middle = box.getCenter();
+            Vec3 speed = frame.toWorld(middle).subtract(before.toWorld(middle)).scale(20);
+            velocity = velocity.lerp(speed, 0.25); // poses don't come evenly
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ flight
+
+    void setControls(ShipPayloads.Controls controls) {
+        this.controls = controls;
+    }
+
+    /** How far open its throttle is, 0 to 1. */
+    float throttle() {
+        return controls == null ? 0 : controls.throttle();
+    }
+
+    /** Whether its reaction wheels hold it steady by themselves. */
+    boolean assist() {
+        return controls == null || controls.assist();
+    }
+
+    /** Its mass in kg, or 0 while that isn't known. */
+    float mass() {
+        return controls == null ? 0 : controls.mass();
+    }
+
+    /** The gravity where it is, in m/s². */
+    float gravity() {
+        return controls == null ? 0 : controls.gravity();
+    }
+
+    /** How its middle moves, in m/s, evened out over a few ticks. */
+    Vec3 velocity() {
+        return velocity;
+    }
+
+    /** Starts the roar of its thrusters once one burns. */
+    void roar(SoundManager sounds) {
+        if (ThrusterSound.power(this) > 0 && (sound == null || !sounds.isActive(sound))) {
+            sound = new ThrusterSound(this);
+            sounds.play(sound);
+        }
+    }
+
+    /** True once this client has forgotten the ship. */
+    boolean closed() {
+        return closed;
     }
 
     /** True once the ship is somewhere, and can stop, carry and push. */
@@ -165,6 +223,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         serverHash = start.hash();
         receivedSections = 0;
         copy.clear();
+        parts.clear();
         blockEntities.clear();
         renderStates.clear();
         complete = expectedSections == 0;
@@ -183,6 +242,7 @@ final class ClientShip implements RideShip, AutoCloseable {
             BlockState[] states = section.states();
             for (int i = 0; i < states.length; i++) {
                 if (!states[i].isAir()) {
+                    parts.set(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15), states[i]);
                     plots.setBlock(level, anchor.offset(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15)), states[i]);
                 }
             }
@@ -211,6 +271,7 @@ final class ClientShip implements RideShip, AutoCloseable {
             int x = ShipCells.x(pos);
             int y = ShipCells.y(pos);
             int z = ShipCells.z(pos);
+            parts.set(x, y, z, copy.get(x, y, z));
             // If the player has changed it too, vanilla keeps this until the server has seen that change.
             level.setServerVerifiedBlockState(anchor.offset(x, y, z), copy.get(x, y, z), SERVER_FLAGS);
             blockChanged(x, y, z, level, tick);
@@ -529,6 +590,7 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     @Override
     public void close() {
+        closed = true;
         meshes.values().forEach(ShipSectionMesh::close);
         meshes.clear();
         if (job != null) {

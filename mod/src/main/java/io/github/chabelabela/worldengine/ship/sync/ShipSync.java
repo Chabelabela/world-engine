@@ -192,6 +192,14 @@ public final class ShipSync {
         trackNext = true;
     }
 
+    /** Sends the ships just added to whoever sees them, rather than with the next {@link #tick}. */
+    public void sendAdded() {
+        if (trackNext) {
+            trackNext = false;
+            track();
+        }
+    }
+
     /** Ship {@code id} is gone: everyone who saw it forgets it. */
     public void removed(int id) {
         Watched w = watched.remove(id);

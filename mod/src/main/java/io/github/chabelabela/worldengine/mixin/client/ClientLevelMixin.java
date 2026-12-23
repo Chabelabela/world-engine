@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.github.chabelabela.worldengine.client.ship.ClientRiders;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
+import io.github.chabelabela.worldengine.client.ship.PilotSeat;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -31,6 +32,12 @@ abstract class ClientLevelMixin {
             target = "Lnet/minecraft/world/entity/Entity;tick()V", shift = At.Shift.AFTER))
     private void worldengine$keepInShip(Entity entity, CallbackInfo ci) {
         ClientRiders.afterTick(entity);
+    }
+
+    @Inject(method = "tickPassenger", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/Entity;rideTick()V", shift = At.Shift.AFTER))
+    private void worldengine$lookFromSeat(Entity vehicle, Entity passenger, CallbackInfo ci) {
+        PilotSeat.afterRide(passenger);
     }
 
     @Inject(method = "tickEntities", at = @At("HEAD"))
