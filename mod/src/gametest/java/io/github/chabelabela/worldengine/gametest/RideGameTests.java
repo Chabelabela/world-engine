@@ -206,7 +206,7 @@ public class RideGameTests {
     }
 
     /** A fast ship may be where no chunk is ready yet. Vanilla hides everyone there but players. */
-    @GameTest
+    @GameTest(maxTicks = 100_000) // chunks take their time, and a GameTest server's ticks don't
     public void whoeverIsAboardIsThereEvenWhereNoChunkIs(GameTestHelper helper) {
         try (Deck deck = new Deck(helper)) {
             Pig pig = deck.pig(deck.at(-2, 0, -1));
@@ -226,12 +226,15 @@ public class RideGameTests {
             ChunkPos chunk = pig.chunkPosition();
             deck.level.getChunkSource().addTicketWithRadius(TicketType.FORCED, chunk, 1);
             deck.level.getChunk(chunk.x(), chunk.z());
-            helper.runAfterDelay(5, () -> {
-                helper.assertTrue(deck.level.getEntity(pig.getId()) == pig, "it is shown again with its chunk");
-                deck.level.getChunkSource().removeTicketWithRadius(TicketType.FORCED, chunk, 1);
-                pig.discard();
-                helper.succeed();
-            });
+            helper.startSequence()
+                    // By then it may have been saved and loaded again: as another entity, but the same pig.
+                    .thenWaitUntil(() -> helper.assertTrue(deck.level.getEntity(pig.getUUID()) != null,
+                            "it is shown again with its chunk"))
+                    .thenExecute(() -> {
+                        deck.level.getChunkSource().removeTicketWithRadius(TicketType.FORCED, chunk, 1);
+                        deck.level.getEntity(pig.getUUID()).discard();
+                    })
+                    .thenSucceed();
         }
     }
 

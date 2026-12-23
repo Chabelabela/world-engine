@@ -15,6 +15,7 @@ import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
 import io.github.chabelabela.worldengine.planet.SeamBands;
 import io.github.chabelabela.worldengine.planet.TerrainStamp;
+import io.github.chabelabela.worldengine.ship.Shipyard;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,10 +39,13 @@ import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -202,6 +206,22 @@ public class UniverseGameTests {
     }
 
     @GameTest
+    public void shipyardChunksAreCompleteAtOnce(GameTestHelper helper) {
+        Universe u = universe(helper);
+        ChunkPos pos = new ChunkPos(Shipyard.anchorX(3) >> 4, Shipyard.anchorZ(3) >> 4);
+        LevelChunk chunk = u.generator().shipyardChunk(u.level(), pos);
+        check(helper, chunk.getPersistedStatus() == ChunkStatus.FULL, "nothing is left to generate");
+        for (LevelChunkSection section : chunk.getSections()) {
+            check(helper, section.hasOnlyAir(), "no blocks in the shipyard");
+        }
+        check(helper, noiseBiome(chunk, QuartPos.fromSection(pos.x()), 0, QuartPos.fromSection(pos.z()))
+                .is(biome(BiomeTable.VOID)), "the shipyard is the void biome");
+        check(helper, u.generator().shipyardChunk(u.level(), new ChunkPos(70_000 >> 4, 0)) == null,
+                "every other chunk is generated");
+        helper.succeed();
+    }
+
+    @GameTest
     public void biomesFollowTheTable(GameTestHelper helper) {
         Universe u = universe(helper);
         for (int[] c : COLUMNS) {
@@ -313,7 +333,7 @@ public class UniverseGameTests {
     }
 
     /** The biome stored for a quart. Read from the section: a stand-alone chunk has no generation status. */
-    private static Holder<Biome> noiseBiome(ProtoChunk chunk, int quartX, int quartY, int quartZ) {
+    private static Holder<Biome> noiseBiome(ChunkAccess chunk, int quartX, int quartY, int quartZ) {
         LevelChunkSection section = chunk.getSection(chunk.getSectionIndex(QuartPos.toBlock(quartY)));
         return section.getNoiseBiome(quartX & 3, quartY & 3, quartZ & 3);
     }

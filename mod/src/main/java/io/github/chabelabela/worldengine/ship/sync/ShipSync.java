@@ -59,6 +59,11 @@ import net.minecraft.world.phys.Vec3;
  * this sync last knew.
  */
 public final class ShipSync {
+    /**
+     * A ship that comes into sight farther away than this is sent once its plot has loaded, without the server waiting
+     * for it; whoever is nearer may be aboard, and gets it at once.
+     */
+    public static final double AT_ONCE = 16;
     /** How often who sees which ship is checked. */
     public static final int TRACK_TICKS = 10;
     /** A player stops seeing a ship this many blocks beyond their view distance. */
@@ -352,6 +357,11 @@ public final class ShipSync {
                 double d = distance(box, v.position());
                 boolean sees = w != null && w.viewers.contains(v.id());
                 if (!sees && d <= v.viewDistance()) {
+                    if (w == null && d > AT_ONCE && !plotLoaded(ship)) {
+                        keepPlotLoaded(ship);
+                        trackNext = true;
+                        continue;
+                    }
                     if (w == null) {
                         w = new Watched(ship, read(ship));
                         watched.put(ship.id(), w);
@@ -620,6 +630,21 @@ public final class ShipSync {
             rotations[i] = PoseCodec.pack(m.qx(), m.qy(), m.qz(), m.qw());
         }
         return new ShipPayloads.Poses(lastSent ? ticks - 1 : ticks, ids, positions, rotations);
+    }
+
+    /** Whether {@code ship}'s blocks can be read without waiting for their chunks. */
+    private boolean plotLoaded(ShipRecord ship) {
+        BlockPos anchor = ship.anchor();
+        int[] min = ship.min();
+        int[] max = ship.max();
+        for (int cx = (anchor.getX() + min[0]) >> 4; cx <= (anchor.getX() + max[0]) >> 4; cx++) {
+            for (int cz = (anchor.getZ() + min[2]) >> 4; cz <= (anchor.getZ() + max[2]) >> 4; cz++) {
+                if (level.getChunkSource().getChunkNow(cx, cz) == null) {
+                    return ticket == null; // nothing would load it
+                }
+            }
+        }
+        return true;
     }
 
     /**

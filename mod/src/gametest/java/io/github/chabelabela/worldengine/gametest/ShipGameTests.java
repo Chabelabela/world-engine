@@ -23,6 +23,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -218,6 +219,29 @@ public class ShipGameTests {
             helper.assertTrue(restarted.sectionCount() > 0, "and in the physics world from the first step");
         }
         helper.succeed();
+    }
+
+    @GameTest(maxTicks = 100_000) // chunks take their time, and a GameTest server's ticks don't
+    public void theGroundAheadOfAFastShipIsLoaded(GameTestHelper helper) {
+        ShipHost host = host(helper);
+        ShipAssembly.Result result = ShipAssembly.assemble(host, raft(helper, 4));
+        helper.assertTrue(result.ok(), "assembled: " + result.error());
+        ShipMotion at = result.ship().motion();
+        // Farther than all the tests together are long, and nearer than it flies in four seconds.
+        int x = SectionPos.blockToSectionCoord(at.x());
+        int z = SectionPos.blockToSectionCoord(at.z() - 350);
+        ServerChunkCache chunks = helper.getLevel().getChunkSource();
+        helper.assertTrue(chunks.getChunkNow(x, z) == null, "nothing else loads the ground there");
+        ShipMotion fast = new ShipMotion(at.x(), at.y(), at.z(), at.qx(), at.qy(), at.qz(), at.qw(), 0, 0, -100, 0, 0,
+                0);
+        helper.startSequence()
+                .thenWaitUntil(() -> {
+                    host.setMotion(result.ship().id(), fast); // on its way, but still here however long this takes
+                    host.tick();
+                    helper.assertTrue(chunks.getChunkNow(x, z) != null, "the ground ahead is loaded");
+                })
+                .thenExecute(host::close)
+                .thenSucceed();
     }
 
     @GameTest

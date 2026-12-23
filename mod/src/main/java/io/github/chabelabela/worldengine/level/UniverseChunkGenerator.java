@@ -10,6 +10,7 @@ import io.github.chabelabela.worldengine.planet.Ground;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.Planets;
+import io.github.chabelabela.worldengine.ship.Shipyard;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +24,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -37,6 +39,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -101,6 +105,21 @@ public final class UniverseChunkGenerator extends ChunkGenerator {
             spawn = cached;
         }
         return cached.chunk();
+    }
+
+    /**
+     * The new chunk at {@code pos} if it is in the shipyard, complete, or null. Generating it instead would take the
+     * hundreds of chunks around it through the first steps of theirs, all of them just as empty.
+     */
+    public LevelChunk shipyardChunk(ServerLevel level, ChunkPos pos) {
+        if (Shipyard.plotAt(pos.getMinBlockX(), pos.getMinBlockZ()) < 0) {
+            return null;
+        }
+        LevelChunk chunk = new LevelChunk(level, pos);
+        Holder<Biome> space = biomes.voidBiome();
+        chunk.fillBiomesFromNoise((quartX, quartY, quartZ) -> space);
+        Heightmap.primeHeightmaps(chunk, ChunkStatus.FULL.heightmapsAfter());
+        return chunk;
     }
 
     @Override

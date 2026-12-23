@@ -23,6 +23,9 @@ public final class BlockShapes {
      * become their bounding box.
      */
     static List<AABB> boxes(BlockGetter level, BlockPos pos, BlockState state) {
+        if (state.isCollisionShapeFullBlock(level, pos)) {
+            return null; // most blocks, and vanilla has looked before
+        }
         VoxelShape shape = state.getCollisionShape(level, pos);
         if (shape.isEmpty()) {
             return List.of();

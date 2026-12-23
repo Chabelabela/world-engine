@@ -20,6 +20,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -192,6 +193,40 @@ public class ShipSyncGameTests {
             helper.assertTrue(near.received(ShipPayloads.Start.class).size() == 1, "the blocks are sent once");
         }
         helper.succeed();
+    }
+
+    /** The server doesn't stand still while the plot of a ship that comes into sight is loaded. */
+    @GameTest(maxTicks = 100_000) // chunks take their time, and a GameTest server's ticks don't
+    public void aShipIsSentOnceItsPlotHasLoaded(GameTestHelper helper) {
+        List<ShipSync.Viewer> viewers = new ArrayList<>();
+        ShipHost host = ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16), () -> viewers,
+                (x, y, z) -> 0); // it stays in sight however many ticks go by
+        ShipRecord ship = ship(helper, host);
+        ServerChunkCache chunks = helper.getLevel().getChunkSource();
+        int x = ship.anchor().getX() >> 4;
+        int z = ship.anchor().getZ() >> 4;
+        Viewer viewer = new Viewer(helper.getLevel(), near(ship).add(0, 0, -30));
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(chunks.getChunkNow(x, z) == null, "the plot is unloaded"))
+                .thenExecute(() -> {
+                    viewers.add(viewer);
+                    for (int t = 0; t < ShipSync.TRACK_TICKS; t++) {
+                        host.tick();
+                    }
+                    helper.assertTrue(viewer.received.isEmpty(), "nothing is sent yet: " + viewer.received);
+                    helper.assertTrue(chunks.getChunkNow(x, z) == null, "nobody has waited for the plot");
+                })
+                .thenWaitUntil(() -> {
+                    host.tick();
+                    helper.assertTrue(!viewer.received(ShipPayloads.Start.class).isEmpty(), "the ship is sent");
+                })
+                .thenExecute(() -> {
+                    assertInSync(helper, viewer, host, ship);
+                    helper.assertTrue(viewer.copies.get(ship.id()).get(0, 0, 0).is(WorldEngineBlocks.shipCore()),
+                            "with its blocks");
+                    host.close();
+                })
+                .thenSucceed();
     }
 
     /** Vanilla tells of the blocks that went at the start of a tick: later, and whoever stands on them falls in. */

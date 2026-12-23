@@ -67,6 +67,7 @@ import net.minecraft.world.phys.Vec3;
  *   <li>gives the physics world the terrain around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
+ *   <li>loads the ground ahead of fast ships ({@link #loadAhead});
  *   <li>sets each ship's gravity from the planet below it ({@link PlanetSpec#gravityAt}), none in empty space;
  *   <li>moves those aboard with the ships ({@link HostRiders});
  *   <li>flies the ships as their pilots say ({@link ShipFlight});
@@ -92,6 +93,11 @@ public final class ShipHost implements AutoCloseable {
     static final int BLOCKS_PER_TICK = 4096;
     /** The chunks a ship needs stay loaded this long after it last needed them. */
     static final long TICKET_TICKS = 40;
+    /** The ground is loaded as far ahead of a ship as it flies in this time, and at most this far, in blocks. */
+    static final double AHEAD_SECONDS = 4;
+    static final double MAX_AHEAD = 512;
+    /** Slower than this, in m/s, the ground around a ship is enough. */
+    static final double AHEAD_SPEED = 10;
     /** GameTest hosts' gravity everywhere: their level puts tests far from every planet. */
     public static final double TEST_GRAVITY = 9.81;
 
@@ -110,6 +116,7 @@ public final class ShipHost implements AutoCloseable {
     }
 
     private static TicketType shipTicket;
+    private static TicketType aheadTicket;
     private static final List<ShipHost> LIVE = new CopyOnWriteArrayList<>();
     private static ShipHost universe;
 
@@ -150,12 +157,14 @@ public final class ShipHost implements AutoCloseable {
     }
 
     /**
-     * Registers the ticket type, the server hooks and the answer to clients asking for a ship again. Call once, from
+     * Registers the ticket types, the server hooks and the answer to clients asking for a ship again. Call once, from
      * the mod initializer, with the loaded core, after {@link ShipPayloads#register()}.
      */
     public static void register(NativeCore core) {
         shipTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("ship"),
                 new TicketType(TICKET_TICKS, TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION));
+        aheadTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("ship_ahead"),
+                new TicketType(TICKET_TICKS, TicketType.FLAG_LOADING));
         HostRiders.register();
         ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Resync.TYPE, (payload, context) -> {
             ShipHost host = of(context.player().level());
@@ -659,6 +668,9 @@ public final class ShipHost implements AutoCloseable {
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
             needTerrainAround(ship, ship.motion(), chunks);
+            if (ticks % (TICKET_TICKS / 4) == 0) {
+                loadAhead(ship);
+            }
             if (seams != null) {
                 needTerrainAcross(ship, chunks);
             }
@@ -799,6 +811,24 @@ public final class ShipHost implements AutoCloseable {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Loads the ground where {@code ship} is going. It is generated about as fast as a ship flies at 100 m/s, so what
+     * it may hit comes before what is only seen: a ticket of radius 2 comes before most of a player's.
+     */
+    private void loadAhead(ShipRecord ship) {
+        ShipMotion m = ship.motion();
+        double speed = Math.hypot(m.vx(), m.vz());
+        if (speed < AHEAD_SPEED) {
+            return;
+        }
+        Vec3 at = middle(ship);
+        double reach = Math.min(speed * AHEAD_SECONDS, MAX_AHEAD);
+        for (double d = 16; d <= reach; d += 16) {
+            level.getChunkSource().addTicketWithRadius(aheadTicket, new ChunkPos(
+                    Mth.floor(at.x + m.vx() / speed * d) >> 4, Mth.floor(at.z + m.vz() / speed * d) >> 4), 2);
         }
     }
 
