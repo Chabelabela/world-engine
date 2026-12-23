@@ -5,8 +5,11 @@ import io.github.chabelabela.worldengine.ship.ShipGeometry;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
@@ -47,7 +50,8 @@ import net.minecraft.world.phys.Vec3;
  *       sent to clients passes through {@link #onBlockUpdated}) are compared with it once a tick, and what changed goes
  *       out as {@link ShipPayloads.Edits}, with the block entities' update tags. Its plot chunks are kept loaded and
  *       ticking meanwhile, so its blocks work and their changes are seen.
- *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player.
+ *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player, and then, for each ship,
+ *       those aboard who moved in it, in {@link ShipPayloads.Riders}.
  * </ul>
  * A ship's box is fixed when it is assembled: changes outside it are not sent. A player who changes level is dropped
  * at once with {@link #forgetViewer}: their client forgot every ship, whatever this sync last knew.
@@ -126,6 +130,8 @@ public final class ShipSync {
         /** The tick each viewer last asked for this ship again. */
         final Object2LongOpenHashMap<UUID> lastResync = new Object2LongOpenHashMap<>();
         final LongLinkedOpenHashSet dirty = new LongLinkedOpenHashSet();
+        /** Who is aboard, by entity id, as the viewers were last told. */
+        final Int2ObjectMap<ShipPayloads.Rider> riders = new Int2ObjectOpenHashMap<>();
         ShipMotion sent;
 
         Watched(ShipRecord ship, ShipCopy copy) {
@@ -217,6 +223,7 @@ public final class ShipSync {
         fresh.viewers.addAll(w.viewers);
         fresh.lastResync.putAll(w.lastResync);
         fresh.sent = w.sent;
+        fresh.riders.putAll(w.riders);
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
         boolean everyone = fresh.copy.hash() != w.copy.hash();
@@ -228,8 +235,8 @@ public final class ShipSync {
         }
     }
 
-    /** One server tick, after the ships' motions were taken from the physics thread. */
-    public void tick() {
+    /** One server tick, after the ships and those aboard ({@code riders}) have moved. */
+    public void tick(HostRiders riders) {
         ticks++;
         if (trackNext || ticks % TRACK_TICKS == 1) {
             trackNext = false;
@@ -239,6 +246,9 @@ public final class ShipSync {
             flush(w);
         }
         sendPoses();
+        for (Watched w : watched.values()) {
+            sendRiders(w, riders.aboard(w.ship.id()));
+        }
         if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
             for (Watched w : watched.values()) {
                 keepPlotLoaded(w.ship);
@@ -367,6 +377,9 @@ public final class ShipSync {
             v.send(new ShipPayloads.Sections(ship.id(), List.copyOf(part)));
         }
         v.send(posesOf(List.of(w), true));
+        if (!w.riders.isEmpty()) {
+            v.send(new ShipPayloads.Riders(ship.id(), List.copyOf(w.riders.values()), new int[0]));
+        }
     }
 
     /** Reads {@code ship}'s blocks and block entities from its plot, loading its chunks if needed. */
@@ -492,6 +505,33 @@ public final class ShipSync {
         }
         for (Watched w : moved) {
             w.sent = w.ship.motion();
+        }
+    }
+
+    /** Tells everyone who sees {@code w} who of those now {@code aboard} it has moved in it, and who has left it. */
+    private void sendRiders(Watched w, List<ShipPayloads.Rider> aboard) {
+        if (aboard.isEmpty() && w.riders.isEmpty()) {
+            return;
+        }
+        List<ShipPayloads.Rider> moved = new ArrayList<>();
+        IntSet gone = new IntOpenHashSet(w.riders.keySet());
+        for (ShipPayloads.Rider rider : aboard) {
+            gone.remove(rider.entity());
+            if (!rider.sameAs(w.riders.get(rider.entity()))) {
+                w.riders.put(rider.entity(), rider);
+                moved.add(rider);
+            }
+        }
+        gone.forEach(w.riders::remove);
+        if (moved.isEmpty() && gone.isEmpty()) {
+            return;
+        }
+        ShipPayloads.Riders riders = new ShipPayloads.Riders(w.ship.id(), moved, gone.toIntArray());
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(riders);
+            }
         }
     }
 

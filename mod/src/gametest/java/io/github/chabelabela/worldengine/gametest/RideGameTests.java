@@ -1,0 +1,498 @@
+package io.github.chabelabela.worldengine.gametest;
+
+import com.mojang.authlib.GameProfile;
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.ShipAssembly;
+import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Entities aboard ships on a real server (M2d). Each test builds a ship high above its area, where there is nothing
+ * else, in a host of its own without gravity, and ticks the host and the entities itself, all within one server tick.
+ */
+public class RideGameTests {
+    /** Each test's plots, apart from every other test's. */
+    private static final AtomicInteger PLOTS = new AtomicInteger(300_000);
+    /** Blocks above the test's area. */
+    private static final int HIGH = 60;
+
+    /** A 7x7 deck of planks with its Ship Core in the middle, a wall along its east edge and a roof beside it. */
+    private static final class Deck implements AutoCloseable {
+        final GameTestHelper helper;
+        final ServerLevel level;
+        final ShipHost host;
+        final ShipRecord ship;
+
+        /** Those who are sent the ship, and who is aboard. */
+        final List<ShipSync.Viewer> viewers = new ArrayList<>();
+
+        Deck(GameTestHelper helper) {
+            this.helper = helper;
+            this.level = helper.getLevel();
+            this.host = ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0);
+            BlockPos core = helper.absolutePos(new BlockPos(3, 0, 3)).above(HIGH);
+            for (BlockPos pos : BlockPos.betweenClosed(core.offset(-3, -1, -3), core.offset(3, -1, 3))) {
+                level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+            }
+            for (BlockPos pos : BlockPos.betweenClosed(core.offset(3, 0, -3), core.offset(3, 2, 3))) {
+                level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+            }
+            level.setBlock(core, WorldEngineBlocks.shipCore().defaultBlockState(), Block.UPDATE_ALL);
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ship = result.ship();
+            host.tick();
+        }
+
+        /** The world place of (x, y, z) in the ship, whose deck's top is y = 0 and its core at (0, 0, 0). */
+        Vec3 at(double x, double y, double z) {
+            return ship.frame().toWorld(new Vec3(x, y, z));
+        }
+
+        Vec3 place(Entity entity) {
+            return ship.frame().toShip(entity.position());
+        }
+
+        void motion(double[] turn, double vx, double vy, double vz, double wy) {
+            ShipMotion m = ship.motion();
+            double[] q = turn == null ? new double[] {m.qx(), m.qy(), m.qz(), m.qw()} : turn;
+            host.setMotion(ship.id(), new ShipMotion(m.x(), m.y(), m.z(), q[0], q[1], q[2], q[3], vx, vy, vz, 0, wy,
+                    0));
+        }
+
+        /** {@code count} ticks as a server has them: the entities move, then the ship. */
+        void tick(int count, Entity... entities) {
+            for (int t = 0; t < count; t++) {
+                for (Entity entity : entities) {
+                    level.tickNonPassenger(entity);
+                }
+                host.tick();
+            }
+        }
+
+        Pig pig(Vec3 at) {
+            Pig pig = EntityTypes.PIG.create(level, EntitySpawnReason.COMMAND);
+            pig.setPos(at);
+            pig.setOldPosAndRot();
+            pig.removeFreeWill();
+            level.addFreshEntity(pig);
+            return pig;
+        }
+
+        void near(Vec3 is, Vec3 wanted, double tolerance, String what) {
+            helper.assertTrue(is.distanceTo(wanted) <= tolerance, what + ": " + is + ", wanted " + wanted);
+        }
+
+        @Override
+        public void close() {
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
+            host.remove(ship.id());
+            host.close();
+        }
+    }
+
+    private static double[] roll(double degrees) {
+        double half = Math.toRadians(degrees) / 2;
+        return new double[] {0, 0, Math.sin(half), Math.cos(half)};
+    }
+
+    @GameTest
+    public void anItemLandsOnAMovingDeckAndStaysThere(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            deck.motion(null, 3, 1, -2, 0);
+            Vec3 above = deck.at(-1.5, 1.5, 1.5);
+            ItemEntity item = new ItemEntity(deck.level, above.x, above.y, above.z, new ItemStack(Items.DIAMOND), 0, 0,
+                    0);
+            deck.level.addFreshEntity(item);
+            deck.tick(30, item);
+            helper.assertTrue(Riding.ship(item) == deck.ship.id(), "it is aboard");
+            helper.assertTrue(item.onGround(), "it lies on the deck");
+            Vec3 place = deck.place(item);
+            helper.assertTrue(Math.abs(place.y) < 1.0E-4, "on top of the deck: " + place);
+            deck.tick(60, item);
+            deck.near(deck.place(item), place, 0.02, "it stays where it lies");
+            helper.assertTrue(deck.at(0, 0, 0).distanceTo(above) > 10, "the ship did move");
+            item.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMobTurnsWithTheShip(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(-2, 0, -1));
+            deck.tick(5, pig);
+            Vec3 place = deck.place(pig);
+            float yaw = pig.getYRot();
+            ShipFrame before = deck.ship.frame();
+            deck.motion(null, 2, 0, 0, Math.toRadians(45));
+            deck.tick(40, pig);
+            deck.near(deck.place(pig), place, 0.02, "it keeps its place");
+            float turned = pig.getYRot() - yaw;
+            float ship = before.yawTo(deck.ship.frame());
+            helper.assertTrue(Math.abs(ship + 90) < 10, "the ship turned anticlockwise: " + ship);
+            helper.assertTrue(Math.abs(turned - ship) < 0.2, "it turned with the ship by " + ship + ": " + turned);
+            helper.assertTrue(Riding.ship(pig) == deck.ship.id() && pig.onGround(), "it stands aboard");
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMobStandsAndWalksOnATiltedDeck(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            deck.motion(roll(25), 0, 0, 0, 0);
+            deck.tick(1);
+            Pig pig = deck.pig(deck.at(-1.5, 0.3, 0.5));
+            deck.tick(20, pig);
+            Vec3 place = deck.place(pig);
+            helper.assertTrue(pig.onGround() && Math.abs(place.y) < 1.0E-4, "it stands on the deck: " + place);
+            deck.tick(60, pig);
+            deck.near(deck.place(pig), place, 1.0E-3, "it doesn't slide");
+            for (int t = 0; t < 10; t++) {
+                pig.setDeltaMovement(new Vec3(0.1, pig.getDeltaMovement().y, 0));
+                deck.tick(1, pig);
+            }
+            Vec3 walked = deck.place(pig).subtract(place);
+            helper.assertTrue(walked.x > 0.8 && walked.x < 1.6 && Math.abs(walked.y) < 1.0E-3
+                    && Math.abs(walked.z) < 1.0E-3, "it walks along the deck: " + walked);
+            helper.assertTrue(pig.onGround(), "on it all the while");
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void everythingStaysAboardAShipThatIsThrownAbout(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(-1.5, 0, 1.5));
+            ArmorStand stand = new ArmorStand(deck.level, 0, 0, 0);
+            stand.setPos(deck.at(-2, 0, -2));
+            deck.level.addFreshEntity(stand);
+            Vec3 at = deck.at(1.5, 0.5, -1.5);
+            ItemEntity item = new ItemEntity(deck.level, at.x, at.y, at.z, new ItemStack(Items.DIAMOND), 0, 0, 0);
+            deck.level.addFreshEntity(item);
+            Entity[] all = {pig, stand, item};
+            deck.tick(30, all);
+            Vec3[] places = {deck.place(pig), deck.place(stand), deck.place(item)};
+            double[][] motions = {{0, 20, 0, 5, 40}, {0, 100, 0, 0, 0}, {20, 10, 0, 0, 30}, {-30, 0, 10, 0, -60},
+                {0, 0, 0, 0, 0}};
+            for (double[] m : motions) {
+                deck.motion(roll(m[0]), m[1], m[2], m[3], Math.toRadians(m[4]));
+                for (int t = 0; t < 40; t++) {
+                    deck.tick(1, all);
+                    for (int i = 0; i < all.length; i++) {
+                        String what = all[i].getType().toShortString() + ", " + t + " ticks after rolling to " + m[0];
+                        helper.assertTrue(Riding.ship(all[i]) == deck.ship.id() && all[i].onGround(), what
+                                + ": aboard, at " + deck.place(all[i]) + ", was at " + places[i]);
+                        deck.near(deck.place(all[i]), places[i], 0.05, what);
+                    }
+                }
+            }
+            for (Entity entity : all) {
+                entity.discard();
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aWallStopsAMob(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            deck.motion(null, 4, 0, 3, Math.toRadians(30));
+            Pig pig = deck.pig(deck.at(1.5, 0, 1.5));
+            deck.tick(3, pig);
+            boolean stopped = false;
+            for (int t = 0; t < 30; t++) {
+                Vec3 east = deck.ship.frame().turnToWorld(new Vec3(0.2, 0, 0));
+                pig.setDeltaMovement(new Vec3(east.x, pig.getDeltaMovement().y, east.z));
+                deck.tick(1, pig);
+                stopped |= pig.horizontalCollision;
+            }
+            Vec3 place = deck.place(pig);
+            // The wall's face is at x = 3; a pig is 0.9 wide.
+            helper.assertTrue(Math.abs(place.x - 2.55) < 1.0E-3, "it stands against the wall: " + place);
+            helper.assertTrue(stopped, "and it knows");
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aShipPushesAndLiftsWhatItRunsInto(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            // A pig that hovers beside the ship's wall, and one above its deck.
+            Pig aside = deck.pig(deck.at(5, 1, 0));
+            aside.setNoGravity(true);
+            Pig above = deck.pig(deck.at(-1, 2, 0));
+            above.setNoGravity(true);
+            deck.motion(null, 4, 0, 0, 0);
+            deck.tick(15, aside);
+            Vec3 place = deck.place(aside);
+            helper.assertTrue(place.x > 4.44 && place.x < 4.75, "the wall pushes it along: " + place);
+            helper.assertTrue(Riding.ship(aside) == 0, "without it being aboard");
+            deck.motion(null, 0, 8, 0, 0);
+            above.setPos(deck.at(-1, 2, 0));
+            deck.tick(10, above);
+            helper.assertTrue(Math.abs(deck.place(above).y) < 0.01, "the deck lifts it: " + deck.place(above));
+            helper.assertTrue(Riding.ship(above) == deck.ship.id(), "it is aboard");
+            aside.discard();
+            above.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aFastShipDoesNotPassThrough(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            // The ship rises at 60 m/s (3 blocks a tick) against a pig that falls at 3 blocks a tick.
+            Pig pig = deck.pig(deck.at(-1, 25, 1));
+            pig.setDeltaMovement(0, -3, 0);
+            deck.motion(null, 0, 60, 0, 0);
+            deck.tick(20, pig);
+            Vec3 place = deck.place(pig);
+            helper.assertTrue(Math.abs(place.y) < 0.01, "it is on the deck: " + place);
+            helper.assertTrue(Riding.ship(pig) == deck.ship.id(), "aboard");
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMobALittleInsideTheDeckLandsOnIt(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            deck.motion(roll(10), 0, 0, 0, 0);
+            deck.tick(1);
+            // Vanilla does the movement that gets the first out of the deck, but not one as small as the second's.
+            for (double depth : new double[] {0.02, 0.00001}) {
+                Pig pig = deck.pig(deck.at(-2, -depth, 1));
+                deck.tick(5, pig);
+                Vec3 place = deck.place(pig);
+                helper.assertTrue(Riding.ship(pig) == deck.ship.id() && pig.onGround() && Math.abs(place.y) < 1.0E-4,
+                        "it stands on the deck: " + place);
+                for (int t = 0; t < 10; t++) {
+                    pig.setDeltaMovement(new Vec3(0.1, pig.getDeltaMovement().y, 0));
+                    deck.tick(1, pig);
+                }
+                Vec3 walked = deck.place(pig).subtract(place);
+                helper.assertTrue(walked.x > 0.8 && Math.abs(walked.y) < 1.0E-4 && pig.onGround(),
+                        "and walks on it: " + walked);
+                pig.discard();
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aMobLeavesWithTheShipsSpeed(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(-3, 0, 0.5));
+            deck.motion(null, 0, 0, 5, 0);
+            deck.tick(30, pig); // it lands, and slides to a stop
+            pig.setNoGravity(true);
+            helper.assertTrue(Riding.ship(pig) == deck.ship.id(), "aboard");
+            // Off the west edge: it stays aboard until it is out of reach, and then keeps the ship's speed.
+            Vec3 before = pig.position();
+            for (int t = 0; t < 60 && Riding.ship(pig) != 0; t++) {
+                pig.setDeltaMovement(new Vec3(-0.3, 0, pig.getDeltaMovement().z));
+                before = pig.position();
+                deck.tick(1, pig);
+            }
+            helper.assertTrue(Riding.ship(pig) == 0, "it left at " + deck.place(pig));
+            helper.assertTrue(pig.position().z - before.z > 0.2, "carried to the last");
+            Vec3 speed = pig.getDeltaMovement();
+            Vec3 ship = deck.ship.velocityAt(pig.position());
+            helper.assertTrue(ship.z > 0.2 && Math.abs(speed.z - ship.z) < 1.0E-3, "it flies on with the ship's speed, "
+                    + ship + ": " + speed);
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void playersNearbyAreToldWhoIsAboard(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            int id = deck.ship.id();
+            ShipSyncGameTests.Viewer first = new ShipSyncGameTests.Viewer(deck.level, deck.at(0, 3, 0));
+            deck.viewers.add(first);
+            deck.motion(null, 5, 0, 0, 0.5);
+            Pig pig = deck.pig(deck.at(-1, 0.5, 1));
+            deck.tick(20, pig);
+            ShipPayloads.Rider rider = first.riders.get(id).get(pig.getId());
+            helper.assertTrue(rider != null && rider.standing() && rider.up() == Direction.UP, "the pig: " + rider);
+            deck.near(rider.place(), deck.place(pig), 1.0E-3, "at its place");
+            int told = first.received(ShipPayloads.Riders.class).size();
+            deck.tick(20, pig);
+            helper.assertTrue(first.received(ShipPayloads.Riders.class).size() == told,
+                    "nothing more while it stands still, however the ship moves");
+            // One who comes later is told who is there already.
+            ShipSyncGameTests.Viewer late = new ShipSyncGameTests.Viewer(deck.level, deck.at(0, 3, 0));
+            deck.viewers.add(late);
+            deck.tick(ShipSync.TRACK_TICKS, pig);
+            helper.assertTrue(late.riders.containsKey(id) && late.riders.get(id).containsKey(pig.getId()),
+                    "a later viewer knows it too");
+            pig.discard();
+            deck.tick(1);
+            helper.assertTrue(first.riders.get(id).isEmpty() && late.riders.get(id).isEmpty(), "it is gone for both");
+        }
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------------------------------------------ players
+
+    private static ServerPlayer player(GameTestHelper helper, Vec3 at) {
+        ServerLevel level = helper.getLevel();
+        CommonListenerCookie cookie = CommonListenerCookie.createInitial(
+                new GameProfile(UUID.randomUUID(), "rider"), false);
+        ServerPlayer player = new ServerPlayer(level.getServer(), level, cookie.gameProfile(),
+                cookie.clientInformation());
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
+        player.setGameMode(GameType.SURVIVAL);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        teleport(player, at);
+        return player;
+    }
+
+    /** Teleports {@code player} as a command would, and confirms it as their client would. */
+    private static void teleport(ServerPlayer player, Vec3 at) {
+        player.connection.teleport(at.x, at.y, at.z, 0, 0);
+        player.connection.resetPosition(); // as at the start of every tick
+        // The teleport's number isn't public; those it isn't are ignored.
+        for (int id = 1; id <= 8; id++) {
+            player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(id, at.x, at.y, at.z,
+                    0, 0));
+        }
+    }
+
+    /** What a client sends each tick its player is aboard: where in the ship, then the move. */
+    private static void send(ServerPlayer player, int ship, Vec3 place, Vec3 world) {
+        HostRiders.told(player, ship == 0 ? ShipPayloads.Aboard.NONE
+                : new ShipPayloads.Aboard(ship, place, Direction.UP, true));
+        player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(world, true, false));
+        player.connection.handleClientTickEnd(new ServerboundClientTickEndPacket());
+        player.connection.tick();
+    }
+
+    @GameTest
+    public void aPlayerIsWhereTheyAreInTheShip(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            int id = deck.ship.id();
+            ServerPlayer player = player(helper, deck.at(-1, 0, -1));
+            try {
+                deck.motion(null, 6, 0, 0, Math.toRadians(20));
+                Vec3 late = deck.at(-1, 0, -1);
+                Vec3 place = new Vec3(-1, 0, -1);
+                for (int t = 0; t < 40; t++) {
+                    // The client's ship is a few ticks behind, so the move is to where the ship was.
+                    place = place.add(0, 0, 0.05);
+                    send(player, id, place, late);
+                    late = deck.at(place.x, place.y, place.z);
+                    deck.host.tick();
+                    deck.near(player.position(), deck.at(place.x, place.y, place.z), 1.0E-6, "tick " + t);
+                }
+                helper.assertTrue(Riding.ship(player) == id, "aboard");
+                // With nothing sent, they are carried on.
+                deck.tick(20);
+                deck.near(player.position(), deck.at(place.x, place.y, place.z), 1.0E-6, "carried");
+
+                // Into the wall, or the core: refused, and they stay where they were.
+                send(player, id, new Vec3(3.5, 1, 1), late);
+                deck.near(deck.place(player), place, 1.0E-6, "not into the wall");
+                helper.assertTrue(player.getInventory() != null && !player.isRemoved(), "still in the game");
+            } finally {
+                helper.getLevel().getServer().getPlayerList().remove(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aPlayerBoardsAndLeavesOnlyFromNearby(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            int id = deck.ship.id();
+            ServerPlayer player = player(helper, deck.at(-1, 0, 40));
+            try {
+                Vec3 far = player.position();
+                send(player, id, new Vec3(0, 0, -1), far);
+                helper.assertTrue(Riding.ship(player) == 0, "40 blocks away is too far to board");
+                send(player, 12_345, new Vec3(0, 0, -1), far);
+                send(player, id, new Vec3(Double.NaN, 0, -1), far);
+                send(player, id, new Vec3(200, 0, -1), far);
+                helper.assertTrue(Riding.ship(player) == 0 && player.position().distanceTo(far) < 1.0E-6,
+                        "nor is there any ship 12345, or a place 200 blocks from the ship");
+                teleport(player, deck.at(-1, 0, 5));
+                send(player, id, new Vec3(-1, 0, 3), player.position());
+                helper.assertTrue(Riding.ship(player) == id, "5 blocks is near enough");
+                deck.near(deck.place(player), new Vec3(-1, 0, 3), 1.0E-6, "aboard");
+                Vec3 beside = deck.at(-1, 0, 6);
+                send(player, 0, Vec3.ZERO, beside);
+                helper.assertTrue(Riding.ship(player) == 0, "left");
+                deck.near(player.position(), beside, 1.0E-6, "beside the ship");
+                deck.motion(null, 0, 0, -5, 0);
+                deck.tick(10);
+                deck.near(player.position(), beside, 1.0E-6, "the ship goes on without them");
+            } finally {
+                helper.getLevel().getServer().getPlayerList().remove(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aTeleportTakesAPlayerOffTheShip(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            ServerPlayer player = player(helper, deck.at(-1, 0, -1));
+            try {
+                send(player, deck.ship.id(), new Vec3(-1, 0, -1), player.position());
+                helper.assertTrue(HostRiders.berth(player) != null, "aboard");
+                Vec3 away = deck.at(0, 30, 0);
+                teleport(player, away);
+                helper.assertTrue(Riding.ship(player) == 0 && HostRiders.berth(player) == null, "off the ship");
+                deck.motion(null, 0, 0, 5, 0);
+                deck.tick(5);
+                deck.near(player.position(), away, 1.0E-6, "and left there");
+            } finally {
+                helper.getLevel().getServer().getPlayerList().remove(player);
+            }
+        }
+        helper.succeed();
+    }
+}

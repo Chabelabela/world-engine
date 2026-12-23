@@ -5,11 +5,23 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "AttributeTrackSamplerMixin",
+    "EntityMixin",
     "EnvironmentAttributeSystemMixin",
     "EnvironmentAttributeValueSamplerMixin",
-    "ServerLevelMixin"
+    "LivingEntityMixin",
+    "PlayerMixin",
+    "ServerGamePacketListenerImplMixin",
+    "ServerLevelMixin",
+    "ServerPlayerMixin"
   ],
   "client": [
+    "client.CameraMixin",
+    "client.ClientChunkCacheMixin",
+    "client.ClientLevelMixin",
+    "client.ClientPacketListenerMixin",
+    "client.EntityRendererMixin",
+    "client.LivingEntityRendererMixin",
+    "client.LocalPlayerMixin",
     "client.RenderSectionRegionMixin",
     "client.SkyRendererMixin",
     "client.SodiumLevelSliceMixin"

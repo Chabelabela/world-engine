@@ -14,8 +14,10 @@ import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
+import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,7 +51,8 @@ import net.minecraft.world.level.chunk.LevelChunk;
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
  *   <li>sets each ship's gravity from the planet below it ({@link PlanetSpec#gravityAt}), none in empty space;
- *   <li>has its {@link ShipSync} send players near each ship its blocks and where it is;
+ *   <li>moves those aboard with the ships ({@link HostRiders});
+ *   <li>has its {@link ShipSync} send players near each ship its blocks, where it is and who is aboard;
  *   <li>and queues the next three physics steps, unless the physics thread is already {@link #MAX_PENDING_TICKS}
  *       ticks behind: then the ships slow down rather than fall further behind.
  * </ul>
@@ -87,6 +90,7 @@ public final class ShipHost implements AutoCloseable {
     private final Ships ships;
     private final Gravity gravity;
     private final ShipSync sync;
+    private final HostRiders riders;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
@@ -101,6 +105,7 @@ public final class ShipHost implements AutoCloseable {
         this.ships = ships;
         this.gravity = gravity;
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
+        this.riders = new HostRiders(level);
         LIVE.add(this);
     }
 
@@ -111,6 +116,7 @@ public final class ShipHost implements AutoCloseable {
     public static void register(NativeCore core) {
         shipTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("ship"),
                 new TicketType(TICKET_TICKS, TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION));
+        HostRiders.register();
         ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Resync.TYPE, (payload, context) -> {
             ShipHost host = of(context.player().level());
             if (host != null) {
@@ -166,6 +172,23 @@ public final class ShipHost implements AutoCloseable {
         return host != null && host.level == level ? host : null;
     }
 
+    /** Every ship whose blocks are in {@code level}, of every host. */
+    public static Collection<ShipRecord> shipsIn(ServerLevel level) {
+        List<ShipRecord> all = List.of();
+        for (ShipHost host : LIVE) {
+            if (host.level == level) {
+                Collection<ShipRecord> ships = host.ships.all();
+                if (all.isEmpty()) {
+                    all = List.copyOf(ships);
+                } else if (!ships.isEmpty()) {
+                    all = new ArrayList<>(all);
+                    all.addAll(ships);
+                }
+            }
+        }
+        return all;
+    }
+
     /**
      * For GameTests: a host for {@code level} with ships of its own, in plots from {@code firstPlot} on, its physics on
      * the calling thread, {@link #TEST_GRAVITY} everywhere, and no one to see its ships. The test calls {@link #tick()}
@@ -177,8 +200,14 @@ public final class ShipHost implements AutoCloseable {
 
     /** For GameTests: as {@link #forTest(ServerLevel, int)}, with {@code viewers} to see its ships. */
     public static ShipHost forTest(ServerLevel level, int firstPlot, Supplier<Collection<ShipSync.Viewer>> viewers) {
-        return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot),
-                (x, y, z) -> TEST_GRAVITY, viewers);
+        return forTest(level, firstPlot, viewers, (x, y, z) -> TEST_GRAVITY);
+    }
+
+    /** For GameTests: as {@link #forTest(ServerLevel, int, Supplier)}, with a {@code gravity} of its own. */
+    public static ShipHost forTest(ServerLevel level, int firstPlot, Supplier<Collection<ShipSync.Viewer>> viewers,
+            Gravity gravity) {
+        return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot), gravity,
+                viewers);
     }
 
     /**
@@ -219,6 +248,11 @@ public final class ShipHost implements AutoCloseable {
     /** What players near the ships are sent. */
     public ShipSync sync() {
         return sync;
+    }
+
+    /** Those aboard the ships. */
+    public HostRiders riders() {
+        return riders;
     }
 
     /** Ship {@code id}'s state after the last physics tick, or null. */
@@ -362,14 +396,22 @@ public final class ShipHost implements AutoCloseable {
     /** Gives ship {@code id} this velocity (m/s), where it is; false if there is no such ship. */
     public boolean setVelocity(int id, double vx, double vy, double vz) {
         ShipRecord ship = ships.get(id);
-        if (ship == null || !added.contains(id)) {
+        if (ship == null) {
             return false;
         }
         ShipMotion m = ship.motion();
-        ShipMotion moved = new ShipMotion(m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw(), vx, vy, vz, m.wx(),
-                m.wy(), m.wz());
-        ship.setMotion(moved);
-        physics.submit(world -> world.setShipMotion(id, moved));
+        return setMotion(id, new ShipMotion(m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw(), vx, vy, vz, m.wx(),
+                m.wy(), m.wz()));
+    }
+
+    /** Puts ship {@code id} somewhere else, moving as {@code motion} says; false if there is no such ship. */
+    public boolean setMotion(int id, ShipMotion motion) {
+        ShipRecord ship = ships.get(id);
+        if (ship == null || !added.contains(id)) {
+            return false;
+        }
+        ship.setMotion(motion);
+        physics.submit(world -> world.setShipMotion(id, motion));
         return true;
     }
 
@@ -380,15 +422,17 @@ public final class ShipHost implements AutoCloseable {
             WorldEngineMod.LOGGER.error("World Engine's physics stopped; ships stay where they are until the server "
                     + "restarts", physics.failure());
         }
+        Collection<ShipRecord> all = ships.all();
+        all.forEach(ShipRecord::nextTick);
+        if (!stopped && takeMotions()) {
+            ships.setDirty();
+        }
+        riders.tick(all);
+        sync.tick(riders);
         if (stopped) {
-            sync.tick();
             return;
         }
         ticks++;
-        if (takeMotions()) {
-            ships.setDirty();
-        }
-        sync.tick();
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
             needTerrainAround(ship, chunks);

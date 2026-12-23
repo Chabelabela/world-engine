@@ -24,6 +24,8 @@ public final class Ships extends SavedData {
     private int nextId;
     private int nextPlot;
     private final Map<Integer, ShipRecord> ships = new TreeMap<>();
+    /** {@link #ships}' values, kept between changes: they are asked for many times a tick. */
+    private List<ShipRecord> all;
 
     public Ships() {
         this(1, 0, List.of());
@@ -35,15 +37,19 @@ public final class Ships extends SavedData {
         ships.forEach(s -> this.ships.put(s.id(), s));
     }
 
-    /** An empty registry whose plots start at {@code firstPlot}, kept apart from a level's own: for GameTests. */
+    /**
+     * An empty registry whose plots and ids start at {@code firstPlot} (over 0), kept apart from a level's own: for
+     * GameTests.
+     */
     public static Ships startingAt(int firstPlot) {
-        return new Ships(1, firstPlot, List.of());
+        return new Ships(firstPlot, firstPlot, List.of());
     }
 
     /** Registers a new ship with the next id and plot. */
     ShipRecord create(int anchorY, int[] min, int[] max, int blockCount, ShipMotion motion) {
         ShipRecord ship = new ShipRecord(nextId++, nextPlot++, anchorY, min, max, blockCount, motion);
         ships.put(ship.id(), ship);
+        all = null;
         setDirty();
         return ship;
     }
@@ -57,6 +63,7 @@ public final class Ships extends SavedData {
     ShipRecord remove(int id) {
         ShipRecord removed = ships.remove(id);
         if (removed != null) {
+            all = null;
             setDirty();
         }
         return removed;
@@ -64,6 +71,9 @@ public final class Ships extends SavedData {
 
     /** Every ship, by id. */
     public Collection<ShipRecord> all() {
-        return List.copyOf(ships.values());
+        if (all == null) {
+            all = List.copyOf(ships.values());
+        }
+        return all;
     }
 }

@@ -41,6 +41,7 @@ public class ShipSyncGameTests {
         final List<CustomPacketPayload> received = new ArrayList<>();
         final java.util.Map<Integer, ShipCopy> copies = new java.util.HashMap<>();
         final java.util.Map<Integer, Long> expected = new java.util.HashMap<>();
+        final java.util.Map<Integer, java.util.Map<Integer, ShipPayloads.Rider>> riders = new java.util.HashMap<>();
         Vec3 position;
         double viewDistance = 64;
 
@@ -72,6 +73,7 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Edits p -> roundTrip(ShipPayloads.Edits.CODEC, p);
                 case ShipPayloads.Poses p -> roundTrip(ShipPayloads.Poses.CODEC, p);
                 case ShipPayloads.Forget p -> roundTrip(ShipPayloads.Forget.CODEC, p);
+                case ShipPayloads.Riders p -> roundTrip(ShipPayloads.Riders.CODEC, p);
                 default -> throw new AssertionError("unexpected payload " + payload);
             };
             received.add(copy);
@@ -88,6 +90,15 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Forget p -> {
                     copies.remove(p.id());
                     expected.remove(p.id());
+                    riders.remove(p.id());
+                }
+                case ShipPayloads.Riders p -> {
+                    java.util.Map<Integer, ShipPayloads.Rider> aboard = riders.computeIfAbsent(p.ship(),
+                            ship -> new java.util.HashMap<>());
+                    p.riders().forEach(rider -> aboard.put(rider.entity(), rider));
+                    for (int gone : p.gone()) {
+                        aboard.remove(gone);
+                    }
                 }
                 default -> {
                 }

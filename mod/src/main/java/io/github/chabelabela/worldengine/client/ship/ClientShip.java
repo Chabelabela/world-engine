@@ -1,6 +1,8 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.ship.ride.RideShip;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipCopy;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -24,6 +26,7 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.AABB;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
@@ -33,7 +36,7 @@ import org.joml.Vector3f;
  * the server says it is ({@link PoseTrack}), its meshes on the GPU, and its block entities. Meshing runs off the render
  * thread, one job at a time per ship ({@link ShipMesher}); everything else is on the render thread.
  */
-final class ClientShip implements AutoCloseable {
+final class ClientShip implements RideShip, AutoCloseable {
     /**
      * The world's light around the ship is sampled this often, and a new ship's first meshes wait at most this long for
      * the world's light to be known there.
@@ -46,6 +49,9 @@ final class ClientShip implements AutoCloseable {
     private int[] max;
     final ShipCopy copy = new ShipCopy();
     final PoseTrack track = new PoseTrack();
+    private final PlotChunks plots;
+    private ShipFrame frame;
+    private ShipFrame before;
     private int expectedSections;
     private long expectedHash;
     /** The hash the server last said the ship's blocks have: from its start, then from each edit. */
@@ -68,12 +74,62 @@ final class ClientShip implements AutoCloseable {
     private final Long2ObjectMap<BlockEntity> blockEntities = new Long2ObjectOpenHashMap<>();
     private final Map<BlockEntity, BlockEntityRenderState> renderStates = new IdentityHashMap<>();
 
-    ClientShip(int id) {
+    /** Ship {@code id}, whose blocks are also kept in {@code plots}. */
+    ClientShip(int id, PlotChunks plots) {
         this.id = id;
+        this.plots = plots;
+    }
+
+    /** One client tick begins: the ship goes on to its next pose, and whoever is aboard with it. */
+    void advance() {
+        track.tick();
+        PoseTrack.Pose pose = track.at(1.0F);
+        if (pose == null) {
+            return;
+        }
+        before = frame;
+        ShipFrame now = new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+        if (frame == null || !now.samePlace(frame)) {
+            frame = now;
+        }
+        if (before == null) {
+            before = frame;
+        }
+    }
+
+    /** True once the ship is somewhere, and can stop, carry and push. */
+    boolean placed() {
+        return frame != null && anchor != null;
+    }
+
+    @Override
+    public int id() {
+        return id;
+    }
+
+    @Override
+    public ShipFrame frame() {
+        return frame;
+    }
+
+    @Override
+    public ShipFrame before() {
+        return before;
+    }
+
+    @Override
+    public AABB box() {
+        return new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+    }
+
+    @Override
+    public boolean known() {
+        return complete;
     }
 
     /** The server starts sending the ship (again): its copy is refilled; its meshes stay until the new ones are ready. */
     void start(ShipPayloads.Start start) {
+        forgetPlot();
         anchor = start.anchor();
         min = start.min().clone();
         max = start.max().clone();
@@ -97,6 +153,12 @@ final class ClientShip implements AutoCloseable {
             int ox = ShipCells.x(section.key()) << 4;
             int oy = ShipCells.y(section.key()) << 4;
             int oz = ShipCells.z(section.key()) << 4;
+            BlockState[] states = section.states();
+            for (int i = 0; i < states.length && level != null; i++) {
+                if (!states[i].isAir()) {
+                    plots.setBlock(level, anchor.offset(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15)), states[i]);
+                }
+            }
             for (ShipPayloads.BlockEntityTag be : section.blockEntities()) {
                 int i = be.index();
                 refreshBlockEntity(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15), level);
@@ -126,6 +188,9 @@ final class ClientShip implements AutoCloseable {
                     }
                 }
             }
+            if (level != null) {
+                plots.setBlock(level, anchor.offset(x, y, z), copy.get(x, y, z));
+            }
             refreshBlockEntity(x, y, z, level);
         }
         failed = false;
@@ -138,6 +203,7 @@ final class ClientShip implements AutoCloseable {
         BlockEntity old = blockEntities.remove(key);
         if (old != null) {
             renderStates.remove(old);
+            plots.setBlockEntity(old.getBlockPos(), null);
         }
         BlockState state = copy.get(x, y, z);
         CompoundTag tag = copy.blockEntity(key);
@@ -159,11 +225,11 @@ final class ClientShip implements AutoCloseable {
             }
         }
         blockEntities.put(key, be);
+        plots.setBlockEntity(be.getBlockPos(), be);
     }
 
-    /** One client tick: the next pose, the world's light, and meshing. */
+    /** One client tick: the world's light, and meshing. */
     void tick(ClientLevel level, long tick, ShipMesher.Settings settings, Vector3d camera) {
-        track.tick();
         if (!lightSampled || tick % LIGHT_TICKS == 0) {
             sampleLight(level);
         }
@@ -310,7 +376,15 @@ final class ClientShip implements AutoCloseable {
         failed = false;
     }
 
-    BlockPos anchor() {
+    private void forgetPlot() {
+        if (anchor != null) {
+            plots.forget((anchor.getX() + min[0]) >> 4, (anchor.getZ() + min[2]) >> 4, (anchor.getX() + max[0]) >> 4,
+                    (anchor.getZ() + max[2]) >> 4);
+        }
+    }
+
+    @Override
+    public BlockPos anchor() {
         return anchor;
     }
 
@@ -356,5 +430,6 @@ final class ClientShip implements AutoCloseable {
         }
         blockEntities.clear();
         renderStates.clear();
+        forgetPlot();
     }
 }

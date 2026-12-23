@@ -6,6 +6,7 @@ import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
 import io.github.chabelabela.worldengine.planet.SeamBands;
 import io.github.chabelabela.worldengine.planet.SeamCrossings;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -139,6 +140,10 @@ public final class SeamCrossingHandler {
                 level.getChunkSource().addTicketWithRadius(preloadTicket,
                         new ChunkPos(Mth.floor(target[0]) >> 4, Mth.floor(target[1]) >> 4), PRELOAD_RADIUS);
             }
+        }
+        if (Riding.ship(entity) != 0) {
+            LAST_POSITION.remove(id); // it stays with its ship, which doesn't cross yet (M2e)
+            return null;
         }
         PlanetHit hit = Planets.at(bx, bz);
         if (hit != null) {

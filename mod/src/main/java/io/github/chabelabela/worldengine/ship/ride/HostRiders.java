@@ -1,0 +1,268 @@
+package io.github.chabelabela.worldengine.ship.ride;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Those aboard one level's ships, on the server. Every tick, once the ships have moved, it carries and pushes the
+ * entities near them ({@link ShipRides#follow}), and lists who is where in which ship, for the clients.
+ *
+ * <p>A player's own client works out where it goes. It tells its place in the ship ({@link ShipPayloads.Aboard}) just
+ * before the vanilla move that goes with it; the server then takes that move to be to the same place in the ship where
+ * the ship is by now, and vanilla's checks compare it with where the player was in the ship. Server thread only.
+ */
+public final class HostRiders {
+    /** A player boards or leaves a ship at most this far from where the server has them, besides the ship's travel. */
+    static final double JOIN_DISTANCE = 8;
+    /** The seconds a client's ship may be behind the server's, for the distance above. */
+    static final double JOIN_LAG = 1;
+
+    /** Where a player who logs out aboard a ship is in it: saved with the player. */
+    public record Berth(int ship, Vec3 place, Direction up) {
+        public static final Codec<Berth> CODEC = RecordCodecBuilder.create(i -> i.group(
+                Codec.INT.fieldOf("ship").forGetter(Berth::ship),
+                Vec3.CODEC.fieldOf("place").forGetter(Berth::place),
+                Direction.CODEC.fieldOf("up").forGetter(Berth::up)).apply(i, Berth::new));
+    }
+
+    /** What vanilla's packet listener does for the players aboard, by {@code ServerGamePacketListenerImplMixin}. */
+    public interface Listener {
+        /** The player was moved with a ship: a teleport their client hasn't confirmed yet is to where they are now. */
+        void worldengine$movedAlong();
+    }
+
+    /** A player whose saved data says they were aboard a ship, by {@code ServerPlayerMixin}. */
+    public interface Sleeper {
+        Berth worldengine$takeBerth();
+    }
+
+    private final ServerLevel level;
+    private final Set<Entity> aboard = Collections.newSetFromMap(new IdentityHashMap<>());
+    private Int2ObjectMap<List<ShipPayloads.Rider>> places = new Int2ObjectOpenHashMap<>();
+
+    public HostRiders(ServerLevel level) {
+        this.level = level;
+    }
+
+    /** Registers what players' clients tell, and those who come back aboard. Call once, from the mod initializer. */
+    public static void register() {
+        ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Aboard.TYPE,
+                (payload, context) -> told(context.player(), payload));
+        ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> comeBack(listener.player));
+    }
+
+    /** One server tick, once {@code ships} have moved: everything near them moves with them. */
+    public void tick(Collection<? extends RideShip> ships) {
+        Set<Entity> near = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Entity entity : aboard) {
+            if (!entity.isRemoved() && entity.level() == level) {
+                near.add(entity); // it may have been taken far from its ship
+            }
+        }
+        for (RideShip ship : ships) {
+            near.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.REACH),
+                    entity -> !(entity instanceof Player)));
+        }
+        near.addAll(level.players());
+        aboard.clear();
+        places = new Int2ObjectOpenHashMap<>();
+        for (Entity entity : near) {
+            if (ShipRides.decides(entity)) {
+                ShipRides.follow(entity);
+            } else {
+                carryTold(entity);
+            }
+            Riding riding = Riding.of(entity);
+            RideShip ship = ShipRides.shipOf(entity);
+            if (ship != null) {
+                aboard.add(entity);
+                places.computeIfAbsent(ship.id(), id -> new ArrayList<>()).add(new ShipPayloads.Rider(entity.getId(),
+                        riding.told != null ? riding.told : ship.frame().toShip(entity.position()), riding.up,
+                        riding.standing));
+            }
+        }
+    }
+
+    /** Where each entity aboard ship {@code id} is in it, as of the last tick. */
+    public List<ShipPayloads.Rider> aboard(int id) {
+        return places.getOrDefault(id, List.of());
+    }
+
+    /** Keeps a player at the place they told in their ship. */
+    private static void carryTold(Entity entity) {
+        Riding riding = Riding.of(entity);
+        if (riding == null) {
+            return;
+        }
+        if (riding.ship != 0) {
+            Vec3 at = ShipRides.toldPosition(entity);
+            if (at == null || !ShipRides.takesPart(entity)) {
+                ShipRides.takeOff(entity);
+            } else if (entity.position().distanceToSqr(at) > 0) {
+                put(entity, at);
+            }
+        }
+        ShipRides.lean(entity);
+    }
+
+    /** Puts a player at {@code at} without asking their client, whose own ship takes them there. */
+    private static void put(Entity entity, Vec3 at) {
+        entity.setPos(at);
+        if (entity instanceof ServerPlayer player && player.connection != null) {
+            player.connection.resetPosition();
+            ((Listener) player.connection).worldengine$movedAlong();
+            player.level().getChunkSource().move(player);
+        }
+    }
+
+    /** {@code player}'s client told where they are aboard a ship, or that they are aboard none. */
+    public static void told(ServerPlayer player, ShipPayloads.Aboard payload) {
+        Riding riding = Riding.of(player);
+        int now = riding == null ? 0 : riding.ship;
+        RideShip ship = RideShips.get(player.level(), payload.ship());
+        if (ship == null || !finite(payload.place()) || !ShipRides.inReach(ship, payload.place())
+                || !ShipRides.takesPart(player)) {
+            if (now != 0) {
+                RideShip left = ShipRides.shipOf(player);
+                ShipRides.takeOff(player);
+                riding.landing = left == null ? JOIN_DISTANCE : joinDistance(left, player.position());
+            }
+            return;
+        }
+        if (now != ship.id()) {
+            Vec3 at = ship.frame().toWorld(payload.place());
+            if (at.distanceTo(player.position()) > joinDistance(ship, at)
+                    || !ShipRides.fitsAt(player, ship, payload.place(), payload.up())) {
+                return;
+            }
+            ShipRides.tell(player, ship, payload.place(), payload.up(), payload.standing());
+            put(player, at);
+            riding = Riding.of(player);
+        }
+        riding.landing = 0;
+        riding.asked = payload.place();
+        riding.up = payload.up();
+        riding.standing = payload.standing();
+    }
+
+    private static boolean finite(Vec3 v) {
+        return Double.isFinite(v.x) && Double.isFinite(v.y) && Double.isFinite(v.z);
+    }
+
+    private static double joinDistance(RideShip ship, Vec3 at) {
+        return JOIN_DISTANCE + 20 * JOIN_LAG * ship.velocityAt(at).length();
+    }
+
+    /** Takes a move to a world position. */
+    @FunctionalInterface
+    public interface Move {
+        void to(double x, double y, double z);
+    }
+
+    /**
+     * A vanilla move of {@code player} to (x, y, z), which {@code vanilla} checks and does: for one aboard a ship, to
+     * the place in the ship they told instead.
+     */
+    public static void move(ServerPlayer player, double x, double y, double z, Move vanilla) {
+        Riding riding = Riding.of(player);
+        RideShip ship = ShipRides.shipOf(player);
+        if (ship == null || riding.told == null) {
+            if (riding != null && riding.landing > 0) {
+                // They left a ship: where their client says, as long as that is about where the ship had them.
+                Vec3 at = new Vec3(x, y, z);
+                if (at.distanceTo(player.position()) <= riding.landing && player.level().noCollision(player,
+                        player.getBoundingBox().move(at.subtract(player.position())).deflate(1.0E-5))) {
+                    put(player, at);
+                }
+                riding.landing = 0;
+            }
+            vanilla.to(x, y, z);
+            return;
+        }
+        Vec3 place = riding.asked == null ? riding.told : riding.asked;
+        ShipFrame frame = ShipRides.frame(riding, ship);
+        Vec3 target = frame.toWorld(place);
+        player.connection.resetPosition();
+        vanilla.to(target.x, target.y, target.z);
+        if (riding.ship == ship.id()) {
+            boolean there = player.position().distanceToSqr(target) < 1.0E-10;
+            riding.told = there ? place : frame.toShip(player.position());
+            riding.asked = null;
+        }
+    }
+
+    /**
+     * Vanilla teleported {@code player}: back to their place aboard a ship, to another ship, or somewhere else. Their
+     * client is told of a ship, so that it holds them there until it has that ship, if it was far away.
+     */
+    public static void teleported(ServerPlayer player) {
+        Riding riding = Riding.of(player);
+        RideShip ship = ShipRides.shipOf(player);
+        Vec3 at = player.position();
+        if (ship == null || riding.told == null
+                || ShipRides.frame(riding, ship).toWorld(riding.told).distanceToSqr(at) > 1.0E-6) {
+            ShipRides.takeOff(player);
+            ship = !ShipRides.takesPart(player) || !ServerPlayNetworking.canSend(player, ShipPayloads.PlaceAboard.TYPE)
+                    ? null : shipAt(player.level(), at);
+            if (ship == null) {
+                return;
+            }
+            ShipRides.tell(player, ship, ship.frame().toShip(at), ship.frame().up(null), false);
+            riding = Riding.of(player);
+        }
+        riding.asked = null;
+        if (ServerPlayNetworking.canSend(player, ShipPayloads.PlaceAboard.TYPE)) {
+            ServerPlayNetworking.send(player, new ShipPayloads.PlaceAboard(riding.ship, riding.told, riding.up));
+        }
+    }
+
+    /** The ship that has the place {@code at} in or just over the box around its blocks, or null. */
+    private static RideShip shipAt(ServerLevel level, Vec3 at) {
+        for (RideShip ship : RideShips.in(level)) {
+            if (ship.box().inflate(ShipRides.SUNK).expandTowards(ship.frame().turnToShip(new Vec3(0, 1, 0)))
+                    .contains(ship.frame().toShip(at))) {
+                return ship;
+            }
+        }
+        return null;
+    }
+
+    /** Where {@code player} is aboard a ship, to be saved with them; null if they are aboard none. */
+    public static Berth berth(ServerPlayer player) {
+        Riding riding = Riding.of(player);
+        return riding == null || riding.ship == 0 || riding.told == null ? null
+                : new Berth(riding.ship, riding.told, riding.up);
+    }
+
+    /** {@code player} joined: back aboard the ship they left the game on, wherever it is now. */
+    private static void comeBack(ServerPlayer player) {
+        Berth berth = ((Sleeper) player).worldengine$takeBerth();
+        ShipHost host = berth == null ? null : ShipHost.of(player.level());
+        RideShip ship = host == null ? null : host.ships().get(berth.ship());
+        if (ship == null || !finite(berth.place()) || !ShipRides.inReach(ship, berth.place())
+                || !ServerPlayNetworking.canSend(player, ShipPayloads.PlaceAboard.TYPE)) {
+            return;
+        }
+        ShipRides.tell(player, ship, berth.place(), berth.up(), false);
+        Vec3 at = ship.frame().toWorld(berth.place());
+        player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot());
+    }
+}

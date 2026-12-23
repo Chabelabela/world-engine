@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -10,11 +11,13 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Collection;
+import java.util.List;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.joml.Vector3d;
 
 /**
@@ -30,6 +33,9 @@ public final class ClientShips {
     static final int RESYNC_TICKS = 40;
 
     private static final Int2ObjectMap<ClientShip> SHIPS = new Int2ObjectOpenHashMap<>();
+    private static final PlotChunks PLOTS = new PlotChunks();
+    /** The ships that are somewhere, for {@link RideShips}; worked out each tick and whenever one comes or goes. */
+    private static List<ClientShip> placed = List.of();
     private static final Int2LongMap LAST_RESYNC = new Int2LongOpenHashMap();
     /** How many times each ship has been asked for since its copy was last right. */
     private static final Int2IntOpenHashMap RESYNC_TRIES = new Int2IntOpenHashMap();
@@ -50,6 +56,16 @@ public final class ClientShips {
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Edits.TYPE, (payload, context) -> edits(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Poses.TYPE, (payload, context) -> poses(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Forget.TYPE, (payload, context) -> forget(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Riders.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientRiders.riders(payload, level);
+        });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.PlaceAboard.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientRiders.placeAboard(payload);
+        });
+        RideShips.setClient(asked -> asked == level ? placed : List.of());
+        ClientTickEvents.START_CLIENT_TICK.register(ClientShips::advance);
         ClientTickEvents.END_CLIENT_TICK.register(ClientShips::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             clear();
@@ -64,6 +80,19 @@ public final class ClientShips {
      */
     public static boolean hides(int x, int z) {
         return universe && x >= Shipyard.ORIGIN_X && Shipyard.plotAt(x, z) >= 0;
+    }
+
+    /**
+     * The chunk at (x, z) of the plots of the ships this client has, or null ({@code ClientChunkCacheMixin}). Any
+     * thread.
+     */
+    public static LevelChunk plotChunk(int x, int z) {
+        return x < Shipyard.ORIGIN_X >> 4 ? null : PLOTS.get(x, z);
+    }
+
+    /** The ship with this id, or null. */
+    static ClientShip get(int id) {
+        return SHIPS.get(id);
     }
 
     /** The ships known to this client. */
@@ -108,7 +137,7 @@ public final class ClientShips {
         if (currentLevel() == null) {
             return;
         }
-        SHIPS.computeIfAbsent(start.id(), ClientShip::new).start(start);
+        SHIPS.computeIfAbsent(start.id(), id -> new ClientShip(id, PLOTS)).start(start);
     }
 
     private static void sections(ShipPayloads.Sections sections) {
@@ -153,7 +182,9 @@ public final class ClientShips {
         RESYNC_TRIES.remove(forget.id());
         if (ship != null) {
             ship.close();
+            findPlaced();
         }
+        ClientRiders.forget(forget.id(), level);
     }
 
     /**
@@ -170,6 +201,19 @@ public final class ClientShips {
         if (ClientPlayNetworking.canSend(ShipPayloads.Resync.TYPE)) {
             ClientPlayNetworking.send(new ShipPayloads.Resync(id));
         }
+    }
+
+    /** A client tick begins: every ship goes on to its next pose before anyone aboard moves. */
+    private static void advance(Minecraft minecraft) {
+        if (currentLevel() == null || SHIPS.isEmpty() || minecraft.isPaused()) {
+            return;
+        }
+        SHIPS.values().forEach(ClientShip::advance);
+        findPlaced();
+    }
+
+    private static void findPlaced() {
+        placed = SHIPS.values().stream().filter(ClientShip::placed).toList();
     }
 
     private static void tick(Minecraft minecraft) {
@@ -202,6 +246,9 @@ public final class ClientShips {
     private static void clear() {
         SHIPS.values().forEach(ClientShip::close);
         SHIPS.clear();
+        PLOTS.clear();
+        placed = List.of();
+        ClientRiders.clear();
         LAST_RESYNC.clear();
         RESYNC_TRIES.clear();
     }

@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -17,12 +18,16 @@ import net.minecraft.util.Mth;
 import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * What the server tells clients about ships (ADR 0001, option B), and the one thing a client asks back. A player who
- * comes within sight of a ship gets {@link Start} and its blocks in {@link Sections} parts; then {@link Edits} as its
- * blocks change, {@link Poses} while it moves, and {@link Forget} when it leaves their sight. A client whose copy's
- * {@link ShipHash} doesn't match asks for it again with {@link Resync}.
+ * What the server tells clients about ships (ADR 0001, option B), and what they tell it. A player who comes within
+ * sight of a ship gets {@link Start} and its blocks in {@link Sections} parts; then {@link Edits} as its blocks change,
+ * {@link Poses} while it moves, {@link Riders} as those aboard move about in it, and {@link Forget} when it leaves
+ * their sight. A client whose copy's {@link ShipHash} doesn't match asks for it again with {@link Resync}.
+ *
+ * <p>A client tells where its own player is aboard a ship with {@link Aboard}; the server puts a player somewhere
+ * aboard with {@link PlaceAboard}.
  */
 public final class ShipPayloads {
     private ShipPayloads() {
@@ -35,7 +40,10 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Edits.TYPE, Edits.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Poses.TYPE, Poses.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Forget.TYPE, Forget.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Riders.TYPE, Riders.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(PlaceAboard.TYPE, PlaceAboard.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Aboard.TYPE, Aboard.CODEC);
     }
 
     /**
@@ -318,5 +326,123 @@ public final class ShipPayloads {
         public Type<Resync> type() {
             return TYPE;
         }
+    }
+
+    /**
+     * One entity aboard a ship: its {@code place} in the ship's frame, the axis of the ship it stands along, and
+     * whether it stands on the ship or is in the air.
+     */
+    public record Rider(int entity, Vec3 place, Direction up, boolean standing) {
+        /** True if this is where {@code o} is, but for less than anyone could see. */
+        boolean sameAs(Rider o) {
+            return o != null && up == o.up && standing == o.standing && place.distanceToSqr(o.place) < 1.0E-8;
+        }
+    }
+
+    /** Where those aboard {@code ship} are who moved in it, and the ids of the entities that left it. */
+    public record Riders(int ship, List<Rider> riders, int[] gone) implements CustomPacketPayload {
+        public static final Type<Riders> TYPE = new Type<>(WorldEngineMod.id("ship_riders"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Riders> CODEC = CustomPacketPayload.codec(
+                Riders::write, Riders::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeVarInt(riders.size());
+            for (Rider rider : riders) {
+                buf.writeVarInt(rider.entity);
+                buf.writeFloat((float) rider.place.x);
+                buf.writeFloat((float) rider.place.y);
+                buf.writeFloat((float) rider.place.z);
+                writeStance(buf, rider.up, rider.standing);
+            }
+            buf.writeVarIntArray(gone);
+        }
+
+        private static Riders read(RegistryFriendlyByteBuf buf) {
+            int ship = buf.readVarInt();
+            int count = buf.readVarInt();
+            if (count < 0 || count > buf.readableBytes() / 14) {
+                throw new IllegalArgumentException("Too many riders: " + count);
+            }
+            List<Rider> riders = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                int entity = buf.readVarInt();
+                Vec3 place = new Vec3(buf.readFloat(), buf.readFloat(), buf.readFloat());
+                int stance = buf.readByte();
+                riders.add(new Rider(entity, place, upOf(stance), standingOf(stance)));
+            }
+            return new Riders(ship, riders, buf.readVarIntArray());
+        }
+
+        @Override
+        public Type<Riders> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Client to server: this client's player is aboard {@code ship} (0: aboard none any more), at {@code place} in its
+     * frame. Sent before the move it goes with, whose world position is then ignored: the client sees the ship where it
+     * was a moment ago.
+     */
+    public record Aboard(int ship, Vec3 place, Direction up, boolean standing) implements CustomPacketPayload {
+        public static final Type<Aboard> TYPE = new Type<>(WorldEngineMod.id("ship_aboard"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Aboard> CODEC = CustomPacketPayload.codec(
+                Aboard::write, Aboard::read);
+        /** Aboard no ship. */
+        public static final Aboard NONE = new Aboard(0, Vec3.ZERO, Direction.UP, false);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            Vec3.STREAM_CODEC.encode(buf, place);
+            writeStance(buf, up, standing);
+        }
+
+        private static Aboard read(RegistryFriendlyByteBuf buf) {
+            int ship = buf.readVarInt();
+            Vec3 place = Vec3.STREAM_CODEC.decode(buf);
+            int stance = buf.readByte();
+            return new Aboard(ship, place, upOf(stance), standingOf(stance));
+        }
+
+        @Override
+        public Type<Aboard> type() {
+            return TYPE;
+        }
+    }
+
+    /** Server to client: your player is at {@code place} in {@code ship}'s frame, standing along {@code up}. */
+    public record PlaceAboard(int ship, Vec3 place, Direction up) implements CustomPacketPayload {
+        public static final Type<PlaceAboard> TYPE = new Type<>(WorldEngineMod.id("ship_place_aboard"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, PlaceAboard> CODEC = CustomPacketPayload.codec(
+                PlaceAboard::write, PlaceAboard::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            Vec3.STREAM_CODEC.encode(buf, place);
+            writeStance(buf, up, false);
+        }
+
+        private static PlaceAboard read(RegistryFriendlyByteBuf buf) {
+            return new PlaceAboard(buf.readVarInt(), Vec3.STREAM_CODEC.decode(buf), upOf(buf.readByte()));
+        }
+
+        @Override
+        public Type<PlaceAboard> type() {
+            return TYPE;
+        }
+    }
+
+    /** The axis stood along and whether it is stood on, in one byte. */
+    private static void writeStance(RegistryFriendlyByteBuf buf, Direction up, boolean standing) {
+        buf.writeByte(up.get3DDataValue() | (standing ? 8 : 0));
+    }
+
+    private static Direction upOf(int stance) {
+        return Direction.from3DDataValue(stance & 7);
+    }
+
+    private static boolean standingOf(int stance) {
+        return (stance & 8) != 0;
     }
 }

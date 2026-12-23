@@ -4,8 +4,11 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.ride.RideShip;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.AABB;
 
 /**
  * One ship as the server keeps it: its id, its {@link Shipyard} plot, the box its blocks fill around the plot's
@@ -15,7 +18,7 @@ import net.minecraft.core.BlockPos;
  * motion places the anchor block's corner in the world. The motion is updated by the server thread from the physics
  * thread's snapshots; the mass is set by the physics thread when the ship is added.
  */
-public final class ShipRecord {
+public final class ShipRecord implements RideShip {
     public static final Codec<ShipRecord> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.INT.fieldOf("id").forGetter(ShipRecord::id),
             Codec.INT.fieldOf("plot").forGetter(ShipRecord::plot),
@@ -36,6 +39,8 @@ public final class ShipRecord {
     private final int blockCount;
     private volatile ShipMotion motion;
     private volatile ShipMass mass;
+    private ShipFrame frame;
+    private ShipFrame before;
 
     ShipRecord(int id, int plot, int anchorY, int[] min, int[] max, int blockCount, ShipMotion motion) {
         this.id = id;
@@ -45,8 +50,11 @@ public final class ShipRecord {
         this.max = max.clone();
         this.blockCount = blockCount;
         this.motion = motion;
+        this.frame = frameOf(motion);
+        this.before = frame;
     }
 
+    @Override
     public int id() {
         return id;
     }
@@ -59,7 +67,7 @@ public final class ShipRecord {
         return anchorY;
     }
 
-    /** The plot block that is the ship's (0, 0, 0). */
+    @Override
     public BlockPos anchor() {
         return new BlockPos(Shipyard.anchorX(plot), anchorY, Shipyard.anchorZ(plot));
     }
@@ -84,6 +92,39 @@ public final class ShipRecord {
 
     void setMotion(ShipMotion motion) {
         this.motion = motion;
+        ShipFrame now = frameOf(motion);
+        if (!now.samePlace(frame)) {
+            frame = now;
+        }
+    }
+
+    /** A new tick begins: where the ship is becomes where it was the tick before. */
+    void nextTick() {
+        before = frame;
+    }
+
+    @Override
+    public ShipFrame frame() {
+        return frame;
+    }
+
+    @Override
+    public ShipFrame before() {
+        return before;
+    }
+
+    @Override
+    public AABB box() {
+        return new AABB(min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1);
+    }
+
+    @Override
+    public boolean known() {
+        return true;
+    }
+
+    private static ShipFrame frameOf(ShipMotion m) {
+        return new ShipFrame(m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw());
     }
 
     /** The ship's mass properties, or null until the physics thread has added it. */
