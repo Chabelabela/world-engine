@@ -33,6 +33,7 @@
     "client.ClientLevelMixin",
     "client.ClientPacketListenerMixin",
     "client.EntityRendererMixin",
+    "client.FogRendererMixin",
     "client.InventoryScreenMixin",
     "client.LevelExtractorMixin",
     "client.LevelRendererMixin",

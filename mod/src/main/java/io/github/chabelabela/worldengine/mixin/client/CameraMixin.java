@@ -1,20 +1,25 @@
 package io.github.chabelabela.worldengine.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
+import io.github.chabelabela.worldengine.client.ship.HoldView;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
+import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -24,7 +29,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * or sees it from outside (M2e, {@link PilotSeat#view}).
  */
 @Mixin(Camera.class)
-abstract class CameraMixin {
+abstract class CameraMixin implements HoldView.Eyes {
+    /** How far through the tick the camera is. */
+    @Unique
+    private float worldengine$partialTick;
+    @Unique
+    private double worldengine$clearInSea;
+
     @Shadow
     @Final
     private Minecraft minecraft;
@@ -59,6 +70,9 @@ abstract class CameraMixin {
     protected abstract void setPosition(Vec3 position);
 
     @Shadow
+    public abstract Vec3 position();
+
+    @Shadow
     protected abstract void move(float forwards, float up, float right);
 
     @Shadow
@@ -84,6 +98,7 @@ abstract class CameraMixin {
 
     @Inject(method = "alignWithEntity", at = @At("TAIL"))
     private void worldengine$fly(float partialTick, CallbackInfo ci) {
+        worldengine$partialTick = partialTick;
         PilotSeat.View view = PilotSeat.view(entity, partialTick, Mth.lerp(partialTick, eyeHeightOld, eyeHeight),
                 detached, minecraft.options.getCameraType().isMirrored());
         if (view == null) {
@@ -101,5 +116,29 @@ abstract class CameraMixin {
         if (view.distance() > 0) {
             move(-ClientShips.seeThrough(() -> getMaxZoom(view.distance())), 0, 0);
         }
+    }
+
+    /** Inside a ship's hull, only the ship's water counts (M2f, {@link HoldView}). */
+    @WrapMethod(method = "getFluidInCamera")
+    private FogType worldengine$inHull(Operation<FogType> original) {
+        worldengine$clearInSea = 0;
+        Vec3 at = position();
+        HoldWater.Place place = at == null ? null : HoldView.at(at, worldengine$partialTick);
+        FogType world = original.call();
+        if (place == null) {
+            return world;
+        }
+        if (at.y < place.surface(at)) {
+            return FogType.WATER;
+        }
+        if (world == FogType.WATER) {
+            worldengine$clearInSea = HoldView.clear(place);
+        }
+        return FogType.NONE;
+    }
+
+    @Override
+    public double worldengine$clearInSea() {
+        return worldengine$clearInSea;
     }
 }

@@ -153,6 +153,10 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
             }
             submitBlockEntities(ship, pose, rotation, matrix, local, camera, partialTick, collector);
             Plumes.submit(ship, matrix, partialTick, collector);
+            if (!visible.isEmpty()) {
+                HoldView.submit(ship, pose, matrix, new Vec3(local.x, local.y, local.z), partialTick,
+                        Minecraft.getInstance().level, collector);
+            }
         }
         afterWater.sort(Comparator.comparingDouble(Submit::distanceToCameraSq).reversed());
         for (Submit submit : afterWater) {

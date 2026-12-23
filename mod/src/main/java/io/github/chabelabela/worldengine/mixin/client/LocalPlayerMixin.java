@@ -1,10 +1,13 @@
 package io.github.chabelabela.worldengine.mixin.client;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import io.github.chabelabela.worldengine.client.ship.ClientRiders;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
+import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.HitResult;
 import org.spongepowered.asm.mixin.Mixin;
@@ -31,5 +34,12 @@ abstract class LocalPlayerMixin {
         if (ClientRiders.tell((LocalPlayer) (Object) this)) {
             positionReminder = 20;
         }
+    }
+
+    /** Who looks out from the dry inside a hull has eyes that are used to the sea's light. */
+    @ModifyReturnValue(method = "getWaterVision", at = @At("RETURN"))
+    private float worldengine$seeFromHull(float vision) {
+        LocalPlayer self = (LocalPlayer) (Object) this;
+        return HoldWater.inHold(self) && !self.isEyeInFluid(FluidTags.WATER) ? 1 : vision;
     }
 }

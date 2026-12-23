@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -24,8 +25,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * What the server tells clients about ships (ADR 0001, option B), and what they tell it. A player who comes within
  * sight of a ship gets {@link Start} and its blocks in {@link Sections} parts; then {@link Edits} as its blocks change,
- * {@link Poses} while it moves, {@link Riders} as those aboard move about in it, and {@link Forget} when it leaves
- * their sight. A client whose copy's {@link ShipHash} doesn't match asks for it again with {@link Resync}.
+ * {@link Poses} while it moves, {@link Riders} as those aboard move about in it, {@link Holds} and {@link Levels} for
+ * the water in its hull, and {@link Forget} when it leaves their sight. A client whose copy's {@link ShipHash} doesn't match asks for it again with {@link Resync}.
  *
  * <p>A client tells where its own player is aboard a ship with {@link Aboard}; the server puts a player somewhere
  * aboard with {@link PlaceAboard}.
@@ -45,6 +46,8 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(PlaceAboard.TYPE, PlaceAboard.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Controls.TYPE, Controls.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Jump.TYPE, Jump.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Holds.TYPE, Holds.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Levels.TYPE, Levels.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Jumped.TYPE, Jumped.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Pilot.TYPE, Pilot.CODEC);
@@ -529,6 +532,121 @@ public final class ShipPayloads {
         public Type<Controls> type() {
             return TYPE;
         }
+    }
+
+    /**
+     * The spaces inside a ship's hull (six numbers each, as in {@link ShipHolds}, in {@link #UNIT}s of a block) and how
+     * high water stands in them ({@link Levels}). {@code hull} is their number.
+     */
+    public record Holds(int ship, int hull, short[] boxes, short[] levels) implements CustomPacketPayload {
+        /** Parts of a block that boxes are told in: blocks' shapes are in sixteenths. */
+        public static final double UNIT = 1 / 64.0;
+        public static final Type<Holds> TYPE = new Type<>(WorldEngineMod.id("ship_holds"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Holds> CODEC = CustomPacketPayload.codec(
+                Holds::write, Holds::read);
+
+        public static Holds of(int ship, ShipHolds holds) {
+            double[] from = holds.boxes();
+            short[] boxes = new short[from.length];
+            for (int i = 0; i < boxes.length; i++) {
+                boxes[i] = (short) Math.round(from[i] / UNIT);
+            }
+            return new Holds(ship, holds.hull(), boxes, Levels.pack(holds));
+        }
+
+        /** What was packed, but for the water by place, which clients don't need. */
+        public ShipHolds unpack() {
+            double[] to = new double[boxes.length];
+            for (int i = 0; i < to.length; i++) {
+                to[i] = boxes[i] * UNIT;
+            }
+            return new ShipHolds(hull, to, Levels.unpack(levels), new double[0]);
+        }
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeVarInt(hull);
+            writeShorts(buf, boxes);
+            writeShorts(buf, levels);
+        }
+
+        private static Holds read(RegistryFriendlyByteBuf buf) {
+            Holds holds = new Holds(buf.readVarInt(), buf.readVarInt(), readShorts(buf), readShorts(buf));
+            if (holds.boxes.length % 6 != 0
+                    || holds.levels.length != 0 && 6 * holds.levels.length != holds.boxes.length) {
+                throw new IllegalArgumentException("A ship's spaces are six numbers each, with a level");
+            }
+            return holds;
+        }
+
+        @Override
+        public Type<Holds> type() {
+            return TYPE;
+        }
+    }
+
+    /** How high water stands in each space of the {@link Holds} numbered {@code hull}; none if all are dry. */
+    public record Levels(int ship, int hull, short[] levels) implements CustomPacketPayload {
+        /** Parts of a block that levels are told in. A space is at most 8 blocks long, and so 7 up to a corner. */
+        private static final double UNIT = 1 / 2048.0;
+        private static final short DRY = Short.MIN_VALUE;
+        private static final short FULL = Short.MAX_VALUE;
+        public static final Type<Levels> TYPE = new Type<>(WorldEngineMod.id("ship_levels"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Levels> CODEC = CustomPacketPayload.codec(
+                Levels::write, buf -> new Levels(buf.readVarInt(), buf.readVarInt(), readShorts(buf)));
+
+        public static short[] pack(ShipHolds holds) {
+            short[] levels = new short[holds.isDry() ? 0 : holds.size()];
+            for (int i = 0; i < levels.length; i++) {
+                double level = holds.level(i);
+                levels[i] = level == Double.NEGATIVE_INFINITY ? DRY : level == Double.POSITIVE_INFINITY ? FULL
+                        : (short) Math.clamp(Math.round(level / UNIT), DRY + 1, FULL - 1);
+            }
+            return levels;
+        }
+
+        /** Null if all are dry. */
+        public static double[] unpack(short[] levels) {
+            if (levels.length == 0) {
+                return null;
+            }
+            double[] to = new double[levels.length];
+            for (int i = 0; i < to.length; i++) {
+                to[i] = levels[i] == DRY ? Double.NEGATIVE_INFINITY : levels[i] == FULL ? Double.POSITIVE_INFINITY
+                        : levels[i] * UNIT;
+            }
+            return to;
+        }
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeVarInt(hull);
+            writeShorts(buf, levels);
+        }
+
+        @Override
+        public Type<Levels> type() {
+            return TYPE;
+        }
+    }
+
+    private static void writeShorts(RegistryFriendlyByteBuf buf, short[] values) {
+        buf.writeVarInt(values.length);
+        for (short value : values) {
+            buf.writeShort(value);
+        }
+    }
+
+    private static short[] readShorts(RegistryFriendlyByteBuf buf) {
+        int count = buf.readVarInt();
+        if (count < 0 || count > buf.readableBytes() / 2) {
+            throw new IllegalArgumentException("Too many numbers: " + count);
+        }
+        short[] values = new short[count];
+        for (int i = 0; i < count; i++) {
+            values[i] = buf.readShort();
+        }
+        return values;
     }
 
     /** What the hands of the pilot who sends this do from now on: the bits of a {@code PilotKeys}. */

@@ -77,6 +77,8 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Riders p -> roundTrip(ShipPayloads.Riders.CODEC, p);
                 case ShipPayloads.Controls p -> roundTrip(ShipPayloads.Controls.CODEC, p);
                 case ShipPayloads.Jump p -> roundTrip(ShipPayloads.Jump.CODEC, p);
+                case ShipPayloads.Holds p -> roundTrip(ShipPayloads.Holds.CODEC, p);
+                case ShipPayloads.Levels p -> roundTrip(ShipPayloads.Levels.CODEC, p);
                 default -> throw new AssertionError("unexpected payload " + payload);
             };
             received.add(copy);

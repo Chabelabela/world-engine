@@ -78,6 +78,12 @@ final class ClientShip implements RideShip, AutoCloseable {
     final ShipParts parts = new ShipParts();
     private final PlotChunks plots;
     private ShipPayloads.Controls controls;
+    private static final double[] NO_WATER = new double[0];
+    /** The spaces inside it with the water in them, this tick and the one before, and the levels last told. */
+    private ShipHolds holds = ShipHolds.NONE;
+    private ShipHolds holdsBefore = ShipHolds.NONE;
+    private double[] levels;
+    private double[] sea;
     private Vec3 velocity = Vec3.ZERO;
     private ThrusterSound sound;
     private boolean closed;
@@ -126,6 +132,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         if (before == null) {
             before = frame;
         }
+        flow();
         if (box != null) {
             Vec3 middle = box.getCenter();
             Vec3 speed = frame.toWorld(middle).subtract(before.toWorld(middle)).scale(20);
@@ -217,7 +224,52 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     @Override
     public ShipHolds holds() {
-        return ShipHolds.NONE;
+        return holds;
+    }
+
+    /** The spaces inside it, and the water in them {@code partialTick} of the way through this tick. */
+    ShipHolds holds(float partialTick) {
+        if (holds.isDry() || holdsBefore.hull() != holds.hull() || holdsBefore.isDry()) {
+            return holds;
+        }
+        return holds.with(between(holdsBefore, holds.levels(), partialTick), NO_WATER);
+    }
+
+    /** From {@code from}'s levels, {@code part} of the way to {@code to}; water that comes or goes does so at once. */
+    private static double[] between(ShipHolds from, double[] to, double part) {
+        for (int i = 0; i < to.length; i++) {
+            double level = from.level(i);
+            if (Double.isFinite(level) && Double.isFinite(to[i])) {
+                to[i] = level + (to[i] - level) * part;
+            }
+        }
+        return to;
+    }
+
+    /** The world's water around each space, as {@link HoldView#findSea} finds it, or null. */
+    double[] sea() {
+        return sea;
+    }
+
+    void setHolds(ShipHolds now) {
+        holds = now;
+        holdsBefore = now;
+        levels = now.levels();
+        sea = null;
+    }
+
+    void setLevels(ShipPayloads.Levels told) {
+        if (told.hull() == holds.hull() && (told.levels().length == 0 || told.levels().length == holds.size())) {
+            levels = ShipPayloads.Levels.unpack(told.levels());
+        }
+    }
+
+    /** The water in its hull goes on to where the server says it is; it isn't told every tick. */
+    private void flow() {
+        holdsBefore = holds;
+        if (levels != null || !holds.isDry()) {
+            holds = holds.with(levels == null ? null : between(holds, levels.clone(), 0.5), NO_WATER);
+        }
     }
 
     @Override
@@ -403,6 +455,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         if (!guesses.isEmpty()) {
             dropOldGuesses(level, tick);
         }
+        sea = holds.size() == 0 || frame == null ? null : HoldView.findSea(holds, frame, level);
         if (!lightSampled || tick % LIGHT_TICKS == 0) {
             sampleLight(level);
         }

@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipGeometry;
@@ -53,7 +54,8 @@ import net.minecraft.world.phys.Vec3;
  *       out as {@link ShipPayloads.Edits}, with the block entities' update tags. Its plot chunks are kept loaded and
  *       ticking meanwhile, so its blocks work and their changes are seen.
  *   <li>Each tick, the ships that moved go out in one {@link ShipPayloads.Poses} per player, and then, for each ship,
- *       those aboard who moved in it, in {@link ShipPayloads.Riders}.
+ *       those aboard who moved in it, in {@link ShipPayloads.Riders}, and how the water in its hull stands, in
+ *       {@link ShipPayloads.Holds} and {@link ShipPayloads.Levels}.
  * </ul>
  * A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
  * this sync last knew.
@@ -77,6 +79,9 @@ public final class ShipSync {
     public static final int RESYNC_TICKS = 20;
     /** A tick's changes to a ship go out in {@link ShipPayloads.Edits} of at most this many blocks. */
     public static final int EDITS_PER_PAYLOAD = 4096;
+    /** How often viewers are told of the water aboard, and by how much it must have moved: 2 mm. */
+    static final int LEVEL_TICKS = 2;
+    private static final int LEVEL_CHANGE = 4;
     /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
     static final int TICKET_REFRESH_TICKS = 20;
 
@@ -141,12 +146,15 @@ public final class ShipSync {
         final Int2ObjectMap<ShipPayloads.Rider> riders = new Int2ObjectOpenHashMap<>();
         ShipMotion sent;
         ShipPayloads.Controls controls;
+        /** The spaces inside it and their levels, as the viewers were last told. */
+        ShipPayloads.Holds holds;
 
         Watched(ShipRecord ship, ShipCopy copy) {
             this.ship = ship;
             this.copy = copy;
             this.sent = ship.motion();
             this.controls = controlsOf(ship);
+            this.holds = ShipPayloads.Holds.of(ship.id(), ship.holds());
         }
     }
 
@@ -267,6 +275,7 @@ public final class ShipSync {
         fresh.lastResync.putAll(w.lastResync);
         fresh.sent = w.sent;
         fresh.controls = w.controls;
+        fresh.holds = w.holds;
         fresh.riders.putAll(w.riders);
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
@@ -291,6 +300,7 @@ public final class ShipSync {
         for (Watched w : watched.values()) {
             sendRiders(w, riders.aboard(w.ship.id()));
             sendControls(w);
+            sendHolds(w);
         }
         if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
             for (Watched w : watched.values()) {
@@ -426,6 +436,9 @@ public final class ShipSync {
         }
         v.send(posesOf(List.of(w), true));
         v.send(w.controls);
+        if (w.holds.boxes().length > 0) {
+            v.send(w.holds);
+        }
         if (!w.riders.isEmpty()) {
             v.send(new ShipPayloads.Riders(ship.id(), List.copyOf(w.riders.values()), new int[0]));
         }
@@ -604,6 +617,43 @@ public final class ShipSync {
                 v.send(now);
             }
         }
+    }
+
+    /** Tells of a new hull at once, and of water that rises and falls every {@link #LEVEL_TICKS} ticks. */
+    private void sendHolds(Watched w) {
+        ShipHolds now = w.ship.holds();
+        CustomPacketPayload news;
+        if (now.hull() != w.holds.hull()) {
+            w.holds = ShipPayloads.Holds.of(w.ship.id(), now);
+            news = w.holds;
+        } else if (ticks % LEVEL_TICKS == 0 && now.size() > 0) {
+            short[] levels = ShipPayloads.Levels.pack(now);
+            if (!differ(levels, w.holds.levels())) {
+                return;
+            }
+            w.holds = new ShipPayloads.Holds(w.ship.id(), now.hull(), w.holds.boxes(), levels);
+            news = new ShipPayloads.Levels(w.ship.id(), now.hull(), levels);
+        } else {
+            return;
+        }
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(news);
+            }
+        }
+    }
+
+    private static boolean differ(short[] a, short[] b) {
+        if (a.length != b.length) {
+            return true;
+        }
+        for (int i = 0; i < a.length; i++) {
+            if (Math.abs(a[i] - b[i]) > LEVEL_CHANGE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean samePose(ShipMotion a, ShipMotion b) {

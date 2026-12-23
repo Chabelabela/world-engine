@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.gametest;
 
 import com.mojang.serialization.JsonOps;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
@@ -9,6 +10,10 @@ import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -46,12 +51,13 @@ public class FloatGameTests {
         final ServerLevel level;
         final BlockPos middle;
         final ShipHost host;
+        final List<ShipSync.Viewer> viewers = new ArrayList<>();
 
         Pool(GameTestHelper helper) {
             this.helper = helper;
             level = helper.getLevel();
             middle = helper.absolutePos(new BlockPos(3, 0, 3)).atY(80 + 16 * LAYERS.getAndIncrement());
-            host = ShipHost.forTest(level, PLOTS.getAndAdd(16));
+            host = ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers);
             for (BlockPos pos : BlockPos.betweenClosed(at(-HALF - 1, -DEEP, -HALF - 1), at(HALF + 1, 0, HALF + 1))) {
                 BlockPos from = pos.subtract(middle);
                 boolean inside = Math.abs(from.getX()) <= HALF && Math.abs(from.getZ()) <= HALF && from.getY() > -DEEP;
@@ -280,6 +286,47 @@ public class FloatGameTests {
             }
             pool.tick(5);
             pool.near(ship.afloat().surface(), pool.surface(), 1.0E-9, "and again when the water has fallen");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void whoSeesAShipIsToldOfTheWaterInIt(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            ShipRecord ship = pool.hull(-1, PLANKS, Blocks.AIR.defaultBlockState());
+            Vec3 near = Vec3.atCenterOf(pool.at(0, 6, 5));
+            ShipSyncGameTests.Viewer viewer = new ShipSyncGameTests.Viewer(pool.level, near);
+            pool.viewers.add(viewer);
+            pool.tick(20);
+            List<ShipPayloads.Holds> hulls = viewer.received(ShipPayloads.Holds.class);
+            helper.assertTrue(hulls.size() == 1 && viewer.received(ShipPayloads.Levels.class).isEmpty(),
+                    "the hull, once, and no levels, as it is dry: " + hulls);
+            ShipHolds holds = hulls.getFirst().unpack();
+            helper.assertTrue(holds.isDry() && holds.hull() == ship.holds().hull()
+                    && Arrays.equals(holds.boxes(), ship.holds().boxes()), "just as the server has it: " + holds);
+
+            // A hole makes it another hull, and water comes in through it.
+            pool.level.setBlock(ship.anchor().offset(2, 1, 0), Blocks.AIR.defaultBlockState(), PLACE);
+            pool.tick(100);
+            hulls = viewer.received(ShipPayloads.Holds.class);
+            helper.assertTrue(hulls.size() == 2 && hulls.getLast().hull() == ship.holds().hull(), "the new hull");
+            List<ShipPayloads.Levels> levels = viewer.received(ShipPayloads.Levels.class);
+            helper.assertTrue(levels.size() > 20 && levels.size() <= 50, "every other tick: " + levels.size());
+            double told = ShipPayloads.Levels.unpack(levels.getLast().levels())[0];
+            pool.near(told, ship.holds().level(0), 0.05, "how high it stands");
+
+            // Whoever comes later is told all at once; and nobody is told anything while it is at rest.
+            ShipSyncGameTests.Viewer late = new ShipSyncGameTests.Viewer(pool.level, near);
+            pool.viewers.add(late);
+            pool.tick(20);
+            helper.assertTrue(!late.received(ShipPayloads.Holds.class).getFirst().unpack().isDry(), "told at once");
+            pool.near(ShipPayloads.Levels.unpack(late.received(ShipPayloads.Levels.class).getLast().levels())[0],
+                    ship.holds().level(0), 0.05, "and from then on");
+            pool.tick(1500);
+            int before = viewer.received.size();
+            pool.tick(40);
+            helper.assertTrue(viewer.received.size() == before, "at rest, there is nothing to tell: "
+                    + viewer.received.subList(before, viewer.received.size()));
         }
         helper.succeed();
     }

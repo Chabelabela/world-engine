@@ -89,6 +89,20 @@ public final class ClientShips {
                 ship.setControls(payload);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Holds.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientShip ship = SHIPS.get(payload.ship());
+            if (ship != null) {
+                ship.setHolds(payload.unpack());
+            }
+        });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Levels.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientShip ship = SHIPS.get(payload.ship());
+            if (ship != null) {
+                ship.setLevels(payload);
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Jump.TYPE, (payload, context) -> jump(payload));
         PilotSeat.register();
         FlightPanel.register();

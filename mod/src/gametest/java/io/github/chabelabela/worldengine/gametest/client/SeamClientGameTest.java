@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.gametest.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetLayout;
 import io.github.chabelabela.worldengine.planet.Planets;
@@ -91,11 +92,12 @@ public class SeamClientGameTest extends AboardClientGameTest {
         return over;
     }
 
-    /** Throws the ship over the seam, and looks at every tick of the flight. */
+    /** Throws the ship over the seam, and looks at every tick of the flight. It may have been afloat: not from there. */
     private void fly(String name, Vec3 velocity) {
         server.runOnServer(s -> {
             ShipMotion m = ship(s).motion();
-            ShipHost.of(s.overworld()).setMotion(id, new ShipMotion(m.x(), m.y() + 1, m.z(), m.qx(), m.qy(), m.qz(),
+            double y = Math.max(m.y() + 1, LevelShape.SEA_LEVEL + 8);
+            ShipHost.of(s.overworld()).setMotion(id, new ShipMotion(m.x(), y, m.z(), m.qx(), m.qy(), m.qz(),
                     m.qw(), velocity.x, velocity.y, velocity.z, 0, 0.15, 0));
         });
         context.waitTicks(6);

@@ -4,12 +4,16 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.github.chabelabela.worldengine.client.ship.ClientRiders;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
+import io.github.chabelabela.worldengine.client.ship.HoldView;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -73,5 +77,15 @@ abstract class ClientLevelMixin {
             Operation<Double> original) {
         Vec3 at = Plots.toWorld((ClientLevel) (Object) this, new Vec3(x, y, z));
         return original.call(camera, at.x, at.y, at.z);
+    }
+
+    /** No bubbles and specks of the sea inside a hull (M2f). */
+    @WrapOperation(method = "doAnimateTick", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/material/FluidState;animateTick(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/util/RandomSource;)V"))
+    private void worldengine$drySpecks(FluidState fluid, Level level, BlockPos pos, RandomSource random,
+            Operation<Void> original) {
+        if (!HoldView.keepsOut(pos)) {
+            original.call(fluid, level, pos, random);
+        }
     }
 }
