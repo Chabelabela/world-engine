@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship;
 
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
 import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
+import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -9,10 +10,12 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.material.FlowingFluid;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
-/** Blocks' collision shapes, as the physics core takes them: a full cube, boxes, or nothing. */
+/** Blocks' collision shapes, as the physics core takes them: a full cube, boxes, or nothing; and the world's water. */
 public final class BlockShapes {
     private BlockShapes() {
     }
@@ -96,12 +99,18 @@ public final class BlockShapes {
         return true;
     }
 
+    /** How full of water a block with {@code fluid} is, in ninths. Water that falls holds nothing up. */
+    private static int water(FluidState fluid) {
+        return !HoldWater.isWater(fluid) || fluid.getValueOrElse(FlowingFluid.FALLING, false) ? 0 : fluid.getAmount();
+    }
+
     /** The terrain section whose blocks are {@code section}'s, the block at its (0, 0, 0) being at {@code origin}. */
     public static TerrainSection section(LevelChunkSection section, BlockGetter level, BlockPos origin) {
         TerrainSection terrain = new TerrainSection();
         if (section.hasOnlyAir()) {
             return terrain;
         }
+        boolean wet = section.hasFluid();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int y = 0; y < 16; y++) {
             for (int z = 0; z < 16; z++) {
@@ -109,6 +118,9 @@ public final class BlockShapes {
                     BlockState state = section.getBlockState(x, y, z);
                     if (state.isAir()) {
                         continue;
+                    }
+                    if (wet) {
+                        terrain.water(x, y, z, water(state.getFluidState()));
                     }
                     pos.set(origin.getX() + x, origin.getY() + y, origin.getZ() + z);
                     List<AABB> boxes = boxes(level, pos, state);

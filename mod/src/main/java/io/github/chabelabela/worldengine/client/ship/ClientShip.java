@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
@@ -212,6 +213,11 @@ final class ClientShip implements RideShip, AutoCloseable {
     @Override
     public ShipFrame aimFrame() {
         return ClientShips.aimFrame(this);
+    }
+
+    @Override
+    public ShipHolds holds() {
+        return ShipHolds.NONE;
     }
 
     @Override

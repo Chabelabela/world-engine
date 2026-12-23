@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import io.github.chabelabela.worldengine.ship.ride.EntityKeeper;
+import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -14,13 +15,17 @@ import io.github.chabelabela.worldengine.ship.ride.ShipUse;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityFluidInteraction;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.PositionPath;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import org.objectweb.asm.Opcodes;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -32,7 +37,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Ships stop, hold up and carry entities (M2d, {@link ShipRides}). */
 @Mixin(Entity.class)
-abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
+abstract class EntityMixin implements Riding.Holder, ShipUse.Guest, HoldWater.Feels {
     @Shadow
     public Optional<BlockPos> mainSupportingBlockPos;
     @Shadow
@@ -51,6 +56,10 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
     public float yRotO;
     @Shadow
     public float xRotO;
+
+    @Shadow
+    @Final
+    private EntityFluidInteraction fluidInteraction;
 
     @Shadow
     public abstract Level level();
@@ -78,6 +87,11 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
     @Override
     public void worldengine$setRiding(Riding riding) {
         worldengine$riding = riding;
+    }
+
+    @Override
+    public HoldWater.Feeling worldengine$feeling() {
+        return (HoldWater.Feeling) fluidInteraction;
     }
 
     @Override
@@ -201,5 +215,19 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
     @ModifyReturnValue(method = "isAlwaysTicking", at = @At("RETURN"))
     private boolean worldengine$aboard(boolean original) {
         return original || EntityKeeper.keeps((Entity) (Object) this);
+    }
+
+    /** To start swimming, vanilla looks for water in the world where the feet are. */
+    @WrapOperation(method = "updateSwimming", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))
+    private FluidState worldengine$swimInHold(Level level, BlockPos pos, Operation<FluidState> original) {
+        return worldengine$feeling().worldengine$inHold() ? Fluids.WATER.defaultFluidState()
+                : original.call(level, pos);
+    }
+
+    /** The sea puts out no fires inside a hull. */
+    @ModifyReturnValue(method = "collidedWithFluid", at = @At("RETURN"))
+    private boolean worldengine$dryInHold(boolean collided) {
+        return collided && !worldengine$feeling().worldengine$inHold();
     }
 }

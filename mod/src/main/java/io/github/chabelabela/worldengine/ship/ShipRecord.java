@@ -1,7 +1,10 @@
 package io.github.chabelabela.worldengine.ship;
 
+import com.google.common.primitives.Doubles;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.chabelabela.worldengine.nativebridge.Afloat;
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
@@ -30,11 +33,13 @@ public final class ShipRecord implements RideShip {
             Codec.INT.fieldOf("blocks").forGetter(ShipRecord::blockCount),
             Codec.DOUBLE.listOf(13, 13).fieldOf("motion").forGetter(s -> motionList(s.motion)),
             Codec.floatRange(0, 1).optionalFieldOf("throttle", 0F).forGetter(ShipRecord::throttle),
-            Codec.BOOL.optionalFieldOf("assist", true).forGetter(ShipRecord::assist))
-            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist) -> {
+            Codec.BOOL.optionalFieldOf("assist", true).forGetter(ShipRecord::assist),
+            Codec.DOUBLE.listOf().optionalFieldOf("water", List.of()).forGetter(s -> Doubles.asList(s.water())))
+            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water) -> {
                 ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
                         new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
                 ship.setControls(throttle, assist);
+                ship.water = water.size() % 4 == 0 ? Doubles.toArray(water) : new double[0];
                 return ship;
             }));
 
@@ -53,6 +58,10 @@ public final class ShipRecord implements RideShip {
     private float throttle;
     private boolean assist = true;
     private double gravity;
+    private Afloat afloat = Afloat.NOT;
+    private ShipHolds holds = ShipHolds.NONE;
+    /** The water aboard until the ship first meets water: it was saved, or was in the structure it is made of. */
+    private double[] water = new double[0];
 
     ShipRecord(int id, int plot, int anchorY, int[] min, int[] max, int blockCount, ShipMotion motion) {
         this.id = id;
@@ -153,6 +162,34 @@ public final class ShipRecord implements RideShip {
     @Override
     public AABB box() {
         return box;
+    }
+
+    @Override
+    public ShipHolds holds() {
+        return holds;
+    }
+
+    /** How the ship lies in the water. */
+    public Afloat afloat() {
+        return afloat;
+    }
+
+    /** The water aboard, four numbers each: a place in the ship, then m³. */
+    public double[] water() {
+        return holds.hull() == 0 ? water : holds.water();
+    }
+
+    /** The ship starts with this water aboard. */
+    void setWater(double[] water) {
+        this.water = water;
+    }
+
+    /** What the physics thread tells of the water; true if there is more or less of it aboard. */
+    boolean setAfloat(Afloat afloat, ShipHolds holds) {
+        boolean changed = afloat.aboard() != this.afloat.aboard();
+        this.afloat = afloat;
+        this.holds = holds;
+        return changed;
     }
 
     @Override

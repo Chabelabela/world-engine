@@ -10,7 +10,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
 import org.spongepowered.asm.mixin.Mixin;
 
-/** Ships hold no liquids yet (M2d). */
+/** No liquid is poured into a ship's plot: the water aboard isn't kept in blocks. */
 @Mixin(BucketItem.class)
 abstract class BucketItemMixin {
     @WrapMethod(method = "emptyContents")

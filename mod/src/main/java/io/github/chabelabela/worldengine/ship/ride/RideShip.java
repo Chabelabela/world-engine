@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
+import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -24,6 +25,9 @@ public interface RideShip {
     default ShipFrame aimFrame() {
         return frame();
     }
+
+    /** The spaces inside its hull and the water in them, as of this tick. */
+    ShipHolds holds();
 
     /** False while its blocks aren't known yet: on a client that is still being sent them. */
     boolean known();

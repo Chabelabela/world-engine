@@ -18,12 +18,14 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.storage.TagValueInput;
 
 /**
  * Turns a structure into a ship: everything joined to a block through shared faces, except air, fluids and the
  * ground it stands on ({@link #NOT_SHIP}), moves into a new {@link Shipyard} plot, and the {@link ShipHost} adds it
- * to the physics world where it stood.
+ * to the physics world where it stood. Water it holds goes along, and the sea closes behind it ({@link ShipLaunch}).
  */
 public final class ShipAssembly {
     /** Blocks never taken into a ship: the natural ground a structure is built on. */
@@ -90,6 +92,9 @@ public final class ShipAssembly {
         }
         ShipRecord ship = host.ships().create(start.getY(), min, max, sources.size(),
                 ShipMotion.at(start.getX(), start.getY(), start.getZ()));
+        ShipLaunch launch = new ShipLaunch(level, new BoundingBox(start.getX() + min[0], start.getY() + min[1],
+                start.getZ() + min[2], start.getX() + max[0], start.getY() + max[1], start.getZ() + max[2]), start);
+        ship.setWater(launch.water());
         BlockPos anchor = ship.anchor();
         HolderLookup.Provider registries = level.registryAccess();
         try {
@@ -99,7 +104,7 @@ public final class ShipAssembly {
                 CompoundTag data = entity == null ? null : entity.saveWithFullMetadata(registries);
                 BlockPos target = anchor.offset(source.getX() - start.getX(), source.getY() - start.getY(),
                         source.getZ() - start.getZ());
-                level.setBlock(target, state, PLACE_FLAGS);
+                level.setBlock(target, dry(state), PLACE_FLAGS);
                 BlockEntity copy = data == null ? null : level.getBlockEntity(target);
                 if (copy != null) {
                     copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
@@ -120,7 +125,14 @@ public final class ShipAssembly {
         for (BlockPos source : sources) {
             level.setBlock(source, Blocks.AIR.defaultBlockState(), REMOVE_FLAGS);
         }
+        launch.close();
         return new Result(ship, null);
+    }
+
+    /** {@code state} without the water in its block: what is aboard isn't kept in blocks. */
+    static BlockState dry(BlockState state) {
+        return state.getValueOrElse(BlockStateProperties.WATERLOGGED, false)
+                ? state.setValue(BlockStateProperties.WATERLOGGED, false) : state;
     }
 
     private static Result failure(String why) {

@@ -1,0 +1,298 @@
+package io.github.chabelabela.worldengine.gametest;
+
+import com.mojang.serialization.JsonOps;
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.ShipAssembly;
+import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.Ships;
+import io.github.chabelabela.worldengine.ship.ride.HoldWater;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Ships in the water on a real server (M2f). Each test has a pool of its own high above its area, at a height of its
+ * own, and runs within one server tick, so that the world's water stands still.
+ */
+public class FloatGameTests {
+    private static final AtomicInteger PLOTS = new AtomicInteger(500_000);
+    private static final AtomicInteger LAYERS = new AtomicInteger();
+    private static final int PLACE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+    /** Half the pool's inner width, and its depth, in blocks. */
+    private static final int HALF = 7;
+    private static final int DEEP = 7;
+    private static final BlockState WATER = Blocks.WATER.defaultBlockState();
+    private static final BlockState PLANKS = Blocks.OAK_PLANKS.defaultBlockState();
+
+    /** A glass pool full of still water, whose surface is in the blocks of height 0. */
+    private static final class Pool implements AutoCloseable {
+        final GameTestHelper helper;
+        final ServerLevel level;
+        final BlockPos middle;
+        final ShipHost host;
+
+        Pool(GameTestHelper helper) {
+            this.helper = helper;
+            level = helper.getLevel();
+            middle = helper.absolutePos(new BlockPos(3, 0, 3)).atY(80 + 16 * LAYERS.getAndIncrement());
+            host = ShipHost.forTest(level, PLOTS.getAndAdd(16));
+            for (BlockPos pos : BlockPos.betweenClosed(at(-HALF - 1, -DEEP, -HALF - 1), at(HALF + 1, 0, HALF + 1))) {
+                BlockPos from = pos.subtract(middle);
+                boolean inside = Math.abs(from.getX()) <= HALF && Math.abs(from.getZ()) <= HALF && from.getY() > -DEEP;
+                level.setBlock(pos, inside ? WATER : Blocks.GLASS.defaultBlockState(), PLACE);
+            }
+        }
+
+        BlockPos at(int x, int y, int z) {
+            return middle.offset(x, y, z);
+        }
+
+        double surface() {
+            return middle.getY() + 8 / 9.0;
+        }
+
+        void set(int x, int y, int z, BlockState state) {
+            level.setBlock(at(x, y, z), state, PLACE);
+        }
+
+        /** An open hull, 5x5 and 4 high with its floor at height {@code floor}, and {@code inside} it. */
+        ShipRecord hull(int floor, BlockState walls, BlockState inside) {
+            for (BlockPos pos : BlockPos.betweenClosed(at(-2, floor, -2), at(2, floor + 3, 2))) {
+                BlockPos from = pos.subtract(middle);
+                boolean wall = Math.abs(from.getX()) == 2 || Math.abs(from.getZ()) == 2 || from.getY() == floor;
+                level.setBlock(pos, wall ? walls : inside, PLACE);
+            }
+            return assemble(at(0, floor, 0));
+        }
+
+        ShipRecord assemble(BlockPos start) {
+            ShipAssembly.Result result = ShipAssembly.assemble(host, start);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            return result.ship();
+        }
+
+        void tick(int count, Entity... entities) {
+            for (int t = 0; t < count; t++) {
+                for (Entity entity : entities) {
+                    level.tickNonPassenger(entity);
+                }
+                host.tick();
+            }
+        }
+
+        Pig pig(Vec3 at) {
+            Pig pig = EntityTypes.PIG.create(level, EntitySpawnReason.COMMAND);
+            pig.setPos(at);
+            pig.setOldPosAndRot();
+            pig.removeFreeWill();
+            level.addFreshEntity(pig);
+            return pig;
+        }
+
+        void near(double is, double wanted, double tolerance, String what) {
+            helper.assertTrue(Math.abs(is - wanted) <= tolerance, what + ": " + is + ", wanted " + wanted);
+        }
+
+        @Override
+        public void close() {
+            helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
+            for (ShipRecord ship : List.copyOf(host.ships().all())) {
+                host.remove(ship.id());
+            }
+            host.close();
+            for (BlockPos pos : BlockPos.betweenClosed(at(-HALF - 1, -DEEP, -HALF - 1), at(HALF + 1, 8, HALF + 1))) {
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), PLACE);
+            }
+        }
+    }
+
+    @GameTest
+    public void aBoatFloatsAndTheSeaClosesWhereItWas(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            ShipRecord ship = pool.hull(-3, PLANKS, Blocks.AIR.defaultBlockState());
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-HALF, 1 - DEEP, -HALF), pool.at(HALF, 0, HALF))) {
+                helper.assertTrue(pool.level.getFluidState(pos).isSource(), "the sea is whole at " + pos);
+            }
+            helper.assertTrue(pool.level.getBlockState(pool.at(0, 1, 0)).isAir(), "and nothing is above it");
+            pool.tick(1200);
+            // 25 blocks of floor and 48 of wall, 600 kg each, over 25 m².
+            pool.near(ship.motion().y(), pool.surface() - 73 * 0.6 / 25, 0.02, "it floats as deep as it weighs");
+            pool.near(ship.frame().toWorld(new Vec3(3, 0, 0)).y, ship.motion().y(), 0.01, "it is level");
+            helper.assertTrue(ship.holds().size() == 1 && ship.holds().isDry(), "it is dry: " + ship.holds());
+            pool.near(ship.afloat().surface(), pool.surface(), 1.0E-9, "it knows where the surface is");
+            pool.near(ship.afloat().displaced(), 73 * 0.6, 0.5, "it displaces its weight");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aHoleSinksAShipWithAStoneFloor(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            // 81 blocks of stone bricks and 160 of planks weigh more than the water they displace, but not the hull.
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-4, -4, -4), pool.at(4, 1, 4))) {
+                BlockPos from = pos.subtract(pool.middle);
+                boolean wall = Math.abs(from.getX()) == 4 || Math.abs(from.getZ()) == 4;
+                pool.level.setBlock(pos, from.getY() == -4 ? Blocks.STONE_BRICKS.defaultBlockState() : wall ? PLANKS
+                        : Blocks.AIR.defaultBlockState(), PLACE);
+            }
+            ShipRecord ship = pool.assemble(pool.at(0, -4, 0));
+            pool.tick(800);
+            double floats = ship.motion().y();
+            pool.near(floats, pool.surface() - (81 * 2.5 + 160 * 0.6) / 81, 0.1, "it floats");
+            helper.assertTrue(ship.holds().isDry(), "it is dry");
+            BlockPos hull = ship.anchor().offset(4, 1, 0);
+            helper.assertTrue(pool.level.getBlockState(hull).is(Blocks.OAK_PLANKS), "there is a wall: "
+                    + pool.level.getBlockState(hull));
+            pool.level.setBlock(hull, Blocks.AIR.defaultBlockState(), PLACE);
+            pool.tick(20);
+            double first = ship.afloat().aboard();
+            helper.assertTrue(first > 1 && first < 20, "water runs in: " + first);
+            pool.tick(2000); // 245 m³ at about 3 m³/s
+            helper.assertTrue(ship.motion().y() < floats - 0.5, "it went down: " + ship.motion().y());
+            helper.assertTrue(ship.afloat().aboard() > 200, "it is full: " + ship.afloat());
+            pool.near(ship.motion().y(), pool.at(0, 1 - DEEP, 0).getY(), 0.1, "it lies on the ground");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void waterGoesAlongWithTheShipThatHoldsIt(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            // Built in the sea and never pumped out: it starts flooded, up to where the sea stands.
+            ShipRecord flooded = pool.hull(-3, PLANKS, WATER);
+            pool.tick(2);
+            helper.assertTrue(flooded.afloat().aboard() > 25, "it is flooded: " + flooded.afloat());
+            pool.host.remove(flooded.id());
+
+            // A pond on land, with stairs that have water in them: no water stays behind.
+            ShipRecord pond;
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-2, 3, -2), pool.at(2, 5, 2))) {
+                BlockPos from = pos.subtract(pool.middle);
+                boolean wall = Math.abs(from.getX()) == 2 || Math.abs(from.getZ()) == 2 || from.getY() == 3;
+                pool.level.setBlock(pos, wall ? PLANKS : from.getY() == 4 ? WATER : Blocks.AIR.defaultBlockState(),
+                        PLACE);
+            }
+            pool.set(1, 4, 1, Blocks.OAK_STAIRS.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true));
+            pond = pool.assemble(pool.at(0, 3, 0));
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-3, 1, -3), pool.at(3, 6, 3))) {
+                helper.assertTrue(pool.level.getBlockState(pos).isAir(), "nothing stays behind at " + pos);
+            }
+            BlockState stairs = pool.level.getBlockState(pond.anchor().offset(1, 1, 1));
+            helper.assertTrue(stairs.is(Blocks.OAK_STAIRS) && stairs.getFluidState().isEmpty(), "dried: " + stairs);
+            pool.tick(2);
+            pool.near(pond.afloat().aboard(), 8 * 8 / 9.0 + 0.25, 0.26, "the pond is aboard");
+
+            // Saved and loaded, it is all there again.
+            double before = pond.afloat().aboard();
+            var saved = Ships.CODEC.encodeStart(JsonOps.INSTANCE, pool.host.ships()).getOrThrow();
+            Ships again = Ships.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+            try (ShipHost host = ShipHost.reloadForTest(pool.level, again)) {
+                host.tick();
+                host.tick();
+                ShipRecord loaded = again.get(pond.id());
+                pool.near(loaded.afloat().aboard(), before, 0.01, "loaded with its water");
+                var twice = Ships.CODEC.encodeStart(JsonOps.INSTANCE, again).getOrThrow();
+                helper.assertTrue(twice.toString().contains("water"), "and saved again: " + twice);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void whoIsInAHoldFeelsTheShipsWaterOnly(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            ShipRecord ship = pool.hull(-3, PLANKS, Blocks.AIR.defaultBlockState());
+            pool.tick(600);
+            // Its floor is about 1.7 below the surface.
+            Vec3 inside = ship.frame().toWorld(new Vec3(0.5, 1, 0.5));
+            helper.assertTrue(pool.level.getFluidState(BlockPos.containing(inside)).is(FluidTags.WATER),
+                    "the world has water there");
+            Pig pig = pool.pig(inside);
+            pool.tick(20, pig);
+            helper.assertTrue(HoldWater.inHold(pig) && !pig.isInWater() && !pig.isUnderWater(), "it is dry");
+            helper.assertTrue(Riding.ship(pig) == ship.id() && Riding.of(pig).standing(), "it stands aboard");
+            pig.igniteForSeconds(5);
+            pool.tick(5, pig);
+            helper.assertTrue(pig.isOnFire(), "the sea doesn't put it out");
+            pig.clearFire();
+
+            // Beside the hull it is in the sea.
+            Pig other = pool.pig(new Vec3(pool.middle.getX() + 5.5, pool.surface() - 1, pool.middle.getZ() + 0.5));
+            pool.tick(2, other);
+            helper.assertTrue(!HoldWater.inHold(other) && other.isInWater(), "the sea is wet");
+            other.discard();
+
+            // Lifted out of the sea with 13.5 m³ in it, 1.5 deep, it swims aboard and goes where the ship goes.
+            pool.host.remove(ship.id());
+            pig.discard();
+            ShipRecord flooded = pool.hull(2, PLANKS, Blocks.AIR.defaultBlockState());
+            pool.host.setWater(flooded.id(), new double[] {0.5, 1.5, 0.5, 13.5});
+            pool.tick(2);
+            Pig swimmer = pool.pig(flooded.frame().toWorld(new Vec3(0.5, 1.6, 0.5)));
+            pool.tick(5, swimmer);
+            helper.assertTrue(HoldWater.inHold(swimmer) && swimmer.isInWater(), "it is in the ship's water");
+            pool.near(swimmer.getFluidHeight(FluidTags.WATER), 2.5 - flooded.frame().toShip(swimmer.position()).y, 0.1,
+                    "as deep as it is");
+            helper.assertTrue(Riding.ship(swimmer) == flooded.id(), "it is aboard");
+            ShipMotion m = flooded.motion();
+            pool.host.setMotion(flooded.id(), new ShipMotion(m.x() + 100, m.y() + 40, m.z(), m.qx(), m.qy(), m.qz(),
+                    m.qw(), 0, 0, 0, 0, 0, 0));
+            pool.tick(5, swimmer);
+            Vec3 place = flooded.frame().toShip(swimmer.position());
+            helper.assertTrue(swimmer.isInWater() && place.distanceTo(new Vec3(0.5, 2, 0.5)) < 1.5,
+                    "it swims where the ship is: " + place);
+            swimmer.discard();
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aShipKnowsHowDeepItIs(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper)) {
+            // A lump of iron on the ground of a pool that goes on for three sections above it.
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-HALF - 1, 1, -HALF - 1), pool.at(HALF + 1, 40, HALF + 1))) {
+                BlockPos from = pos.subtract(pool.middle);
+                boolean inside = Math.abs(from.getX()) <= HALF && Math.abs(from.getZ()) <= HALF;
+                pool.level.setBlock(pos, inside ? WATER : Blocks.GLASS.defaultBlockState(), PLACE);
+            }
+            pool.set(0, 2 - DEEP, 0, Blocks.IRON_BLOCK.defaultBlockState());
+            ShipRecord ship = pool.assemble(pool.at(0, 2 - DEEP, 0));
+            pool.tick(5);
+            pool.near(ship.afloat().surface(), pool.surface() + 40, 1.0E-9, "its depth");
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-HALF - 1, 1, -HALF - 1), pool.at(HALF + 1, 40, HALF + 1))) {
+                pool.level.setBlock(pos, Blocks.AIR.defaultBlockState(), PLACE);
+            }
+            pool.tick(5);
+            pool.near(ship.afloat().surface(), pool.surface(), 1.0E-9, "and again when the water has fallen");
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void theShipCoreNeedsNoWater(GameTestHelper helper) {
+        // Flying dry, a ship has no hull worked out at all.
+        try (Pool pool = new Pool(helper)) {
+            pool.set(0, 6, 0, WorldEngineBlocks.shipCore().defaultBlockState());
+            ShipRecord ship = pool.assemble(pool.at(0, 6, 0));
+            pool.tick(1);
+            helper.assertTrue(ship.holds().hull() == 0 && !ship.afloat().inWater(), "it is dry: " + ship.afloat());
+        }
+        helper.succeed();
+    }
+}

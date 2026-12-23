@@ -27,7 +27,7 @@ pub const MAX_SHIP_FITTINGS: usize = 4096;
 /// it at the end of each), and to a ship water is a spring: it would rock harder and harder.
 const AHEAD: f64 = 0.5;
 /// A ship in the water that moves and speeds up less than this (m/s, m/s²) is at rest.
-const REST: f64 = 0.02;
+const REST: f64 = 0.01;
 
 /// A terrain section: blocks [16x, 16x + 16) × [16y, 16y + 16) × [16z, 16z + 16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -202,8 +202,8 @@ impl Ship {
             .floating
             .step(&pose, &moving, water, gravity.max(0.0), dt)?;
         let mut own = Six::ZERO;
-        for i in 0..3 {
-            own.0[i][i] = self.mass.mass;
+        for (i, row) in own.0.iter_mut().take(3).enumerate() {
+            row[i] = self.mass.mass;
         }
         for (j, axis) in [Vector::X, Vector::Y, Vector::Z].into_iter().enumerate() {
             let c = turn * steering::times(&self.mass.inertia, turn.inverse() * axis);

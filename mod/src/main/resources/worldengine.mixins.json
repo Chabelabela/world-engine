@@ -6,8 +6,10 @@
   "mixins": [
     "AbstractArrowMixin",
     "AttributeTrackSamplerMixin",
+    "BubbleColumnBlockMixin",
     "BucketItemMixin",
     "ChunkMapMixin",
+    "EntityFluidInteractionMixin",
     "EntityMixin",
     "EnvironmentAttributeSystemMixin",
     "EnvironmentAttributeValueSamplerMixin",

@@ -316,8 +316,9 @@ fn a_boat_upside_down_floats_on_its_air() {
         &mut world,
         &blocks,
         ShipMotion {
+            // Exactly upside down, it would stand on its rim for a while first.
             position: [5.0, 3.0, 0.0],
-            ..heeled(3.0, 180.0)
+            ..heeled(3.0, 178.0)
         },
     );
     seconds(&mut world, 60.0);
@@ -466,8 +467,9 @@ fn propellers_push_only_in_water_and_less_the_faster_it_goes() {
     };
     let slow = speed(propeller(1.0e5, 0.5), -0.6);
     let fast = speed(propeller(2.0e5, 0.5), -0.6);
+    // Twice the push would make it twice as fast if water slowed it only by how fast it is, not by the square of that.
     assert!(
-        slow > 2.0 && fast > slow && fast < 1.5 * slow,
+        slow > 2.0 && fast > 1.2 * slow && fast < 1.6 * slow,
         "{slow} {fast}"
     );
     assert!(fast < PROPELLER_SPEED);
@@ -692,4 +694,23 @@ fn bad_arguments_change_nothing() {
     assert!(world.ship_afloat(2).is_none() && world.ship_levels(2).is_none());
     seconds(&mut world, 1.0);
     assert_eq!(world.ship_count(), 1);
+}
+
+#[test]
+fn a_boat_that_leaps_out_of_the_sea_comes_down_level() {
+    // The same on all sides, nothing may push it to one of them.
+    for size in [[5, 4, 5], [6, 4, 6], [7, 3, 12]] {
+        let mut world = sea(2);
+        launch(&mut world, &hull(size, 600.0, false), at(SEA - 3.8));
+        for _ in 0..360 {
+            world.step(10).unwrap();
+            let motion = ship(&world).motion;
+            assert!(upright(&world) > 0.999_999, "{size:?} {motion:?}");
+            assert!(
+                motion.position[0].hypot(motion.position[2]) < 0.01,
+                "{size:?} {motion:?}"
+            );
+        }
+        assert!(ship(&world).sleeping, "{size:?}");
+    }
 }

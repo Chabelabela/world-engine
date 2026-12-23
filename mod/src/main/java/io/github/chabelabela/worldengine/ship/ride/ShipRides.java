@@ -287,6 +287,11 @@ public final class ShipRides {
 
     /** {@code entity} stands on {@code ship}: it is aboard from now on, if it wasn't yet. */
     private static void stand(Entity entity, RideShip ship) {
+        aboard(entity, ship);
+        Riding.of(entity).standing = true;
+    }
+
+    private static void aboard(Entity entity, RideShip ship) {
         Riding riding = Riding.make(entity);
         if (riding.ship != ship.id()) {
             leave(entity);
@@ -297,7 +302,6 @@ public final class ShipRides {
             riding.boarded = true;
             entity.setDeltaMovement(entity.getDeltaMovement().subtract(ship.velocityAt(entity.position())));
         }
-        riding.standing = true;
     }
 
     /** {@code entity}, whose velocity is relative to {@code ship}, is aboard it from now on, though not standing. */
@@ -376,9 +380,16 @@ public final class ShipRides {
                 } else {
                     carry(entity, riding, ship);
                     if (!inReach(ship, ship.frame().toShip(entity.position()))
-                            || !riding.standing && entity.isInWater()) {
+                            || !riding.standing && entity.isInWater() && !HoldWater.inHold(entity)) {
                         leave(entity);
                     }
+                }
+            }
+            if ((riding == null || riding.ship == 0) && entity.isInWater()) {
+                RideShip ship = HoldWater.shipAround(entity);
+                if (ship != null) { // it swims in the ship's hold
+                    aboard(entity, ship);
+                    Riding.of(entity).standing = false;
                 }
             }
             push(entity);

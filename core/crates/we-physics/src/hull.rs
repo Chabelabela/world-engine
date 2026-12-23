@@ -19,7 +19,7 @@ const OPEN_WAYS: u8 = 4;
 /// An opening is only a hole or a door if this many of it would not make up one side of the space behind it.
 const HOLE: f64 = 4.0;
 /// Skin is taken together in patches this long.
-const PATCH: usize = 4;
+const PATCH: i64 = 4;
 
 /// Solid blocks, or part of one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -647,7 +647,7 @@ impl Hull {
             max: [f64; 3],
             normal: [f64; 3],
         }
-        let mut patches: HashMap<(u8, [usize; 3]), Patch> = HashMap::new();
+        let mut patches: HashMap<(u8, [i64; 3]), Patch> = HashMap::new();
         grid.each(|c| {
             let at = grid.index(c);
             let covered = |side: usize| match partial.get(&at) {
@@ -671,7 +671,7 @@ impl Hull {
                 let mut place = grid.place(c).map(|v| v + 0.5);
                 place[axis] += side as f64 % 2.0 - 0.5;
                 let patch = patches
-                    .entry((side as u8, c.map(|v| v / PATCH)))
+                    .entry((side as u8, [0, 1, 2].map(|i| patch(c[i], grid.size[i]))))
                     .or_insert(Patch {
                         area: 0.0,
                         at: [0.0; 3],
@@ -776,6 +776,15 @@ fn view_out(grid: &Grid, cells: &mut [u32], partial: &HashMap<usize, Vec<Part>>)
             *c = OUTSIDE;
         }
     }
+}
+
+/// Which patch the block `i` of a row of `n` belongs to. They are laid out from the middle: a hull that is the same on
+/// both sides must have the same patches there, or water would push it over to one side.
+fn patch(i: usize, n: usize) -> i64 {
+    let off = 2 * i as i64 + 1 - n as i64;
+    // In half blocks. A row of odd length has a middle block, and three blocks in its middle patch.
+    let first = if n % 2 == 1 { PATCH } else { 2 * PATCH - 1 };
+    off.signum() * ((off.abs() + first) / (2 * PATCH))
 }
 
 /// The way out of the ship at `side` of block `c`, smoothed over the blocks around it: a bow built in steps slopes.
@@ -927,6 +936,17 @@ mod tests {
             .iter()
             .find(|o| o.from == over || o.to == over);
         assert_eq!(opening.unwrap().area, 0.5);
+    }
+
+    #[test]
+    fn patches_are_the_same_on_both_sides() {
+        for n in 1..40 {
+            let names: Vec<i64> = (0..n).map(|i| patch(i, n)).collect();
+            let most = |name| names.iter().filter(|&&v| v == name).count() as i64;
+            assert!(names.iter().all(|&v| most(v) <= PATCH), "{names:?}");
+            assert!(names.iter().rev().map(|v| -v).eq(names.iter().copied()));
+            assert!(names.is_sorted());
+        }
     }
 
     #[test]

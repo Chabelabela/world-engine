@@ -64,7 +64,7 @@ import net.minecraft.world.phys.Vec3;
  *   <li>takes the ships' latest motion from the physics thread into {@link Ships}, which is saved with the level;
  *   <li>takes what changed in the ships' plots: a ship whose shape or mass changed is built again for the physics
  *       world, where it is and moving as it was ({@link #takeChanges});
- *   <li>gives the physics world the terrain around each ship, 16x16x16 section by section, sends a section again when
+ *   <li>gives the physics world the terrain and water around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
  *   <li>loads the ground ahead of fast ships ({@link #loadAhead});
@@ -111,7 +111,7 @@ public final class ShipHost implements AutoCloseable {
     private static final class Changes {
         /** The ship's shape or mass changed. */
         boolean body;
-        /** Where liquids got to. */
+        /** Where liquids got to: there are none in a ship's blocks, the core keeps the water aboard. */
         final Set<BlockPos> liquids = new HashSet<>();
     }
 
@@ -327,9 +327,10 @@ public final class ShipHost implements AutoCloseable {
     private void changed(ShipRecord ship, BlockPos pos, BlockState old, BlockState now) {
         Changes changes = changed.computeIfAbsent(ship.id(), id -> new Changes());
         ship.setBlockCount(ship.blockCount() + (now.isAir() ? 0 : 1) - (old.isAir() ? 0 : 1));
-        if (now.getBlock() instanceof LiquidBlock) {
+        if (!now.getFluidState().isEmpty()) {
             changes.liquids.add(pos.immutable());
-        } else if (!now.isAir()) {
+        }
+        if (!now.isAir() && !(now.getBlock() instanceof LiquidBlock)) {
             BlockPos anchor = ship.anchor();
             ship.reachTo(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(), pos.getZ() - anchor.getZ());
         }
@@ -439,8 +440,12 @@ public final class ShipHost implements AutoCloseable {
         double g = gravity.at(motion.x(), motion.y(), motion.z());
         lastGravity.put(id, g);
         ship.setGravity(g);
+        double[] water = ship.water();
         physics.submit(world -> {
             world.addShip(id, motion, blocks);
+            if (water.length > 0) {
+                world.setShipWater(id, water);
+            }
             world.setShipGravity(id, g);
             ship.setMass(world.shipMass(id));
         });
@@ -506,8 +511,11 @@ public final class ShipHost implements AutoCloseable {
             List<BlockPos> liquids = List.copyOf(changes.liquids);
             changes.liquids.clear();
             for (BlockPos pos : liquids) {
-                if (level.getBlockState(pos).getBlock() instanceof LiquidBlock) {
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), ShipAssembly.REMOVE_FLAGS);
+                BlockState state = level.getBlockState(pos);
+                BlockState dry = state.getBlock() instanceof LiquidBlock ? Blocks.AIR.defaultBlockState()
+                        : ShipAssembly.dry(state);
+                if (dry != state) {
+                    level.setBlock(pos, dry, ShipAssembly.REMOVE_FLAGS);
                 }
             }
         }
@@ -524,7 +532,7 @@ public final class ShipHost implements AutoCloseable {
     }
 
     /**
-     * Builds {@code ship}'s body again from its plot, moving as it was. A ship with nothing left is gone; one with
+     * Builds {@code ship}'s body again from its plot, moving as it was, with the water aboard where it was. A ship with nothing left is gone; one with
      * nothing left to collide with falls apart.
      */
     private void rebuild(ShipRecord ship) {
@@ -550,24 +558,10 @@ public final class ShipHost implements AutoCloseable {
         }
         ship.setBox(low, high);
         ship.setBlockCount(blocks.size());
-        double g = lastGravity.getOrDefault(id, 0.0);
         physics.submit(world -> {
-            ShipMass before = world.shipMass(id);
-            ShipMotion motion = motionOf(world, id);
-            world.removeShip(id);
-            world.addShip(id, motion, blocks);
-            ShipMass after = world.shipMass(id);
-            // The centre of mass is another point of the ship now, which moves differently if the ship turns.
-            Vec3 way = new ShipFrame(0, 0, 0, motion.qx(), motion.qy(), motion.qz(), motion.qw()).toWorld(
-                    new Vec3(after.cx() - before.cx(), after.cy() - before.cy(), after.cz() - before.cz()));
-            Vec3 more = new Vec3(motion.wx(), motion.wy(), motion.wz()).cross(way);
-            world.setShipMotion(id, new ShipMotion(motion.x(), motion.y(), motion.z(), motion.qx(), motion.qy(),
-                    motion.qz(), motion.qw(), motion.vx() + more.x, motion.vy() + more.y, motion.vz() + more.z,
-                    motion.wx(), motion.wy(), motion.wz()));
-            world.setShipGravity(id, g);
-            ship.setMass(after);
+            world.rebuildShip(id, blocks);
+            ship.setMass(world.shipMass(id));
         });
-        flight.forget(id);
     }
 
     /** Removes ship {@code id} and clears its plot; false if there is no such ship. */
@@ -626,6 +620,20 @@ public final class ShipHost implements AutoCloseable {
         ship.setMotion(motion);
         put.put(id, physics.queuedTicks());
         physics.submit(world -> world.setShipMotion(id, motion));
+        return true;
+    }
+
+    /**
+     * Fills ship {@code id}'s inside with {@code water}, four numbers each (a place in the ship, then m³), instead of
+     * what is there; false if there is no such ship.
+     */
+    public boolean setWater(int id, double[] water) {
+        ShipRecord ship = ships.get(id);
+        if (ship == null || !added.contains(id)) {
+            return false;
+        }
+        ship.setWater(water);
+        physics.submit(world -> world.setShipWater(id, water));
         return true;
     }
 
@@ -698,13 +706,17 @@ public final class ShipHost implements AutoCloseable {
         }
     }
 
-    /** Copies the physics world's latest motions into the ship records; true if any ship moved. */
+    /** Copies the physics world's latest states into the ship records; true if any ship moved, or its water did. */
     private boolean takeMotions() {
         boolean moved = false;
         PhysicsSnapshot latest = physics.latest();
         for (ShipState state : latest.ships()) {
             ShipRecord ship = ships.get(state.id());
-            if (ship == null || latest.tick() <= put.getOrDefault(ship.id(), -1L)) {
+            if (ship == null) {
+                continue;
+            }
+            moved |= ship.setAfloat(state.afloat(), state.holds());
+            if (latest.tick() <= put.getOrDefault(ship.id(), -1L)) {
                 continue;
             }
             SeamJumps jumped = jumps.get(state.id());
@@ -804,7 +816,8 @@ public final class ShipHost implements AutoCloseable {
                 if (chunk == null) {
                     continue; // fed once it has loaded
                 }
-                for (int sy = sy0; sy <= sy1; sy++) {
+                // A submarine must know how deep it is, so the water above goes along up to its surface.
+                for (int sy = sy0; sy <= maxSectionY && (sy <= sy1 || hasFluid(chunk, sy - 1)); sy++) {
                     long key = SectionPos.asLong(sx, sy, sz);
                     if (fed.put(key, ticks) == null) {
                         feed(key, chunk);
@@ -812,6 +825,10 @@ public final class ShipHost implements AutoCloseable {
                 }
             }
         }
+    }
+
+    private boolean hasFluid(LevelChunk chunk, int sy) {
+        return sy >= level.getMinSectionY() && chunk.getSection(level.getSectionIndexFromSectionY(sy)).hasFluid();
     }
 
     /**
