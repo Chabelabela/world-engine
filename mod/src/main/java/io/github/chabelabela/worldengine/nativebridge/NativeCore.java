@@ -17,7 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -26,14 +28,17 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 7;
+    public static final int EXPECTED_ABI_VERSION = 8;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
     /** {@code WE_SEAM_NOT_FOLDABLE}: {@code we_seam_cross} left the point where it is. */
     private static final int SEAM_NOT_FOLDABLE = 1;
-    /** Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, then 1 if asleep. */
-    private static final int SHIP_RECORD = 15;
+    /**
+     * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, then how it lies in
+     * the water and its hull's number.
+     */
+    private static final int SHIP_RECORD = 21;
 
     private final MethodHandle abiVersionFn;
     private final MethodHandle newDemoFn;
@@ -60,6 +65,13 @@ public final class NativeCore {
     private final MethodHandle shipCountFn;
     private final MethodHandle readShipsFn;
     private final MethodHandle shipMassFn;
+    private final MethodHandle setSectionWaterFn;
+    private final MethodHandle rebuildShipFn;
+    private final MethodHandle setShipFittingsFn;
+    private final MethodHandle setShipWaterFn;
+    private final MethodHandle readShipWaterFn;
+    private final MethodHandle readShipSpacesFn;
+    private final MethodHandle readShipLevelsFn;
 
     private NativeCore(SymbolLookup lib) {
         Linker linker = Linker.nativeLinker();
@@ -120,6 +132,22 @@ public final class NativeCore {
                 find(lib, "we_physics_read_ships"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
         shipMassFn = linker.downcallHandle(
                 find(lib, "we_physics_ship_mass"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        setSectionWaterFn = linker.downcallHandle(
+                find(lib, "we_physics_set_section_water"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
+        rebuildShipFn = linker.downcallHandle(
+                find(lib, "we_physics_rebuild_ship"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        setShipFittingsFn = linker.downcallHandle(
+                find(lib, "we_physics_set_ship_fittings"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+        setShipWaterFn = linker.downcallHandle(
+                find(lib, "we_physics_set_ship_water"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        FunctionDescriptor readOfShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
+        readShipWaterFn = linker.downcallHandle(find(lib, "we_physics_read_ship_water"), readOfShip);
+        readShipSpacesFn = linker.downcallHandle(find(lib, "we_physics_read_ship_spaces"), readOfShip);
+        readShipLevelsFn = linker.downcallHandle(find(lib, "we_physics_read_ship_levels"), readOfShip);
     }
 
     /** Load the library at {@code library} for the lifetime of the JVM and check its ABI version. */
@@ -388,6 +416,8 @@ public final class NativeCore {
      */
     public final class PhysicsWorld implements AutoCloseable {
         private MemorySegment handle;
+        /** What was last read of each ship: spaces rarely change, and nothing does while it sleeps. */
+        private final Map<Integer, ShipState> last = new HashMap<>();
 
         private PhysicsWorld(MemorySegment handle) {
             this.handle = handle;
@@ -411,6 +441,10 @@ public final class NativeCore {
                 MemorySegment boxes = doubles(arena, section.boxArray());
                 check((int) setSectionFn.invokeExact(h, sx, sy, sz, full, boxes, section.boxCount()),
                         "we_physics_set_section(" + sx + ", " + sy + ", " + sz + ")");
+                byte[] ninths = section.waterArray();
+                MemorySegment water = ninths == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_BYTE, ninths);
+                check((int) setSectionWaterFn.invokeExact(h, sx, sy, sz, water),
+                        "we_physics_set_section_water(" + sx + ", " + sy + ", " + sz + ")");
             } catch (Throwable t) {
                 throw wrap(t);
             }
@@ -424,6 +458,84 @@ public final class NativeCore {
             } catch (Throwable t) {
                 throw wrap(t);
             }
+        }
+
+        /**
+         * Ship {@code id} is made of {@code blocks} from now on. It moves on as it did, the water aboard stays where it
+         * is, and its parts go on as they were set.
+         */
+        public void rebuildShip(int id, ShipBlocks blocks) {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                int[] codes = blocks.blockArray();
+                MemorySegment b = codes.length == 0 ? MemorySegment.NULL : arena.allocateFrom(JAVA_INT, codes);
+                MemorySegment masses = doubles(arena, blocks.massArray());
+                MemorySegment boxes = doubles(arena, blocks.boxArray());
+                checkShip((int) rebuildShipFn.invokeExact(h, id, b, masses, blocks.size(), boxes, blocks.boxCount()),
+                        "we_physics_rebuild_ship", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** What ship {@code id} has to work with in the water from now on, instead of what it had. */
+        public void setShipFittings(int id, ShipFittings fittings) {
+            MemorySegment h = live();
+            int[] n = fittings.counts();
+            try (Arena arena = Arena.ofConfined()) {
+                checkShip((int) setShipFittingsFn.invokeExact(h, id, doubles(arena, fittings.values()), n[0], n[1],
+                        n[2], n[3]), "we_physics_set_ship_fittings", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /**
+         * Puts {@code water}, four numbers each (a place in the ship's frame, then m³), into the spaces inside ship
+         * {@code id} instead of what is in them. What isn't inside is left out.
+         */
+        public void setShipWater(int id, double[] water) {
+            MemorySegment h = live();
+            if (water.length % 4 != 0) {
+                throw new IllegalArgumentException("Water aboard is four numbers each");
+            }
+            try (Arena arena = Arena.ofConfined()) {
+                checkShip((int) setShipWaterFn.invokeExact(h, id, doubles(arena, water), water.length / 4),
+                        "we_physics_set_ship_water", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** What {@code read} tells of ship {@code id}: records of {@code width} doubles, at most {@code most}. */
+        private double[] readOfShip(MethodHandle read, String name, int id, int width, int most) throws Throwable {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(JAVA_DOUBLE, Math.max(1, (long) width * most));
+                int count = (int) read.invokeExact(h, id, out, most);
+                checkShip(count, name, id);
+                return out.asSlice(0, (long) Double.BYTES * width * Math.min(count, most)).toArray(JAVA_DOUBLE);
+            }
+        }
+
+        /** What is in ship {@code id}'s holds, {@code hull} being their number; {@code before} is what was. */
+        private ShipHolds holds(int id, int hull, boolean dry, ShipHolds before) throws Throwable {
+            if (hull == 0) {
+                return ShipHolds.NONE;
+            }
+            ShipHolds holds = before;
+            if (holds == null || holds.hull() != hull) {
+                int count = (int) readShipSpacesFn.invokeExact(live(), id, MemorySegment.NULL, 0);
+                checkShip(count, "we_physics_read_ship_spaces", id);
+                holds = new ShipHolds(hull, readOfShip(readShipSpacesFn, "we_physics_read_ship_spaces", id, 6, count),
+                        null, new double[0]);
+            }
+            if (dry) {
+                return holds.isDry() ? holds : holds.with(null, new double[0]);
+            }
+            int n = holds.size();
+            return holds.with(readOfShip(readShipLevelsFn, "we_physics_read_ship_levels", id, 1, n),
+                    readOfShip(readShipWaterFn, "we_physics_read_ship_water", id, 4, n));
         }
 
         /** Adds ship {@code id}, made of {@code blocks}, moving as {@code motion} says. */
@@ -530,6 +642,7 @@ public final class NativeCore {
                 int count = (int) shipCountFn.invokeExact(h);
                 check(count, "we_physics_ship_count");
                 if (count == 0) {
+                    last.clear();
                     return List.of();
                 }
                 MemorySegment out = arena.allocate(JAVA_DOUBLE, (long) SHIP_RECORD * count);
@@ -538,8 +651,19 @@ public final class NativeCore {
                 List<ShipState> ships = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
                     int o = SHIP_RECORD * i;
-                    ships.add(new ShipState((int) (long) r[o], ShipMotion.fromArray(r, o + 1), r[o + 14] != 0));
+                    int id = (int) (long) r[o];
+                    boolean asleep = r[o + 14] != 0;
+                    int hull = (int) (long) r[o + 20];
+                    ShipState before = last.get(id);
+                    ShipHolds holds = before == null ? null : before.holds();
+                    if (holds == null || !asleep || !before.sleeping() || holds.hull() != hull) {
+                        holds = holds(id, hull, r[o + 18] <= 0, holds);
+                    }
+                    ships.add(new ShipState(id, ShipMotion.fromArray(r, o + 1), asleep,
+                            new Afloat(r[o + 15], r[o + 16], r[o + 17], r[o + 18], r[o + 19]), holds));
                 }
+                last.clear();
+                ships.forEach(ship -> last.put(ship.id(), ship));
                 return List.copyOf(ships);
             } catch (Throwable t) {
                 throw wrap(t);

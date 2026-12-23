@@ -179,4 +179,104 @@ class NativePhysicsTest {
         assertEquals(ShipBlocks.MAX_BLOCKS, blocks.size());
         assertEquals(0, blocks.boxCount());
     }
+
+    /** A section all of still water, or only its lowest layer. */
+    private static TerrainSection water(int height) {
+        TerrainSection section = new TerrainSection();
+        for (int y = 0; y < height; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    section.water(x, y, z, 8);
+                }
+            }
+        }
+        return section;
+    }
+
+    /** A sea whose surface is at 8/9. */
+    private static void flood(NativeCore.PhysicsWorld world) {
+        for (int x = -1; x <= 0; x++) {
+            for (int z = -1; z <= 0; z++) {
+                world.setSection(x, 0, z, water(1));
+                world.setSection(x, -1, z, water(16));
+            }
+        }
+    }
+
+    /** An open boat, 5 long and wide and 3 high. */
+    private static ShipBlocks tub(double mass) {
+        ShipBlocks blocks = new ShipBlocks();
+        for (int y = 0; y < 3; y++) {
+            for (int z = 0; z < 5; z++) {
+                for (int x = 0; x < 5; x++) {
+                    if (y == 0 || x % 4 == 0 || z % 4 == 0) {
+                        blocks.full(x, y, z, mass);
+                    }
+                }
+            }
+        }
+        return blocks;
+    }
+
+    @Test
+    void aBoatFloatsAndKeepsItsWaterWhenItIsBuiltAgain() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            flood(world);
+            world.addShip(1, ShipMotion.at(0, 0, 0), tub(500));
+            for (int i = 0; i < 40; i++) {
+                world.step(60);
+            }
+            ShipState s = world.ships().get(0);
+            double deep = 57 * 500.0 / 1000 / 25; // 57 blocks of 500 kg, over 25 m²
+            assertEquals(8 / 9.0 - deep, s.motion().y(), 0.01);
+            assertEquals(8 / 9.0, s.afloat().surface(), 1e-12);
+            assertEquals(75, s.afloat().capacity(), 1e-9);
+            assertTrue(s.afloat().inWater() && s.holds().isDry());
+            assertEquals(1, s.holds().size());
+            assertEquals(0, s.holds().at(2.5, 1.5, 2.5));
+            assertEquals(-1, s.holds().at(0.5, 1.5, 2.5));
+
+            world.setShipWater(1, new double[] {2.5, 1.5, 2.5, 4.5, 0.5, 0.5, 0.5, 100});
+            world.step(1);
+            ShipState wet = world.ships().get(0);
+            assertEquals(4.5, wet.afloat().aboard(), 1e-9);
+            assertEquals(-0.5, wet.holds().level(0), 0.01);
+            assertEquals(4.5, wet.holds().water()[3], 1e-9);
+
+            world.rebuildShip(1, tub(500).full(2, 0, -1, 500));
+            world.step(1);
+            ShipState built = world.ships().get(0);
+            assertEquals(4.5, built.afloat().aboard(), 0.01);
+            assertTrue(built.holds().hull() != wet.holds().hull());
+            world.removeShip(1);
+            assertTrue(world.ships().isEmpty());
+        }
+    }
+
+    @Test
+    void fittingsWorkInTheWater() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            flood(world);
+            world.addShip(1, ShipMotion.at(-2, -0.2, -2), tub(500));
+            world.setShipWater(1, new double[] {2.5, 1.5, 2.5, 4.5});
+            world.setShipFittings(1, new ShipFittings().propeller(2.5, 0.5, -0.5, 0, 0, 1e5)
+                    .rudder(2.5, 0.5, -0.5, 1, 0, 0, 2).ballast(2.5, 0.5, 2.5, 900).pump(2.5, 0.5, 2.5, 0.6));
+            world.step(60);
+            ShipState s = world.ships().get(0);
+            assertEquals(3.9, s.afloat().aboard(), 1e-6);
+            assertEquals(0.6, s.afloat().pumped(), 1e-9);
+            assertTrue(s.motion().vz() > 0.5, s.toString());
+            assertThrows(NativeCoreException.class, () -> world.setShipFittings(2, new ShipFittings()));
+        }
+    }
+
+    @Test
+    void waterIsNinthsOfABlock() {
+        assertThrows(IllegalArgumentException.class, () -> new TerrainSection().water(0, 0, 0, 9));
+        assertThrows(IllegalArgumentException.class, () -> new TerrainSection().water(16, 0, 0, 1));
+        TerrainSection section = new TerrainSection().water(1, 2, 3, 0);
+        assertEquals(null, section.waterArray());
+        assertEquals(5, section.water(1, 2, 3, 5).waterArray()[(2 << 8) | (3 << 4) | 1]);
+        assertTrue(section.isEmpty());
+    }
 }

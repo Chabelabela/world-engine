@@ -55,7 +55,7 @@ impl Steering {
 }
 
 /// A symmetric 3×3 matrix times `v`.
-fn times(m: &[[f64; 3]; 3], v: Vector) -> Vector {
+pub(crate) fn times(m: &[[f64; 3]; 3], v: Vector) -> Vector {
     Vector::new(
         m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
         m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,

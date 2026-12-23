@@ -1,4 +1,5 @@
-//! Rigid bodies made of blocks: ships, and the terrain they touch (M2a).
+//! Rigid bodies made of blocks: ships, and the terrain they touch (M2a),
+//! and the water they float in (M2f).
 //!
 //! A [`World`] holds terrain, fed to it one 16³ section at a time, and ships,
 //! each a rigid body built from its blocks. It steps at a fixed
@@ -11,6 +12,9 @@
 //! - **A ship** is one voxel shape for its full-cube blocks, plus one compound
 //!   of boxes for its other blocks. Its mass, centre of mass and inertia are
 //!   summed from per-block masses, each spread evenly over the block's boxes.
+//! - **Water** is given with the terrain, block by block. A ship floats in it as
+//!   its shape and its load ask for: its hull keeps water out up to where it
+//!   would pour in, holes let it in, and what gets in weighs (M2f).
 //! - **Coordinates:** a ship's blocks sit on its own integer grid. Block
 //!   (x, y, z) fills [x, x + 1) × [y, y + 1) × [z, z + 1) of the ship's local
 //!   frame, and a ship's pose places that frame in the world. World
@@ -19,16 +23,24 @@
 //!   are reproducible on one platform but not bit-identical across platforms.
 
 mod blocks;
+mod floating;
+mod hull;
+mod level;
 mod steering;
+mod water;
 mod world;
 
 pub use blocks::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass, mass_of,
 };
+pub use floating::{
+    Afloat, Ballast, Fittings, PROPELLER_SPEED, Propeller, Pump, Rudder, WATER_DENSITY,
+};
 pub use steering::{Steering, TURN_RATE};
+pub use water::STILL_WATER;
 pub use world::{
-    MAX_SHIP_FORCES, MAX_STEPS, PhysicsError, STANDARD_GRAVITY, STEP_SECONDS, SectionPos,
-    ShipForce, ShipMotion, ShipState, World,
+    MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_STEPS, PhysicsError, STANDARD_GRAVITY, STEP_SECONDS,
+    SectionPos, ShipForce, ShipMotion, ShipState, World,
 };
 
 /// Blocks along each edge of a terrain section.

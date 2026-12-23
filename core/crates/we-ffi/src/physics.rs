@@ -1,15 +1,23 @@
-//! Physics worlds (M2a): terrain sections and ships, behind an opaque handle.
+//! Physics worlds (M2a): terrain, water (M2f) and ships, behind an opaque handle.
 //!
 //! Layouts shared with `NativeCore.java`, all little-endian native values:
 //! - **motion**, 13 doubles: position (x, y, z), rotation quaternion
 //!   (x, y, z, w), linear velocity (x, y, z), angular velocity (x, y, z).
-//! - **ship record**, 15 doubles: the id, the motion, then 1 if asleep or 0.
+//! - **ship record**, 21 doubles: the id, the motion, 1 if asleep or 0, then
+//!   how it lies in the water (`we_physics::Afloat`): how high the water
+//!   around it stands (−∞ for none), what it displaces and could displace,
+//!   the water inside it, all in m³, what its pumps throw out in m³/s, and
+//!   the number of its hull, which changes with its spaces.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
 //! - **box**, 6 doubles: min (x, y, z), then max (x, y, z).
 //! - **force**, 6 doubles: force (x, y, z) in newtons, then the point it acts
 //!   at (x, y, z), both in the ship's frame.
+//! - **fittings**: propellers of 6 doubles (point, push in newtons), rudders of
+//!   7 (point, unit normal, area in m²), ballast of 4 (point, mass) and pumps
+//!   of 4 (the middle of the pump's block, m³/s), all in the ship's frame.
+//! - **water aboard**, 4 doubles: a point in the ship's frame, then m³.
 //! - **mass**, 13 doubles: the mass, the centre of mass (x, y, z) in the
 //!   ship's frame, then the inertia tensor about it, row by row.
 //!
@@ -19,8 +27,9 @@
 use crate::{WE_ERR_BAD_INDEX, WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use we_physics::{
-    BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, MAX_SHIP_FORCES, PhysicsError,
-    SECTION_BLOCKS, SECTION_WORDS, SectionPos, ShipBlock, ShipForce, ShipMotion, Steering, World,
+    Ballast, BlockShape, Cuboid, Fittings, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, MAX_SHIP_FITTINGS,
+    MAX_SHIP_FORCES, PhysicsError, Propeller, Pump, Rudder, SECTION_BLOCKS, SECTION_WORDS,
+    SectionPos, ShipBlock, ShipForce, ShipMotion, Steering, World,
 };
 
 /// A block's shape code for a full cube.
@@ -30,7 +39,7 @@ pub const WE_ERR_EXISTS: i32 = -4;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 15;
+pub const WE_PHYSICS_SHIP_LEN: usize = 21;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
@@ -77,6 +86,44 @@ fn cuboids(v: &[f64]) -> Vec<Cuboid> {
     v.chunks_exact(6)
         .map(|b| Cuboid::new([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
         .collect()
+}
+
+/// The blocks of a ship: their positions and shapes, masses, and boxes. `None` if the shapes don't use exactly the
+/// boxes there are.
+fn ship_blocks(codes: &[i32], masses: &[f64], boxes: &[f64]) -> Option<Vec<ShipBlock>> {
+    let mut all_boxes = cuboids(boxes).into_iter();
+    let mut ship = Vec::with_capacity(masses.len());
+    for (code, &mass) in codes.chunks_exact(4).zip(masses) {
+        let shape = match code[3] {
+            WE_PHYSICS_SHAPE_FULL => BlockShape::Full,
+            0 => BlockShape::Empty,
+            k if k > 0 && k as usize <= MAX_BLOCK_BOXES => {
+                let own: Vec<Cuboid> = all_boxes.by_ref().take(k as usize).collect();
+                if own.len() != k as usize {
+                    return None;
+                }
+                BlockShape::Boxes(own)
+            }
+            _ => return None,
+        };
+        ship.push(ShipBlock {
+            pos: [code[0], code[1], code[2]],
+            mass,
+            shape,
+        });
+    }
+    all_boxes.next().is_none().then_some(ship)
+}
+
+/// Writes up to `capacity` records of `N` doubles to `out`, and returns how many there are.
+///
+/// # Safety
+/// `out` must be valid for writing `N · capacity` doubles; it needn't be aligned.
+unsafe fn write_all<const N: usize>(out: *mut f64, capacity: u32, records: &[[f64; N]]) -> i32 {
+    for (i, r) in records.iter().take(capacity as usize).enumerate() {
+        unsafe { write(out.add(i * N), r) };
+    }
+    i32::try_from(records.len()).unwrap_or(i32::MAX)
 }
 
 /// A new, empty physics world, or null on failure. Free it with [`we_physics_free`].
@@ -141,7 +188,38 @@ pub unsafe extern "C" fn we_physics_set_section(
     })
 }
 
-/// Removes terrain section (`sx`, `sy`, `sz`); nothing happens if it wasn't set.
+/// Sets the water of terrain section (`sx`, `sy`, `sz`): how full of it each of its 4096 blocks is, in ninths from 0
+/// to 8, x fastest, then z, then y. Null for no water.
+///
+/// # Safety
+/// `world` must be null or live; `ninths` must be null or valid for reading 4096 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_section_water(
+    world: *mut WePhysics,
+    sx: i32,
+    sy: i32,
+    sz: i32,
+    ninths: *const u8,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| {
+        let water: Option<[u8; SECTION_BLOCKS]> = (!ninths.is_null()).then(|| {
+            unsafe { read(ninths, SECTION_BLOCKS) }
+                .try_into()
+                .expect("4096 bytes")
+        });
+        let pos = SectionPos {
+            x: sx,
+            y: sy,
+            z: sz,
+        };
+        status(world.0.set_section_water(pos, water.as_ref()))
+    })
+}
+
+/// Removes terrain section (`sx`, `sy`, `sz`) and its water; nothing happens if it wasn't set.
 ///
 /// # Safety
 /// `world` must be null or live.
@@ -206,31 +284,48 @@ pub unsafe extern "C" fn we_physics_add_ship(
         let motion = motion_from(&unsafe { read(motion, WE_PHYSICS_MOTION_LEN) });
         let codes = unsafe { read(blocks, 4 * block_count) };
         let masses = unsafe { read(masses, block_count) };
-        let mut all_boxes = cuboids(&unsafe { read(boxes, 6 * box_count) }).into_iter();
-        let mut ship = Vec::with_capacity(block_count);
-        for (code, mass) in codes.chunks_exact(4).zip(masses) {
-            let shape = match code[3] {
-                WE_PHYSICS_SHAPE_FULL => BlockShape::Full,
-                0 => BlockShape::Empty,
-                k if k > 0 && k as usize <= MAX_BLOCK_BOXES => {
-                    let own: Vec<Cuboid> = all_boxes.by_ref().take(k as usize).collect();
-                    if own.len() != k as usize {
-                        return WE_ERR_INVALID;
-                    }
-                    BlockShape::Boxes(own)
-                }
-                _ => return WE_ERR_INVALID,
-            };
-            ship.push(ShipBlock {
-                pos: [code[0], code[1], code[2]],
-                mass,
-                shape,
-            });
+        let boxes = unsafe { read(boxes, 6 * box_count) };
+        match ship_blocks(&codes, &masses, &boxes) {
+            Some(ship) => status(world.0.add_ship(id, &motion, &ship)),
+            None => WE_ERR_INVALID,
         }
-        if all_boxes.next().is_some() {
-            return WE_ERR_INVALID;
+    })
+}
+
+/// Ship `id` is made of these blocks from now on, given as for [`we_physics_add_ship`]. It moves on as it did, and
+/// the water aboard stays where it is.
+///
+/// # Safety
+/// As for [`we_physics_add_ship`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_rebuild_ship(
+    world: *mut WePhysics,
+    id: u32,
+    blocks: *const i32,
+    masses: *const f64,
+    block_count: u32,
+    boxes: *const f64,
+    box_count: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if (blocks.is_null() || masses.is_null()) && block_count > 0 || boxes.is_null() && box_count > 0
+    {
+        return WE_ERR_NULL;
+    }
+    let (block_count, box_count) = (block_count as usize, box_count as usize);
+    if block_count > MAX_SHIP_BLOCKS || box_count > MAX_SHIP_BLOCKS * MAX_BLOCK_BOXES {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let codes = unsafe { read(blocks, 4 * block_count) };
+        let masses = unsafe { read(masses, block_count) };
+        let boxes = unsafe { read(boxes, 6 * box_count) };
+        match ship_blocks(&codes, &masses, &boxes) {
+            Some(ship) => status(world.0.rebuild_ship(id, &ship)),
+            None => WE_ERR_INVALID,
         }
-        status(world.0.add_ship(id, &motion, &ship))
     })
 }
 
@@ -356,6 +451,191 @@ pub unsafe extern "C" fn we_physics_set_ship_steering(
     })
 }
 
+/// What ship `id` has to work with in the water until set again: `values` holds its `propellers` propellers, then its
+/// rudders, its ballast and its pumps.
+///
+/// # Safety
+/// `world` must be null or live; `values` must be valid for reading
+/// `6 · propellers + 7 · rudders + 4 · ballast + 4 · pumps` doubles (or null if there are none).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_fittings(
+    world: *mut WePhysics,
+    id: u32,
+    values: *const f64,
+    propellers: u32,
+    rudders: u32,
+    ballast: u32,
+    pumps: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    let counts = [propellers, rudders, ballast, pumps].map(|n| n as usize);
+    if values.is_null() && counts != [0; 4] {
+        return WE_ERR_NULL;
+    }
+    if counts.iter().any(|&n| n > MAX_SHIP_FITTINGS) {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let lengths = [6 * counts[0], 7 * counts[1], 4 * counts[2], 4 * counts[3]];
+        let v = unsafe { read(values, lengths.iter().sum()) };
+        let (propellers, v) = v.split_at(lengths[0]);
+        let (rudders, v) = v.split_at(lengths[1]);
+        let (ballast, pumps) = v.split_at(lengths[2]);
+        let fittings = Fittings {
+            propellers: propellers
+                .chunks_exact(6)
+                .map(|p| Propeller {
+                    point: [p[0], p[1], p[2]],
+                    push: [p[3], p[4], p[5]],
+                })
+                .collect(),
+            rudders: rudders
+                .chunks_exact(7)
+                .map(|r| Rudder {
+                    point: [r[0], r[1], r[2]],
+                    normal: [r[3], r[4], r[5]],
+                    area: r[6],
+                })
+                .collect(),
+            ballast: ballast
+                .chunks_exact(4)
+                .map(|b| Ballast {
+                    point: [b[0], b[1], b[2]],
+                    mass: b[3],
+                })
+                .collect(),
+            pumps: pumps
+                .chunks_exact(4)
+                .map(|p| Pump {
+                    point: [p[0], p[1], p[2]],
+                    rate: p[3],
+                })
+                .collect(),
+        };
+        status(world.0.set_ship_fittings(id, &fittings))
+    })
+}
+
+/// Puts the water of `count` records (4 doubles each) into the spaces inside ship `id` they lie in, instead of what
+/// is in them.
+///
+/// # Safety
+/// `world` must be null or live; `water` must be valid for reading `4 · count` doubles (or null if `count` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_water(
+    world: *mut WePhysics,
+    id: u32,
+    water: *const f64,
+    count: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if water.is_null() && count > 0 {
+        return WE_ERR_NULL;
+    }
+    if count as usize > MAX_SHIP_BLOCKS {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let water: Vec<_> = unsafe { read(water, 4 * count as usize) }
+            .chunks_exact(4)
+            .map(|w| ([w[0], w[1], w[2]], w[3]))
+            .collect();
+        status(world.0.set_ship_water(id, &water))
+    })
+}
+
+/// Writes the water aboard ship `id`, for [`we_physics_set_ship_water`], to `out`: up to `capacity` records of 4
+/// doubles. Returns how many there are, or `WE_ERR_BAD_INDEX` if there is no such ship.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be valid for writing `4 · capacity` doubles (or null if `capacity` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_read_ship_water(
+    world: *const WePhysics,
+    id: u32,
+    out: *mut f64,
+    capacity: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_ref() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() && capacity > 0 {
+        return WE_ERR_NULL;
+    }
+    guard(|| match world.0.ship_water(id) {
+        Some(water) => {
+            let records: Vec<_> = water.iter().map(|(p, w)| [p[0], p[1], p[2], *w]).collect();
+            unsafe { write_all(out, capacity, &records) }
+        }
+        None => WE_ERR_BAD_INDEX,
+    })
+}
+
+/// Writes the spaces inside ship `id` to `out`: up to `capacity` boxes. They stay the same as long as the ship
+/// record's hull number does. Returns how many there are, or `WE_ERR_BAD_INDEX` if there is no such ship.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be valid for writing `6 · capacity` doubles (or null if `capacity` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_read_ship_spaces(
+    world: *const WePhysics,
+    id: u32,
+    out: *mut f64,
+    capacity: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_ref() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() && capacity > 0 {
+        return WE_ERR_NULL;
+    }
+    guard(|| match world.0.ship_spaces(id) {
+        Some(spaces) => {
+            let records: Vec<_> = spaces
+                .iter()
+                .map(|s| {
+                    let ([a, b, c], [d, e, f]) = (s.min, s.max);
+                    [a, b, c, d, e, f]
+                })
+                .collect();
+            unsafe { write_all(out, capacity, &records) }
+        }
+        None => WE_ERR_BAD_INDEX,
+    })
+}
+
+/// Writes how high water stands in each of ship `id`'s spaces, above the space's middle along the world's vertical, to
+/// `out`: up to `capacity` doubles, −∞ for a dry space and ∞ for a full one. Returns how many spaces there are, or
+/// `WE_ERR_BAD_INDEX` if there is no such ship.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be valid for writing `capacity` doubles (or null if `capacity` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_read_ship_levels(
+    world: *const WePhysics,
+    id: u32,
+    out: *mut f64,
+    capacity: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_ref() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() && capacity > 0 {
+        return WE_ERR_NULL;
+    }
+    guard(|| match world.0.ship_levels(id) {
+        Some(levels) => {
+            let records: Vec<_> = levels.iter().map(|&v| [v]).collect();
+            unsafe { write_all(out, capacity, &records) }
+        }
+        None => WE_ERR_BAD_INDEX,
+    })
+}
+
 /// Advances `steps` steps of 1/60 s (at most `we_physics::MAX_STEPS`).
 ///
 /// # Safety
@@ -380,12 +660,12 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
     i32::try_from(world.0.ship_count()).unwrap_or(i32::MAX)
 }
 
-/// Writes the records (15 doubles each) of up to `capacity` ships, by id, to
+/// Writes the records (21 doubles each) of up to `capacity` ships, by id, to
 /// `out`, and returns the number of ships there are.
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `15 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `21 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -400,18 +680,31 @@ pub unsafe extern "C" fn we_physics_read_ships(
     }
     guard(|| {
         let ships = world.0.ships();
-        for (i, s) in ships.iter().take(capacity as usize).enumerate() {
-            let m = &s.motion;
-            let mut record = [0.0; WE_PHYSICS_SHIP_LEN];
-            record[0] = f64::from(s.id);
-            record[1..4].copy_from_slice(&m.position);
-            record[4..8].copy_from_slice(&m.rotation);
-            record[8..11].copy_from_slice(&m.linvel);
-            record[11..14].copy_from_slice(&m.angvel);
-            record[14] = if s.sleeping { 1.0 } else { 0.0 };
-            unsafe { write(out.add(i * WE_PHYSICS_SHIP_LEN), &record) };
-        }
-        i32::try_from(ships.len()).unwrap_or(i32::MAX)
+        let records: Vec<_> = ships
+            .iter()
+            .map(|s| {
+                let m = &s.motion;
+                let mut record = [0.0; WE_PHYSICS_SHIP_LEN];
+                record[0] = f64::from(s.id);
+                record[1..4].copy_from_slice(&m.position);
+                record[4..8].copy_from_slice(&m.rotation);
+                record[8..11].copy_from_slice(&m.linvel);
+                record[11..14].copy_from_slice(&m.angvel);
+                record[14] = if s.sleeping { 1.0 } else { 0.0 };
+                if let Some(a) = world.0.ship_afloat(s.id) {
+                    record[15..].copy_from_slice(&[
+                        a.surface,
+                        a.displaced,
+                        a.capacity,
+                        a.aboard,
+                        a.pumped,
+                        f64::from(a.hull),
+                    ]);
+                }
+                record
+            })
+            .collect();
+        unsafe { write_all(out, capacity, &records) }
     })
 }
 
@@ -483,14 +776,14 @@ mod tests {
         }
     }
 
-    fn records(w: &Handle) -> Vec<[f64; 15]> {
+    fn records(w: &Handle) -> Vec<[f64; 21]> {
         let n = unsafe { we_physics_ship_count(w.0) } as usize;
-        let mut out = vec![0.0; n * 15];
+        let mut out = vec![0.0; n * 21];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, out.as_mut_ptr(), n as u32) },
             n as i32
         );
-        out.chunks_exact(15)
+        out.chunks_exact(21)
             .map(|r| r.try_into().unwrap())
             .collect()
     }
@@ -626,12 +919,106 @@ mod tests {
     }
 
     #[test]
+    fn a_flooded_tub_reports_its_water() {
+        // An open tub, 3 × 2 × 3 with 1 m³ inside, in a sea whose surface is at 8/9.
+        let w = world();
+        let mut sea = [8u8; 4096];
+        unsafe {
+            for (x, z) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+                let set = |y| we_physics_set_section_water(w.0, x, y, z, sea.as_ptr());
+                assert_eq!(set(-1), WE_OK);
+            }
+            sea[256..].fill(0);
+            for (x, z) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+                let set = |y| we_physics_set_section_water(w.0, x, y, z, sea.as_ptr());
+                assert_eq!(set(0), WE_OK);
+            }
+            sea[5] = 9;
+            let bad = we_physics_set_section_water(w.0, 0, 0, 0, sea.as_ptr());
+            assert_eq!(bad, WE_ERR_INVALID);
+        }
+        let mut blocks = Vec::new();
+        for (x, y, z) in (0..18).map(|i| (i % 3, i / 9, i / 3 % 3)) {
+            if [x, y, z] != [1, 1, 1] {
+                blocks.extend([x, y, z, WE_PHYSICS_SHAPE_FULL]);
+            }
+        }
+        let masses = [500.0; 17];
+        let mut motion = AT_REST;
+        motion[1] = 0.0;
+        let null = std::ptr::null();
+        unsafe {
+            let add = we_physics_add_ship(
+                w.0,
+                1,
+                motion.as_ptr(),
+                blocks.as_ptr(),
+                masses.as_ptr(),
+                17,
+                null,
+                0,
+            );
+            assert_eq!(add, WE_OK);
+            let water = [1.5, 1.5, 1.5, 0.25];
+            assert_eq!(we_physics_set_ship_water(w.0, 1, water.as_ptr(), 1), WE_OK);
+            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+        }
+        let r = records(&w)[0];
+        assert_eq!(r[15], 8.0 / 9.0);
+        assert!(r[16] > 7.0, "{r:?}");
+        assert_eq!(r[17], 18.0);
+        assert!((r[18] - 0.25).abs() < 1e-9 && r[19] == 0.0 && r[20] >= 1.0);
+        let mut space = [0.0; 6];
+        let mut level = [0.0; 2];
+        let mut water = [0.0; 4];
+        unsafe {
+            let spaces = we_physics_read_ship_spaces(w.0, 1, space.as_mut_ptr(), 1);
+            assert_eq!((spaces, space), (1, [1.0, 1.0, 1.0, 2.0, 2.0, 2.0]));
+            let levels = we_physics_read_ship_levels(w.0, 1, level.as_mut_ptr(), 2);
+            assert!(levels == 1 && (level[0] + 0.25).abs() < 1e-3, "{level:?}");
+            let count = we_physics_read_ship_water(w.0, 1, water.as_mut_ptr(), 1);
+            assert_eq!((count, water[..3].to_vec()), (1, vec![1.5; 3]));
+            // A pump in place of the block under the hold empties it, and a tank weighs the tub down.
+            let fittings = [1.5, 0.5, 1.5, 1000.0, 1.5, 0.5, 1.5, 6.0];
+            let set = we_physics_set_ship_fittings(w.0, 1, fittings.as_ptr(), 0, 0, 1, 1);
+            assert_eq!(set, WE_OK);
+            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+        }
+        let pumped = records(&w)[0];
+        assert!((pumped[18] - 0.15).abs() < 1e-9 && (pumped[19] - 6.0).abs() < 1e-9);
+        // Filled up with a block, there is no space left.
+        blocks.extend([1, 1, 1, WE_PHYSICS_SHAPE_FULL]);
+        let masses = [500.0; 18];
+        unsafe {
+            let rebuilt =
+                we_physics_rebuild_ship(w.0, 1, blocks.as_ptr(), masses.as_ptr(), 18, null, 0);
+            assert_eq!(rebuilt, WE_OK);
+            let none = std::ptr::null_mut();
+            assert_eq!(we_physics_read_ship_spaces(w.0, 1, none, 0), 0);
+            assert_eq!(we_physics_read_ship_levels(w.0, 1, none, 0), 0);
+            assert_eq!(we_physics_read_ship_water(w.0, 1, none, 0), 0);
+            for x in [0, -1] {
+                for (y, z) in [(0, 0), (0, -1), (-1, 0), (-1, -1)] {
+                    assert_eq!(
+                        we_physics_set_section_water(w.0, x, y, z, null.cast()),
+                        WE_OK
+                    );
+                }
+            }
+            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+        }
+        let dry = records(&w)[0];
+        assert!(dry[20] != r[20]);
+        assert_eq!(dry[15..19], [f64::NEG_INFINITY, 0.0, 18.0, 0.0]);
+    }
+
+    #[test]
     fn read_ships_reports_all_but_writes_only_capacity() {
         let w = world();
         for id in [4, 2] {
             assert_eq!(add_cube(&w, id, &AT_REST), WE_OK);
         }
-        let mut one = [f64::NAN; 15];
+        let mut one = [f64::NAN; 21];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, one.as_mut_ptr(), 1) },
             2
@@ -687,6 +1074,34 @@ mod tests {
             assert_eq!(
                 we_physics_set_ship_controls(w.0, 1, std::ptr::null(), 0, std::ptr::null()),
                 WE_ERR_NULL
+            );
+            assert_eq!(
+                we_physics_set_ship_fittings(w.0, 1, std::ptr::null(), 1, 0, 0, 0),
+                WE_ERR_NULL
+            );
+            assert_eq!(
+                we_physics_set_ship_fittings(w.0, 9, std::ptr::null(), 0, 0, 0, 0),
+                WE_ERR_BAD_INDEX
+            );
+            assert_eq!(
+                we_physics_set_ship_water(w.0, 1, [0.0, 0.0, 0.0, -1.0].as_ptr(), 1),
+                WE_ERR_INVALID
+            );
+            assert_eq!(
+                we_physics_read_ship_water(w.0, 9, std::ptr::null_mut(), 0),
+                WE_ERR_BAD_INDEX
+            );
+            assert_eq!(
+                we_physics_rebuild_ship(
+                    w.0,
+                    1,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0
+                ),
+                WE_ERR_INVALID
             );
             we_physics_free(std::ptr::null_mut());
         }

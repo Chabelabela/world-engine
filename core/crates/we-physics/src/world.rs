@@ -3,7 +3,9 @@
 use crate::blocks::{
     self, BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass,
 };
+use crate::floating::{Afloat, Fittings, Floating, Moving, Six};
 use crate::steering::{self, Steering};
+use crate::water::{STILL_WATER, Water};
 use crate::{SECTION_BLOCKS, SECTION_SIZE, SECTION_WORDS};
 use rapier3d_f64::parry::bounding_volume::Aabb;
 use rapier3d_f64::prelude::*;
@@ -18,6 +20,14 @@ pub const MAX_STEPS: u32 = 600;
 pub const STANDARD_GRAVITY: f64 = 9.81;
 /// Most forces one ship may have (one per thruster).
 pub const MAX_SHIP_FORCES: usize = 4096;
+/// Most parts one ship may have to work with in the water ([`Fittings::len`]).
+pub const MAX_SHIP_FITTINGS: usize = 4096;
+/// What water does to a ship is worked out this much of a step ahead of it. Within a step, Rapier moves a body only
+/// 5/8 as far as it would have to for a spring to neither gain nor lose energy (it takes four small steps, and moves
+/// it at the end of each), and to a ship water is a spring: it would rock harder and harder.
+const AHEAD: f64 = 0.5;
+/// A ship in the water that moves and speeds up less than this (m/s, m/s²) is at rest.
+const REST: f64 = 0.02;
 
 /// A terrain section: blocks [16x, 16x + 16) × [16y, 16y + 16) × [16z, 16z + 16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -101,19 +111,53 @@ struct Ship {
     steering: Steering,
     /// The attitude the wheels hold, if they do.
     held: Option<Rotation>,
+    floating: Floating,
+    /// How it moved in the last step in the water: velocity and spin.
+    moved: [f64; 6],
 }
+
+/// A force and a torque about the centre of mass, in the world's frame.
+type Push = (Vector, Vector);
 
 impl Ship {
     /// True if something pushes or turns the ship whatever it does, so it can't sleep.
     fn is_driven(&self) -> bool {
-        !self.forces.is_empty() || self.torque != [0.0; 3] || self.steering.is_commanded()
+        !self.forces.is_empty()
+            || self.torque != [0.0; 3]
+            || self.steering.is_commanded()
+            || self.floating.is_driven()
     }
 
-    /// Sets the forces and torques on the ship's body for one step.
-    fn drive(&mut self, body: &mut RigidBody) {
+    /// Sets the forces and torques on the ship's body for one step: what its parts do, and the water.
+    fn drive(&mut self, body: &mut RigidBody, water: &Water) {
         let driven = self.is_driven();
-        if !driven && (!self.steering.is_active() || body.is_sleeping()) {
+        if !driven && body.is_sleeping() {
             return;
+        }
+        let parts = self.parts(body);
+        let (push, moves) = match self.water(body, water, parts.unwrap_or_default()) {
+            Some((push, rests)) => (push, !rests),
+            None => match parts {
+                Some(push) => (push, false),
+                None => {
+                    // What the last step set must not go on.
+                    body.reset_forces(false);
+                    body.reset_torques(false);
+                    return;
+                }
+            },
+        };
+        body.reset_forces(false);
+        body.reset_torques(false);
+        body.add_force(push.0, driven || moves);
+        body.add_torque(push.1, driven || moves);
+    }
+
+    /// What thrusters and wheels do this step, if there are any.
+    fn parts(&mut self, body: &RigidBody) -> Option<Push> {
+        let pushed = !self.forces.is_empty() || self.torque != [0.0; 3];
+        if !pushed && !self.steering.is_active() {
+            return None;
         }
         // The forces turn with the ship, so they are put in world terms every step.
         let rotation = *body.rotation();
@@ -135,18 +179,143 @@ impl Ship {
                 torque,
             );
         }
-        body.reset_forces(false);
-        body.reset_torques(false);
-        body.add_force(rotation * force, driven);
-        body.add_torque(rotation * torque, driven);
+        Some((rotation * force, rotation * torque))
     }
 
-    /// Nothing turns or pushes the ship any more: what the last step set must not go on.
-    fn stop_driving(&self, body: &mut RigidBody) {
-        if !self.is_driven() && !self.steering.is_active() {
-            body.reset_forces(false);
-            body.reset_torques(false);
+    /// What acts on the ship this step if it is in the water, or has some aboard: `parts`, and the water. True if it
+    /// is at rest.
+    fn water(&mut self, body: &RigidBody, water: &Water, parts: Push) -> Option<(Push, bool)> {
+        let dt = STEP_SECONDS;
+        let (velocity, spin) = (body.linvel(), body.angvel());
+        let local = vector(self.mass.center);
+        let center = body.position().transform_point(local) + velocity * (AHEAD * dt);
+        let turn = Rotation::from_scaled_axis(spin * (AHEAD * dt)) * *body.rotation();
+        let turn = turn.normalize();
+        let pose = Pose::from_parts(center - turn * local, turn);
+        let gravity = body.gravity_scale();
+        let moving = Moving {
+            center,
+            velocity,
+            spin,
+        };
+        let effect = self
+            .floating
+            .step(&pose, &moving, water, gravity.max(0.0), dt)?;
+        let mut own = Six::ZERO;
+        for i in 0..3 {
+            own.0[i][i] = self.mass.mass;
         }
+        for (j, axis) in [Vector::X, Vector::Y, Vector::Z].into_iter().enumerate() {
+            let c = turn * steering::times(&self.mass.inertia, turn.inverse() * axis);
+            for (i, v) in [c.x, c.y, c.z].into_iter().enumerate() {
+                own.0[3 + i][3 + j] = v;
+            }
+        }
+        // (M + dt D) Δv = dt (F − D v). Solved for, drag can't turn motion around, however hard it is, and light ships
+        // aren't thrown out of the water, since they have to push some of it aside.
+        let weight = Vector::NEG_Y * (self.mass.mass * gravity);
+        let v = six(velocity, spin);
+        let slow = effect.drag.times(v);
+        let push = six(effect.force + parts.0 + weight, effect.torque + parts.1);
+        let gain = [0, 1, 2, 3, 4, 5].map(|i| push[i] - slow[i]);
+        let whole = own.plus(&effect.mass, 1.0).plus(&effect.drag, dt);
+        let speedup = whole.solve(gain)?;
+        // The force that, on the ship's mass alone, speeds it up just so.
+        let acts = own.times(speedup);
+        let force = Vector::new(acts[0], acts[1], acts[2]) - weight;
+        let torque = Vector::new(acts[3], acts[4], acts[5]);
+        let reach = self.floating.reach();
+        let least = |v: [f64; 6]| {
+            let (a, b) = (Vector::new(v[0], v[1], v[2]), Vector::new(v[3], v[4], v[5]));
+            a.length() + reach * b.length() < REST
+        };
+        // How its speed changes is measured: a ship on the ground is pushed down, but stays.
+        let change = [0, 1, 2, 3, 4, 5].map(|i| (v[i] - self.moved[i]) / dt);
+        self.moved = v;
+        let rests = effect.still && least(v) && least(change);
+        Some(((force, torque), rests))
+    }
+}
+
+fn six(a: Vector, b: Vector) -> [f64; 6] {
+    [a.x, a.y, a.z, b.x, b.y, b.z]
+}
+
+/// A ship's blocks, checked and summed up.
+struct Build {
+    full: Vec<IVector>,
+    boxes: Vec<(Pose, SharedShape)>,
+    properties: MassProperties,
+    mass: ShipMass,
+}
+
+impl Build {
+    fn of(blocks: &[ShipBlock]) -> Result<Self, PhysicsError> {
+        if blocks.is_empty() || blocks.len() > MAX_SHIP_BLOCKS {
+            return Err(PhysicsError::Invalid(
+                "a ship has 1 to MAX_SHIP_BLOCKS blocks",
+            ));
+        }
+        let mut seen = HashSet::with_capacity(blocks.len());
+        let mut full = Vec::new();
+        let mut boxes = Vec::new();
+        for block in blocks {
+            if !(block.mass.is_finite() && block.mass > 0.0) {
+                return Err(PhysicsError::Invalid(
+                    "a block's mass must be positive and finite",
+                ));
+            }
+            if !seen.insert(block.pos) {
+                return Err(PhysicsError::Invalid("two blocks share a position"));
+            }
+            match &block.shape {
+                BlockShape::Full => full.push(IVector::new(
+                    i64::from(block.pos[0]),
+                    i64::from(block.pos[1]),
+                    i64::from(block.pos[2]),
+                )),
+                BlockShape::Boxes(list) => {
+                    if list.is_empty() || list.len() > MAX_BLOCK_BOXES {
+                        return Err(PhysicsError::Invalid(
+                            "a block has 1 to MAX_BLOCK_BOXES boxes",
+                        ));
+                    }
+                    for b in list {
+                        if !b.is_valid_within(-1.0, 2.0) {
+                            return Err(PhysicsError::Invalid(
+                                "a block box is empty, not finite or out of range",
+                            ));
+                        }
+                        let h = b.half_extents();
+                        boxes.push((
+                            Pose::from_translation(block.origin() + b.center()),
+                            SharedShape::cuboid(h.x, h.y, h.z),
+                        ));
+                    }
+                }
+                BlockShape::Empty => {}
+            }
+        }
+        if full.is_empty() && boxes.is_empty() {
+            return Err(PhysicsError::Invalid("a ship needs a block that collides"));
+        }
+        let properties = blocks::sum_mass_properties(blocks);
+        let mass = blocks::from_rapier(&properties);
+        let finite = mass.mass.is_finite()
+            && mass.mass > 0.0
+            && mass.center.iter().all(|v| v.is_finite())
+            && mass.inertia.iter().flatten().all(|v| v.is_finite());
+        if !finite {
+            return Err(PhysicsError::Invalid(
+                "the ship's mass properties are not finite",
+            ));
+        }
+        Ok(Self {
+            full,
+            boxes,
+            properties,
+            mass,
+        })
     }
 }
 
@@ -158,6 +327,7 @@ pub struct World {
     terrain_voxels: usize,
     sections: HashMap<SectionPos, Section>,
     ships: BTreeMap<u32, Ship>,
+    water: Water,
 }
 
 impl Default for World {
@@ -229,6 +399,7 @@ impl World {
             terrain_voxels: 0,
             sections: HashMap::new(),
             ships: BTreeMap::new(),
+            water: Water::default(),
         }
     }
 
@@ -291,8 +462,27 @@ impl World {
         Ok(())
     }
 
-    /// Removes terrain section `pos`, if it was set, and wakes ships near it.
+    /// Sets the water of terrain section `pos`: how full of it each block is, in ninths (0 to [`STILL_WATER`]), in the
+    /// order of [`Self::set_section`]; `None` for no water. Wakes ships near the section if it changes.
+    pub fn set_section_water(
+        &mut self,
+        pos: SectionPos,
+        ninths: Option<&[u8; SECTION_BLOCKS]>,
+    ) -> Result<(), PhysicsError> {
+        if ninths.is_some_and(|n| n.iter().any(|&v| v > STILL_WATER)) {
+            return Err(PhysicsError::Invalid("a block has more than 8/9 of water"));
+        }
+        if self.water.set(pos, ninths) {
+            self.wake_ships_near(pos);
+        }
+        Ok(())
+    }
+
+    /// Removes terrain section `pos` and its water, if they were set, and wakes ships near it.
     pub fn clear_section(&mut self, pos: SectionPos) {
+        if self.water.set(pos, None) {
+            self.wake_ships_near(pos);
+        }
         if let Some(section) = self.sections.remove(&pos) {
             self.edit_voxels(pos, &section.full, &[0; SECTION_WORDS]);
             if let Some(handle) = section.partial {
@@ -394,99 +584,75 @@ impl World {
             return Err(PhysicsError::DuplicateShip(id));
         }
         let pose = motion_pose(motion)?;
-        if blocks.is_empty() || blocks.len() > MAX_SHIP_BLOCKS {
-            return Err(PhysicsError::Invalid(
-                "a ship has 1 to MAX_SHIP_BLOCKS blocks",
-            ));
-        }
-        let mut seen = HashSet::with_capacity(blocks.len());
-        let mut full = Vec::new();
-        let mut boxes = Vec::new();
-        for block in blocks {
-            if !(block.mass.is_finite() && block.mass > 0.0) {
-                return Err(PhysicsError::Invalid(
-                    "a block's mass must be positive and finite",
-                ));
-            }
-            if !seen.insert(block.pos) {
-                return Err(PhysicsError::Invalid("two blocks share a position"));
-            }
-            match &block.shape {
-                BlockShape::Full => full.push(IVector::new(
-                    i64::from(block.pos[0]),
-                    i64::from(block.pos[1]),
-                    i64::from(block.pos[2]),
-                )),
-                BlockShape::Boxes(list) => {
-                    if list.is_empty() || list.len() > MAX_BLOCK_BOXES {
-                        return Err(PhysicsError::Invalid(
-                            "a block has 1 to MAX_BLOCK_BOXES boxes",
-                        ));
-                    }
-                    for b in list {
-                        if !b.is_valid_within(-1.0, 2.0) {
-                            return Err(PhysicsError::Invalid(
-                                "a block box is empty, not finite or out of range",
-                            ));
-                        }
-                        let h = b.half_extents();
-                        boxes.push((
-                            Pose::from_translation(block.origin() + b.center()),
-                            SharedShape::cuboid(h.x, h.y, h.z),
-                        ));
-                    }
-                }
-                BlockShape::Empty => {}
-            }
-        }
-        if full.is_empty() && boxes.is_empty() {
-            return Err(PhysicsError::Invalid("a ship needs a block that collides"));
-        }
-        let mass_properties = blocks::sum_mass_properties(blocks);
-        let summed = blocks::from_rapier(&mass_properties);
-        let finite = summed.mass.is_finite()
-            && summed.mass > 0.0
-            && summed.center.iter().all(|v| v.is_finite())
-            && summed.inertia.iter().flatten().all(|v| v.is_finite());
-        if !finite {
-            return Err(PhysicsError::Invalid(
-                "the ship's mass properties are not finite",
-            ));
-        }
-        let body = RigidBodyBuilder::dynamic()
+        let build = Build::of(blocks)?;
+        let handle = self.insert_body(
+            &build,
+            RigidBodyBuilder::dynamic()
+                .pose(pose)
+                .linvel(vector(motion.linvel))
+                .angvel(vector(motion.angvel))
+                .gravity_scale(STANDARD_GRAVITY),
+        );
+        self.ships.insert(
+            id,
+            Ship {
+                body: handle,
+                mass: build.mass,
+                forces: Vec::new(),
+                torque: [0.0; 3],
+                steering: Steering::NONE,
+                held: None,
+                floating: Floating::new(blocks),
+                moved: [0.0; 6],
+            },
+        );
+        Ok(())
+    }
+
+    /// Ship `id` is made of `blocks` from now on. It moves on as it did, and the water aboard stays where it is; what
+    /// its parts do stays as it was set.
+    pub fn rebuild_ship(&mut self, id: u32, blocks: &[ShipBlock]) -> Result<(), PhysicsError> {
+        let build = Build::of(blocks)?;
+        let ship = self.ships.get(&id).ok_or(PhysicsError::UnknownShip(id))?;
+        let old = &self.physics.bodies[ship.body];
+        let pose = *old.position();
+        // The centre of mass is another point of the ship now, which moves differently if the ship turns.
+        let way = pose.rotation * (vector(build.mass.center) - vector(ship.mass.center));
+        let builder = RigidBodyBuilder::dynamic()
             .pose(pose)
-            .linvel(vector(motion.linvel))
-            .angvel(vector(motion.angvel))
-            .additional_mass_properties(mass_properties)
-            .gravity_scale(STANDARD_GRAVITY)
-            .build();
+            .linvel(old.linvel() + old.angvel().cross(way))
+            .angvel(old.angvel())
+            .gravity_scale(old.gravity_scale());
+        self.physics.remove_body(ship.body);
+        let handle = self.insert_body(&build, builder);
+        let ship = self.ships.get_mut(&id).expect("found above");
+        ship.body = handle;
+        ship.mass = build.mass;
+        ship.floating.rebuild(blocks, &pose, &self.water);
+        Ok(())
+    }
+
+    /// Adds a body with `build`'s shape and mass.
+    fn insert_body(&mut self, build: &Build, body: RigidBodyBuilder) -> RigidBodyHandle {
+        let body = body.additional_mass_properties(build.properties).build();
         let handle = self.physics.insert_body(body);
         // The body carries the mass; the colliders only collide.
-        if !full.is_empty() {
-            let voxels = ColliderBuilder::voxels(Vector::ONE, &full)
+        if !build.full.is_empty() {
+            let voxels = ColliderBuilder::voxels(Vector::ONE, &build.full)
                 .density(0.0)
                 .build();
             self.physics.insert_collider(voxels, Some(handle));
         }
-        if !boxes.is_empty() {
-            let compound = ColliderBuilder::compound(boxes).density(0.0).build();
+        if !build.boxes.is_empty() {
+            let compound = ColliderBuilder::compound(build.boxes.clone())
+                .density(0.0)
+                .build();
             self.physics.insert_collider(compound, Some(handle));
         }
         // Rapier would otherwise sum the mass only at the next step, after applying this step's forces.
         let physics = &mut self.physics;
         physics.bodies[handle].recompute_mass_properties_from_colliders(&physics.colliders);
-        self.ships.insert(
-            id,
-            Ship {
-                body: handle,
-                mass: summed,
-                forces: Vec::new(),
-                torque: [0.0; 3],
-                steering: Steering::NONE,
-                held: None,
-            },
-        );
-        Ok(())
+        handle
     }
 
     /// Removes ship `id`.
@@ -554,7 +720,6 @@ impl World {
             .ok_or(PhysicsError::UnknownShip(id))?;
         ship.forces = forces.to_vec();
         ship.torque = torque;
-        ship.stop_driving(&mut self.physics.bodies[ship.body]);
         Ok(())
     }
 
@@ -570,8 +735,82 @@ impl World {
             .get_mut(&id)
             .ok_or(PhysicsError::UnknownShip(id))?;
         ship.steering = *steering;
-        ship.stop_driving(&mut self.physics.bodies[ship.body]);
         Ok(())
+    }
+
+    /// What ship `id` has to work with in the water from now on, until this is set again.
+    pub fn set_ship_fittings(&mut self, id: u32, fittings: &Fittings) -> Result<(), PhysicsError> {
+        if fittings.len() > MAX_SHIP_FITTINGS {
+            return Err(PhysicsError::Invalid("too many fittings on one ship"));
+        }
+        if !fittings.is_valid() {
+            return Err(PhysicsError::Invalid(
+                "fittings must be finite, amounts not negative, and a rudder's normal a unit vector",
+            ));
+        }
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        if ship.floating.fit(fittings) {
+            self.physics.wake_up(ship.body, true);
+        }
+        Ok(())
+    }
+
+    /// Puts `water` (m³, at places in the ship's frame) into the spaces inside ship `id` that are there, instead of
+    /// what they have.
+    pub fn set_ship_water(
+        &mut self,
+        id: u32,
+        water: &[([f64; 3], f64)],
+    ) -> Result<(), PhysicsError> {
+        if !water
+            .iter()
+            .all(|(p, amount)| finite(p) && amount.is_finite() && *amount >= 0.0)
+        {
+            return Err(PhysicsError::Invalid(
+                "water needs a finite place and a finite amount, not negative",
+            ));
+        }
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        ship.floating.fill(water);
+        self.physics.wake_up(ship.body, true);
+        Ok(())
+    }
+
+    /// The water inside ship `id`, for [`Self::set_ship_water`] on a ship of the same blocks.
+    pub fn ship_water(&self, id: u32) -> Option<Vec<([f64; 3], f64)>> {
+        Some(self.ships.get(&id)?.floating.water())
+    }
+
+    /// How ship `id` lies in the water, after the last step it was awake for.
+    pub fn ship_afloat(&self, id: u32) -> Option<Afloat> {
+        Some(self.ships.get(&id)?.floating.afloat())
+    }
+
+    /// The boxes of air inside ship `id`, in its frame. None until it first met water. They stay the same until it is
+    /// rebuilt.
+    pub fn ship_spaces(&self, id: u32) -> Option<Vec<Cuboid>> {
+        let spaces = self.ships.get(&id)?.floating.spaces();
+        Some(
+            spaces
+                .iter()
+                .map(|s| {
+                    let at = |up: f64| [0, 1, 2].map(|i| s.center[i] + up * s.size[i] / 2.0);
+                    Cuboid::new(at(-1.0), at(1.0))
+                })
+                .collect(),
+        )
+    }
+
+    /// How high water stands in each of [`Self::ship_spaces`] above the middle of the space, along the world's
+    /// vertical: −∞ if it is dry, ∞ if it is full.
+    pub fn ship_levels(&self, id: u32) -> Option<Vec<f64>> {
+        Some(self.ships.get(&id)?.floating.levels().collect())
     }
 
     /// Advances `steps` steps of [`STEP_SECONDS`] each.
@@ -581,7 +820,7 @@ impl World {
         }
         for _ in 0..steps {
             for ship in self.ships.values_mut() {
-                ship.drive(&mut self.physics.bodies[ship.body]);
+                ship.drive(&mut self.physics.bodies[ship.body], &self.water);
             }
             self.physics.step();
         }
