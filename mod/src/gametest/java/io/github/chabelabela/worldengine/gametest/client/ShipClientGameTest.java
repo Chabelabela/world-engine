@@ -31,7 +31,9 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * the test checks that the client gets a copy that matches the server's, that the ship is drawn where the structure
  * was (screenshots, counting gold pixels), that an edit in its plot reaches the client, that its plot is not drawn as
  * terrain, and that a ship comes back, lit, to a player who returns. A second ship is dropped beside the first to fall
- * and tip over onto it. At the end the world is saved, closed and opened again, and both ships must be where they were.
+ * and tip over onto it. A third, with a torch and stained glass before a pool, must look as its blocks did, by day, by
+ * night and in fog. At the end the world is saved, closed and opened again, and the first two ships must be where they
+ * were.
  * The screenshots are also for a person to look at (CI uploads them).
  * Runs with {@code ./gradlew runClientGameTest}; it needs a display (CI uses a virtual one).
  */
@@ -159,6 +161,9 @@ public class ShipClientGameTest implements FabricClientGameTest {
                 throw new AssertionError("the ship should be drawn again, lit: " + back + " gold pixels, " + before
                         + " before");
             }
+            expectDrawnLikeTheBlocks(context, server);
+            server.runCommand(view);
+            context.waitTicks(10);
             goldBefore = before;
             saved = server.computeOnServer(ShipClientGameTest::positions);
             save = singleplayer.getWorldSave();
@@ -187,6 +192,100 @@ public class ShipClientGameTest implements FabricClientGameTest {
                         + goldBefore + " before");
             }
         }
+    }
+
+    /**
+     * A raft with a torch and blue stained glass, on stone before a pool, looks the same as a ship as it did as blocks:
+     * the water shows through the glass, the torch lights the deck at night, also beside the 16x16x16 sections that
+     * hold the ship's blocks (the core is at their corner), and fog hides the ship by how far it is.
+     */
+    private static void expectDrawnLikeTheBlocks(ClientGameTestContext context, TestServerContext server) {
+        int x = 40;
+        int z = 40;
+        server.runCommand("gamerule log_admin_commands false"); // it would cover the view
+        server.runCommand(String.format(Locale.ROOT, "tp @a %.1f 200 %.1f 0 35", x + 0.5, z - 6.5));
+        server.waitFor(s -> s.overworld().isLoaded(new BlockPos(x - 9, 0, z - 9))
+                && s.overworld().isLoaded(new BlockPos(x + 9, 0, z + 9))
+                && s.overworld().isLoaded(new BlockPos(x - 9, 0, z + 9))
+                && s.overworld().isLoaded(new BlockPos(x + 9, 0, z - 9)), TIMEOUT);
+        int ground = server.computeOnServer(s -> s.overworld().getHeight(Heightmap.Types.MOTION_BLOCKING, x, z));
+        int y = ground + 1; // the deck
+        fill(server, x - 9, y, z - 9, x + 9, y + 12, z + 9, "air");
+        fill(server, x - 9, ground - 1, z - 9, x + 9, ground, z + 9, "stone");
+        fill(server, x - 7, ground, z + 3, x + 7, ground, z + 8, "water");
+        fill(server, x - 4, y, z - 2, x + 4, y, z + 1, "oak_planks");
+        fill(server, x - 1, y + 1, z + 1, x, y + 2, z + 1, "blue_stained_glass");
+        fill(server, x - 2, y + 1, z - 1, x - 2, y + 1, z - 1, "torch");
+        server.runCommand(String.format(Locale.ROOT, "setblock %d %d %d worldengine:ship_core", x, y + 1, z - 1));
+        server.runCommand(String.format(Locale.ROOT, "tp @a %.1f %.1f %.1f 0 35", x + 0.5, y + 4.5, z - 6.5));
+        context.waitTicks(60);
+        Path blocksByDay = context.takeScreenshot("worldengine-ship-7a-blocks-by-day");
+        server.runCommand("time set 18000");
+        context.waitTicks(40);
+        Path blocksByNight = context.takeScreenshot("worldengine-ship-7b-blocks-by-night");
+
+        server.runCommand(String.format(Locale.ROOT, "worldengine ship assemble %d %d %d", x, y + 1, z - 1));
+        int id = server.computeOnServer(s -> newest(s).id());
+        expectInSync(context, server, id, "the raft");
+        context.waitTicks(40);
+        Path shipByNight = context.takeScreenshot("worldengine-ship-7c-ship-by-night");
+        for (int px : new int[] {260, 330, 560}) {
+            expectSameColour(blocksByNight, shipByNight, px, 300, "the deck by torchlight");
+        }
+        server.runCommand("time set 6000");
+        context.waitTicks(40);
+        Path shipByDay = context.takeScreenshot("worldengine-ship-7d-ship-by-day");
+        expectSameColour(blocksByDay, shipByDay, 445, 195, "the pool through the glass");
+        expectSameColour(blocksByDay, shipByDay, 330, 300, "the deck");
+
+        server.runCommand("effect give @a minecraft:blindness infinite 0 true");
+        context.waitTicks(60);
+        Path fog = context.takeScreenshot("worldengine-ship-7e-ship-in-fog");
+        double[] core = colourAt(fog, 427, 262);
+        if (core[0] > 25 || core[1] > 25 || core[2] > 25) {
+            throw new AssertionError("fog should hide the ship: " + Arrays.toString(core));
+        }
+        server.runCommand("effect clear @a");
+        server.runCommand("worldengine ship remove " + id);
+        context.waitTicks(40);
+    }
+
+    private static void fill(TestServerContext server, int x0, int y0, int z0, int x1, int y1, int z1, String block) {
+        server.runCommand(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:%s", x0, y0, z0, x1, y1, z1,
+                block));
+    }
+
+    private static void expectSameColour(Path blocks, Path ship, int x, int y, String what) {
+        double[] was = colourAt(blocks, x, y);
+        double[] is = colourAt(ship, x, y);
+        for (int c = 0; c < 3; c++) {
+            if (Math.abs(was[c] - is[c]) > 10) {
+                throw new AssertionError(what + " at (" + x + ", " + y + ") was " + Arrays.toString(was)
+                        + " as blocks and is " + Arrays.toString(is) + " as a ship");
+            }
+        }
+    }
+
+    /** The mean colour (red, green, blue; 0 to 255) around a pixel of a screenshot, given as if it were 854x480. */
+    private static double[] colourAt(Path screenshot, int x, int y) {
+        BufferedImage image;
+        try {
+            image = ImageIO.read(screenshot.toFile());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        int cx = x * image.getWidth() / 854;
+        int cy = y * image.getHeight() / 480;
+        double[] sum = new double[3];
+        for (int py = cy - 4; py <= cy + 4; py++) {
+            for (int px = cx - 8; px <= cx + 8; px++) {
+                int rgb = image.getRGB(px, py);
+                sum[0] += (rgb >> 16 & 0xFF) / 153.0;
+                sum[1] += (rgb >> 8 & 0xFF) / 153.0;
+                sum[2] += (rgb & 0xFF) / 153.0;
+            }
+        }
+        return sum;
     }
 
     /** Where each ship is, by id. */

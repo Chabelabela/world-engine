@@ -11,7 +11,9 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -100,7 +102,9 @@ final class ShipMesher {
             keys.addAll(in.sections.keySet());
         } else {
             keys.addAll(in.dirty);
-            for (long key : in.sections.keySet()) {
+            Set<Long> lit = new HashSet<>(light.sections());
+            lit.addAll(in.previousLight.sections());
+            for (long key : lit) {
                 if (!light.sameIn(in.previousLight, key)) {
                     addWithNeighbours(keys, key);
                 }

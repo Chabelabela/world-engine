@@ -4449,7 +4449,7 @@ git push
      The chat says "Ship 1 assembled: … blocks". The raft stays in view, falls, tips over its heavy side and comes to rest on the ground, moving smoothly. `/worldengine ship list` shows it "at rest", and `/worldengine ship info 1` shows its mass and about 9.8 m/s².
   3. **It looks right:**
      - the torch lights the planks around it;
-     - the glass, and stained glass or ice if you add some, show what is behind them, including water;
+     - the glass, and stained glass if you add some, show what is behind them, including water (ice stays behind: it is natural ground);
      - the chest is drawn;
      - at night (`/time set night`) the ship darkens with the world, within half a second;
      - with Smooth Lighting switched off and on again, the ship is redrawn with it.
@@ -4475,6 +4475,8 @@ git push
 - **Poses aren't extrapolated:** a ship is drawn one to two ticks behind the server.
 - **Only clients with World Engine see ships.**
 - **Each client keeps a copy of every ship within its view distance,** and meshes it. Large or many ships cost memory and meshing time (measured in M2e).
+- **Without Improved Transparency, a ship's stained glass is drawn after the world's water, or before it if the water's surface is between the camera and the middle of the ship.** So a ship half under water can hide some water behind its glass, or some glass behind the water. The world's own stained glass hides a ship's stained glass behind it.
+- **A ship's torches don't light the world around it.**
 - **Shaders (Iris)** are untested (ROADMAP §6: best effort).
 - **The terrain around every ship ticks,** and the chunks next to it are loaded, wherever the ship is. Many ships spread out cost memory and ticking (measured in M2e).
 

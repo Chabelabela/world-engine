@@ -5,19 +5,23 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * A ship's own light, worked out in its frame (ADR 0001's E3 renderer): the ship is drawn somewhere other than where
- * its blocks are, so the world's light engine can't light it. Light is kept for the ship's non-empty 16x16x16 sections
- * only; everywhere else around them is "outside", where the sky light is {@code skyMax} (the world's sky light at the
- * ship) and the block light {@code outsideBlock} (the world's block light there).
+ * its blocks are, so the world's light engine can't light it. Light is kept for the ship's non-empty 16x16x16
+ * sections, and the block light also for the sections around them that the ship's own light reaches; everywhere else is
+ * "outside", where the sky light is {@code skyMax} (the world's sky light at the ship) and the block light
+ * {@code outsideBlock} (the world's block light there).
  * <ul>
  *   <li>Sky light comes down each column from outside above, through blocks that let it pass, and in through every
  *       face that borders outside, losing at least 1 per block it spreads, like vanilla's.</li>
- *   <li>Block light spreads from the ship's lamps and torches, and from outside at {@code outsideBlock}.</li>
+ *   <li>Block light spreads from the ship's lamps and torches, also through the air around the ship, and from
+ *       outside at {@code outsideBlock}.</li>
  * </ul>
  * "Down" is the ship's own down, which is wrong on a tilted ship: it is relit when the light outside changes, not
  * when it turns. Pure: callable off the render thread.
@@ -96,8 +100,8 @@ public final class ShipLight {
                 }
             }
         }
-        flood(sections, sky, skyQueue);
-        flood(sections, block, blockQueue);
+        flood(sections, sky, skyMax, skyQueue);
+        flood(sections, block, outsideBlock, blockQueue);
     }
 
     /** Sky light straight down each column, at full strength through blocks that let it pass. */
@@ -143,7 +147,12 @@ public final class ShipLight {
         return Math.max(1, cell & 15);
     }
 
-    private static void flood(Map<Long, short[]> sections, Long2ObjectMap<byte[]> light, LongArrayFIFOQueue queue) {
+    /**
+     * Spreads the queued cells' light. A section without blocks is air, at {@code outside}: it gets light of its own
+     * once something brighter reaches it (which sky light, never brighter than outside, doesn't).
+     */
+    private static void flood(Map<Long, short[]> sections, Long2ObjectMap<byte[]> light, int outside,
+            LongArrayFIFOQueue queue) {
         while (!queue.isEmpty()) {
             long pos = queue.dequeueLong();
             int x = ShipCells.x(pos);
@@ -159,11 +168,16 @@ public final class ShipLight {
                 int nz = z + (face == 4 ? -1 : face == 5 ? 1 : 0);
                 long key = ShipCells.sectionOf(nx, ny, nz);
                 short[] cells = sections.get(key);
-                if (cells == null) {
-                    continue; // outside: a fixed source, never lit from in here
+                if (cells == null && !light.containsKey(key)) {
+                    if (level - 1 <= outside) {
+                        continue;
+                    }
+                    byte[] values = new byte[ShipCells.SECTION_BLOCKS];
+                    Arrays.fill(values, (byte) outside);
+                    light.put(key, values);
                 }
                 int i = ShipCells.indexIn(nx, ny, nz);
-                raise(light, key, i, level - cost(cells[i]), ShipCells.pack(nx, ny, nz), queue);
+                raise(light, key, i, level - (cells == null ? 1 : cost(cells[i])), ShipCells.pack(nx, ny, nz), queue);
             }
         }
     }
@@ -180,10 +194,15 @@ public final class ShipLight {
         return values == null ? outsideBlock : values[ShipCells.indexIn(x, y, z)];
     }
 
+    /** The sections light is kept for: the ship's, and those around it that its lamps and torches light. */
+    public Set<Long> sections() {
+        return block.keySet();
+    }
+
     /** True if section {@code key} is lit the same as in {@code other}. */
     public boolean sameIn(ShipLight other, long key) {
-        return other != null && java.util.Arrays.equals(sky.get(key), other.sky.get(key))
-                && java.util.Arrays.equals(block.get(key), other.block.get(key));
+        return other != null && Arrays.equals(sky.get(key), other.sky.get(key))
+                && Arrays.equals(block.get(key), other.block.get(key));
     }
 
     public int skyMax() {

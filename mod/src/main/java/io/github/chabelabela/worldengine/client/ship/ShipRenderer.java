@@ -15,6 +15,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.SubmitRenderPhases;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -30,6 +31,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
@@ -39,13 +41,13 @@ import org.joml.Quaterniond;
 import org.joml.Quaternionf;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 
 /**
  * Draws the client's ships (ADR 0001's E3 renderer, made a feature renderer): each frame, every ship with meshes is
  * placed at its interpolated pose, its sections outside the view are dropped, and it is submitted to vanilla's solid
- * phase (solid and cutout layers) and, if it has translucent blocks, to its translucent phase, where vanilla orders it
- * among other translucent things by distance (or draws it with order-independent transparency). Its block entities
- * are submitted through their own renderers, at the ship's pose and in the ship's light.
+ * phase (solid and cutout layers) and, if it has translucent blocks, to a translucent phase ({@link #collect}). Its
+ * block entities are submitted through their own renderers, at the ship's pose and in the ship's light.
  *
  * <p>Sections are drawn with vanilla's moving-block pipelines from their own GPU buffers ({@link ShipSectionMesh});
  * only a model-view transform per section is written each frame. Translucent sections are sorted again, nearest
@@ -84,12 +86,25 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
         LevelRenderEvents.COLLECT_SUBMITS.register(ShipRenderer::collect);
     }
 
-    /** Submits every ship in view, and its block entities. */
+    /**
+     * Submits every ship in view, and its block entities. Translucent blocks hide the translucent things behind them
+     * that are drawn later, so where a ship's are drawn matters:
+     * <ul>
+     *   <li>after the world's water, farthest ship first, so that the water is seen through them;</li>
+     *   <li>but before it if the water's surface is between the camera and the ship, so that they are seen through
+     *       the water;</li>
+     *   <li>and with Improved Transparency, whose order doesn't matter, among the world's other translucent things.
+     *       </li>
+     * </ul>
+     */
     private static void collect(LevelRenderContext context) {
         CameraRenderState camera = context.levelState().cameraRenderState;
         float partialTick = context.levelState().worldPartialTicks;
         Vec3 cam = camera.pos;
         SubmitNodeCollector collector = context.submitNodeCollector();
+        boolean oit = Minecraft.getInstance().gameRenderer.useImprovedTransparency();
+        boolean cameraInWater = inWater(cam.x, cam.y, cam.z);
+        List<Submit> afterWater = new ArrayList<>();
         for (ClientShip ship : ClientShips.all()) {
             PoseTrack.Pose pose = ship.track.at(partialTick);
             if (pose == null || ship.meshes().isEmpty() && ship.blockEntities().isEmpty()) {
@@ -118,15 +133,30 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
                 collector.submitCustom(SubmitRenderPhases.SOLID, new Submit(matrix, camLocal, visible, false, 0));
                 if (translucent) {
                     double[] box = ship.worldBox(pose);
-                    double dx = (box[0] + box[3]) / 2 - cam.x;
-                    double dy = (box[1] + box[4]) / 2 - cam.y;
-                    double dz = (box[2] + box[5]) / 2 - cam.z;
-                    collector.submitCustom(SubmitRenderPhases.TRANSLUCENT_BLOCKS_AND_ITEMS,
-                            new Submit(matrix, camLocal, visible, true, (float) (dx * dx + dy * dy + dz * dz)));
+                    double x = (box[0] + box[3]) / 2;
+                    double y = (box[1] + box[4]) / 2;
+                    double z = (box[2] + box[5]) / 2;
+                    Submit submit = new Submit(matrix, camLocal, visible, true,
+                            (float) cam.distanceToSqr(x, y, z));
+                    if (oit || inWater(x, y, z) != cameraInWater) {
+                        collector.submitCustom(SubmitRenderPhases.TRANSLUCENT_BLOCKS_AND_ITEMS, submit);
+                    } else {
+                        afterWater.add(submit);
+                    }
                 }
             }
             submitBlockEntities(ship, pose, rotation, matrix, local, camera, partialTick, collector);
         }
+        afterWater.sort(Comparator.comparingDouble(Submit::distanceToCameraSq).reversed());
+        for (Submit submit : afterWater) {
+            collector.submitCustom(SubmitRenderPhases.AFTER_TERRAIN, submit);
+        }
+    }
+
+    /** Whether the client's world has water at (x, y, z). */
+    private static boolean inWater(double x, double y, double z) {
+        ClientLevel level = Minecraft.getInstance().level;
+        return level != null && level.getFluidState(BlockPos.containing(x, y, z)).is(FluidTags.WATER);
     }
 
     private static void submitBlockEntities(ClientShip ship, PoseTrack.Pose pose, Quaterniond rotation,
@@ -192,6 +222,9 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
         boolean oit = Minecraft.getInstance().gameRenderer.useImprovedTransparency();
         List<Draw> draws = new ArrayList<>();
         for (Submit submit : submits) {
+            // The shader takes a vertex's distance in the fog from its position with the model offset, before the
+            // matrix: so positions are from the camera, along the ship's axes, and the matrix only turns them.
+            Matrix4f turn = new Matrix4f(view).mul(new Matrix4f(submit.pose).setTranslation(0, 0, 0));
             List<ShipSectionMesh> sections = submit.sections;
             if (submit.translucent) {
                 sections = new ArrayList<>(sections);
@@ -213,8 +246,9 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
                         continue;
                     }
                     PreparedRenderType base = prepared.computeIfAbsent(layer, l -> renderType(l).prepare());
-                    GpuBufferSlice transform = RenderSystem.getDynamicUniforms().writeTransform(
-                            new Matrix4f(view).mul(submit.pose).translate(mesh.ox, mesh.oy, mesh.oz));
+                    GpuBufferSlice transform = RenderSystem.getDynamicUniforms().writeTransform(turn,
+                            new Vector4f(1, 1, 1, 1), new Vector3f(mesh.ox - submit.camera.x,
+                                    mesh.oy - submit.camera.y, mesh.oz - submit.camera.z), new Matrix4f());
                     draws.add(new Draw(new PreparedRenderType(base.name(), base.pipeline(), base.oitPipelineSet(),
                             transform, base.scissorState(), base.textures()), mesh, layer));
                     RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(mesh.indexCount(layer));

@@ -1,6 +1,8 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import java.util.HashMap;
@@ -90,5 +92,55 @@ class ShipLightTest {
         // The air cell next to the lamp is in the next section west: the lamp's light reaches it.
         assertEquals(14, light.block(-1, 0, 0));
         assertEquals(0, light.block(-2, 0, 0)); // stone
+    }
+
+    /** A one-block-thick stone floor, y = -1, x and z from -4 to 3: the sections above it hold no blocks. */
+    private static Map<Long, short[]> floorWithLampAt(int lampX, int lampZ) {
+        Map<Long, short[]> sections = new HashMap<>();
+        for (int x = -4; x <= 3; x++) {
+            for (int z = -4; z <= 3; z++) {
+                set(sections, x, -1, z, STONE);
+            }
+        }
+        set(sections, lampX, 0, lampZ, LAMP);
+        return sections;
+    }
+
+    private static void set(Map<Long, short[]> sections, int x, int y, int z, short cell) {
+        sections.computeIfAbsent(ShipCells.sectionOf(x, y, z), key -> {
+            short[] cells = new short[ShipCells.SECTION_BLOCKS];
+            java.util.Arrays.fill(cells, AIR);
+            return cells;
+        })[ShipCells.indexIn(x, y, z)] = cell;
+    }
+
+    @Test
+    void lampsLightTheAirInSectionsWithoutBlocks() {
+        ShipLight light = ShipLight.compute(floorWithLampAt(0, 0), 15, 0);
+        assertEquals(14, light.block(1, 0, 0)); // the lamp's own section
+        assertEquals(14, light.block(-1, 0, 0)); // over the floor, in sections that hold no blocks
+        assertEquals(13, light.block(-1, 0, -1));
+        assertEquals(1, light.block(-14, 0, 0));
+        assertEquals(0, light.block(-15, 0, 0));
+        assertEquals(15, light.sky(-1, 0, 0));
+    }
+
+    @Test
+    void lampsDimmerThanTheWorldLeaveOutsideAsItIs() {
+        ShipLight light = ShipLight.compute(floorWithLampAt(0, 0), 15, 13);
+        assertEquals(14, light.block(-1, 0, 0));
+        assertEquals(13, light.block(-2, 0, 0));
+        assertEquals(13, light.block(-9, 0, 0));
+    }
+
+    @Test
+    void aMovedLampChangesTheLightOfSectionsWithoutBlocks() {
+        long empty = ShipCells.pack(-1, 0, -1);
+        ShipLight near = ShipLight.compute(floorWithLampAt(0, 0), 15, 0);
+        ShipLight far = ShipLight.compute(floorWithLampAt(3, 3), 15, 0);
+        ShipLight same = ShipLight.compute(floorWithLampAt(0, 0), 15, 0);
+        assertTrue(near.sections().contains(empty));
+        assertFalse(near.sameIn(far, empty));
+        assertTrue(near.sameIn(same, empty));
     }
 }
