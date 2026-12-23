@@ -17,6 +17,8 @@ public record PilotKeys(int bits) {
     public static final int CUT = 1 << 8;
     /** Pressed: assist goes on or off. */
     public static final int ASSIST = 1 << 9;
+    /** Pressed: the pilot gets up. */
+    public static final int GET_UP = 1 << 10;
     /** The keys that are held rather than pressed. */
     public static final int HELD = CUT - 1;
 

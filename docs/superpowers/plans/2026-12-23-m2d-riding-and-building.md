@@ -81,7 +81,7 @@ In a new world with World Type **World Engine**, in creative mode:
 **For later phases**
 
 - **A ship cut in two stays one body** until M5, and explosions don't damage ships until then.
-- **Ships and those aboard don't cross planets' seams** until M2e.
+- **Ships and those aboard don't cross planets' seams** until M2e (since then they do).
 - **No liquids can be poured aboard,** and any that get there run off (M2f looks at water in ships).
 - **Beds, respawn anchors, item frames, paintings and cushions** can't be used or put up aboard; the game says so.
 

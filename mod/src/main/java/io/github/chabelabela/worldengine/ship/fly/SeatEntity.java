@@ -31,8 +31,10 @@ public final class SeatEntity extends Entity {
     private static final EntityDataAccessor<BlockPos> SEAT = SynchedEntityData.defineId(SeatEntity.class,
             EntityDataSerializers.BLOCK_POS);
 
-    /** What the pilot does, on the server. */
-    private int keys;
+    /** The keys the pilot holds, on the server. */
+    private int held;
+    /** What they did since that was last taken: however short a tap was, it counts. */
+    private int tapped;
 
     public SeatEntity(EntityType<? extends SeatEntity> type, Level level) {
         super(type, level);
@@ -92,15 +94,23 @@ public final class SeatEntity extends Entity {
 
     // ------------------------------------------------------------------------------------------------ the pilot
 
-    /** The pilot's keys are {@code now}: what is held replaces what was, and what was pressed waits to be done. */
+    /**
+     * The pilot's keys are {@code now}: what is held replaces what was, and what was pressed waits to be done. Several
+     * of these may come between two ticks, as the network and the server's ticks are uneven.
+     */
     public void press(PilotKeys now) {
-        keys = keys & ~PilotKeys.HELD | now.bits();
+        held = now.bits() & PilotKeys.HELD;
+        // Pressed twice, assist is as it was.
+        tapped = (tapped | now.bits()) & ~PilotKeys.ASSIST | (tapped ^ now.bits()) & PilotKeys.ASSIST;
+        if ((now.bits() & PilotKeys.GET_UP) != 0) {
+            ejectPassengers();
+        }
     }
 
-    /** What the pilot does; what they pressed counts once. */
+    /** What the pilot does; what they tapped or pressed counts once. */
     PilotKeys takeKeys() {
-        PilotKeys taken = new PilotKeys(keys);
-        keys &= PilotKeys.HELD;
+        PilotKeys taken = new PilotKeys(held | tapped);
+        tapped = 0;
         return taken;
     }
 
@@ -158,7 +168,8 @@ public final class SeatEntity extends Entity {
     @Override
     protected void removePassenger(Entity passenger) {
         super.removePassenger(passenger);
-        keys = 0;
+        held = 0;
+        tapped = 0;
         ShipRides.takeOff(passenger);
     }
 

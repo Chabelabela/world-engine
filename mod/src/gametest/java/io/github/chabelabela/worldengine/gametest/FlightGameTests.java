@@ -186,6 +186,30 @@ public class FlightGameTests {
         helper.succeed();
     }
 
+    /** Over a bad connection, a key may be pressed and let go again before the server's next tick. */
+    @GameTest
+    public void aTapCountsHoweverShort(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            rocket(deck);
+            ServerPlayer player = aboard(deck, 1.5, 0, -1.5);
+            SeatEntity seat = sit(deck, player);
+            seat.press(new PilotKeys(PilotKeys.MORE_THROTTLE));
+            seat.press(PilotKeys.NONE);
+            deck.tick(5);
+            helper.assertTrue(Math.abs(deck.ship.throttle() - 0.05) < 1.0E-6, "a little: " + deck.ship.throttle());
+            seat.press(new PilotKeys(PilotKeys.ASSIST));
+            seat.press(new PilotKeys(PilotKeys.ASSIST));
+            deck.tick(1);
+            helper.assertTrue(deck.ship.assist(), "off and on again");
+            seat.press(new PilotKeys(PilotKeys.GET_UP));
+            seat.press(PilotKeys.NONE);
+            helper.assertTrue(!player.isPassenger(), "gets up");
+            deck.near(deck.place(player), new Vec3(1.5, 0, -1.5), 0.01, "beside the seat");
+            leave(player);
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void wheelsHoldAThrusterOffTheMiddle(GameTestHelper helper) {
         try (Deck deck = new Deck(helper)) {

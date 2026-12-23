@@ -48,6 +48,8 @@ public final class PilotSeat {
     /** The seat the server was last told the keys for, and which they were. */
     private static SeatEntity told;
     private static int sent;
+    /** Whether the key to get up was down a tick ago. */
+    private static boolean gettingUp;
     /** The way the camera outside the ship is turned, in radians about the world's up, as of {@code headingAt}. */
     private static double heading;
     private static long headingAt;
@@ -96,6 +98,12 @@ public final class PilotSeat {
         while (assist.consumeClick()) {
             pressed ^= PilotKeys.ASSIST;
         }
+        boolean getUp = player != null && player.input.keyPresses.shift();
+        if (getUp && !gettingUp) {
+            // Vanilla's server only looks whether it is down when it ticks, and misses a tap in between.
+            pressed |= PilotKeys.GET_UP;
+        }
+        gettingUp = getUp;
         if (now != told) {
             told = now;
             sent = 0;
