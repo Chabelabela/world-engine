@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -198,6 +199,31 @@ public final class ShipSync {
             trackNext = false;
             track();
         }
+    }
+
+    /**
+     * {@code ship} crosses a seam by {@code jump}: everyone who sees it is told at once, before anything that comes of
+     * it. Who sees it is checked again next tick.
+     */
+    public void jump(ShipRecord ship, SeamJump jump) {
+        trackNext = true;
+        Watched w = watched.get(ship.id());
+        if (w == null) {
+            return;
+        }
+        w.sent = jump.move(w.sent);
+        for (UUID viewer : w.viewers) {
+            Viewer v = known.get(viewer);
+            if (v != null) {
+                v.send(new ShipPayloads.Jump(ship.id(), jump));
+            }
+        }
+    }
+
+    /** Whether {@code viewer} has been sent ship {@code id}, and not told to forget it. */
+    public boolean sees(UUID viewer, int id) {
+        Watched w = watched.get(id);
+        return w != null && w.viewers.contains(viewer);
     }
 
     /** Ship {@code id} is gone: everyone who saw it forgets it. */

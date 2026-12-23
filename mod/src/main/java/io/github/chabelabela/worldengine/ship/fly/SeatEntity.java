@@ -117,6 +117,24 @@ public final class SeatEntity extends Entity {
         setPos(ship.frame().toWorld(place));
     }
 
+    /** The server puts it where its own ship is by now; a client's ship is still on its way there. */
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> data) {
+        super.onSyncedDataUpdated(data);
+        if (SEAT.equals(data) && level().isClientSide()) {
+            stay();
+            setOldPosAndRot();
+        }
+    }
+
+    @Override
+    protected void addPassenger(Entity passenger) {
+        super.addPassenger(passenger);
+        if (level().isClientSide()) {
+            positionRider(passenger); // aboard at once, not only from the next tick on
+        }
+    }
+
     /** The middle of the seat's cushion, in the ship. */
     private Vec3 place(RideShip ship) {
         BlockPos pos = seat();

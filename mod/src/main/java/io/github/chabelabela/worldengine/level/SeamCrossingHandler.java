@@ -45,7 +45,7 @@ import net.minecraft.world.phys.Vec3;
  *   <li>Players near a seam get the far side pre-loaded, so the destination is generated before they arrive.
  * </ul>
  *
- * <p>Passengers ride along with their vehicle. Server thread only.
+ * <p>Passengers ride along with their vehicle, and whoever is aboard a ship with the ship. Server thread only.
  */
 public final class SeamCrossingHandler {
     /** Ticks after a crossing during which an entity isn't checked again. */
@@ -57,11 +57,14 @@ public final class SeamCrossingHandler {
     public static final int EDGE_MARGIN = 16;
     /** Chunk radius of the pre-loaded area around the far side. */
     public static final int PRELOAD_RADIUS = 2;
+    /** At most this many chunks each way are pre-loaded to be seen, however far players see. */
+    private static final int MAX_VIEW = 12;
     /** Pre-load tickets are refreshed this often, and expire after {@link #PRELOAD_TICKS} without a refresh. */
-    static final int PRELOAD_REFRESH_TICKS = 20;
+    public static final int PRELOAD_REFRESH_TICKS = 20;
     static final long PRELOAD_TICKS = 100;
 
     private static TicketType preloadTicket;
+    private static TicketType viewTicket;
     private static final Map<UUID, double[]> LAST_POSITION = new HashMap<>();
     private static final Map<UUID, Long> COOLDOWN_UNTIL = new HashMap<>();
 
@@ -72,12 +75,28 @@ public final class SeamCrossingHandler {
     public static void register() {
         preloadTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("seam_preload"),
                 new TicketType(PRELOAD_TICKS, TicketType.FLAG_LOADING | TicketType.FLAG_SIMULATION));
+        viewTicket = Registry.register(BuiltInRegistries.TICKET_TYPE, WorldEngineMod.id("seam_view"),
+                new TicketType(PRELOAD_TICKS, TicketType.FLAG_LOADING));
         ServerTickEvents.END_SERVER_TICK.register(SeamCrossingHandler::onEndTick);
         // Tick counts and positions are per server run; they must not survive a singleplayer stop and start.
         ServerLifecycleEvents.SERVER_STARTING.register(server -> {
             LAST_POSITION.clear();
             COOLDOWN_UNTIL.clear();
         });
+    }
+
+    /**
+     * Gets the chunks around {x, z}, where something will land across a seam, ready: {@code radius} chunks each way,
+     * and if a player will see them, all they will see. Lasts {@link #PRELOAD_TICKS}.
+     */
+    public static void preload(ServerLevel level, double[] target, int radius, boolean seen) {
+        ChunkPos pos = new ChunkPos(Mth.floor(target[0]) >> 4, Mth.floor(target[1]) >> 4);
+        level.getChunkSource().addTicketWithRadius(preloadTicket, pos, radius);
+        if (seen) {
+            // A chunk is sent once its neighbours are there, and players are sent one more than they see.
+            level.getChunkSource().addTicketWithRadius(viewTicket, pos,
+                    Math.min(MAX_VIEW, level.getServer().getPlayerList().getViewDistance()) + 2);
+        }
     }
 
     private static void onEndTick(MinecraftServer server) {
@@ -135,15 +154,14 @@ public final class SeamCrossingHandler {
         double z = entity.getZ();
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
-        if (entity instanceof ServerPlayer && now % PRELOAD_REFRESH_TICKS == 0) {
-            for (double[] target : bands.preloadTargets(x, z)) {
-                level.getChunkSource().addTicketWithRadius(preloadTicket,
-                        new ChunkPos(Mth.floor(target[0]) >> 4, Mth.floor(target[1]) >> 4), PRELOAD_RADIUS);
-            }
-        }
         if (Riding.ship(entity) != 0) {
-            LAST_POSITION.remove(id); // it stays with its ship, which doesn't cross yet (M2e)
+            LAST_POSITION.remove(id); // it crosses with its ship (ShipHost)
             return null;
+        }
+        if (entity instanceof ServerPlayer && now % PRELOAD_REFRESH_TICKS == 0) {
+            for (double[] target : bands.preloadTargets(x, z, 0, 0)) {
+                preload(level, target, PRELOAD_RADIUS, true);
+            }
         }
         PlanetHit hit = Planets.at(bx, bz);
         if (hit != null) {

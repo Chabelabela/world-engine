@@ -46,25 +46,32 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
      * so the ship turns evenly about the vertical; the deck's top is y = 2 in its frame, the core's.
      */
     void buildShip() {
+        buildShip(X, Y, Z, () -> {
+        });
+    }
+
+    /** As {@link #buildShip()}, its deck's middle at (x, y, z), with what {@code furnish} puts on it. */
+    void buildShip(int x, int y, int z, Runnable furnish) {
         command("gamemode spectator @a");
         command("gamerule log_admin_commands false");
         command("weather clear");
         command("time set 6000");
-        command("tp @a %d %d %d", X, Y + 5, Z);
-        server.waitFor(s -> s.overworld().isLoaded(new BlockPos(X - 8, 0, Z - 8))
-                && s.overworld().isLoaded(new BlockPos(X + 8, 0, Z + 8))
-                && s.overworld().isLoaded(new BlockPos(X - 8, 0, Z + 8))
-                && s.overworld().isLoaded(new BlockPos(X + 8, 0, Z - 8)), TIMEOUT);
-        command("fill %d %d %d %d %d %d minecraft:oak_planks", X - 5, Y - 1, Z - 5, X + 5, Y - 1, Z + 5);
-        command("fill %d %d %d %d %d %d minecraft:gold_block", X + 5, Y, Z - 5, X + 5, Y + 2, Z + 5);
-        command("fill %d %d %d %d %d %d minecraft:gold_block", X - 5, Y, Z - 5, X - 5, Y + 2, Z + 5);
-        command("setblock %d %d %d worldengine:ship_core", X, Y - 2, Z);
+        command("tp @a %d %d %d", x, y + 5, z);
+        server.waitFor(s -> s.overworld().isLoaded(new BlockPos(x - 8, 0, z - 8))
+                && s.overworld().isLoaded(new BlockPos(x + 8, 0, z + 8))
+                && s.overworld().isLoaded(new BlockPos(x - 8, 0, z + 8))
+                && s.overworld().isLoaded(new BlockPos(x + 8, 0, z - 8)), TIMEOUT);
+        command("fill %d %d %d %d %d %d minecraft:oak_planks", x - 5, y - 1, z - 5, x + 5, y - 1, z + 5);
+        command("fill %d %d %d %d %d %d minecraft:gold_block", x + 5, y, z - 5, x + 5, y + 2, z + 5);
+        command("fill %d %d %d %d %d %d minecraft:gold_block", x - 5, y, z - 5, x - 5, y + 2, z + 5);
+        command("setblock %d %d %d worldengine:ship_core", x, y - 2, z);
+        furnish.run();
         // The player stands on it as it stops being blocks and becomes a ship.
         command("effect give @a minecraft:resistance infinite 4 true");
         command("gamemode survival @a");
-        command("tp @a %.1f %d %.1f", X + 0.5, Y, Z + 0.5);
+        command("tp @a %.1f %d %.1f", x + 0.5, y, z + 0.5);
         context.waitFor(minecraft -> minecraft.player.onGround(), TIMEOUT);
-        command("worldengine ship assemble %d %d %d", X, Y - 2, Z);
+        command("worldengine ship assemble %d %d %d", x, y - 2, z);
         id = server.computeOnServer(s -> ShipHost.of(s.overworld()).ships().all().stream()
                 .max(Comparator.comparingInt(ShipRecord::id)).orElseThrow().id());
         context.waitFor(minecraft -> ClientShips.drawnHash(id).isPresent(), TIMEOUT);

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import org.junit.jupiter.api.Test;
 
 class PoseTrackTest {
@@ -68,5 +69,37 @@ class PoseTrackTest {
         double[] mid = PoseTrack.slerp(a, b, 0.5);
         double angle = 2 * Math.acos(Math.abs(mid[3]));
         assertEquals(Math.PI / 4, angle, 1e-9);
+    }
+
+    /** Between two ticks and with poses waiting, a ship that crosses a seam goes on as it did. */
+    @Test
+    void aJumpTakesEveryPoseAlong() {
+        PoseTrack track = new PoseTrack();
+        PoseTrack stays = new PoseTrack();
+        for (PoseTrack t : new PoseTrack[] {track, stays}) {
+            t.add(at(10, 0));
+            t.add(at(11, 2));
+            t.tick();
+            t.add(at(12, 4));
+        }
+        SeamJump jump = new SeamJump(1, 500, 700);
+        track.jump(jump);
+        track.add(new PoseTrack.Pose(13, 500, 0, 706, 0, -Math.sqrt(0.5), 0, Math.sqrt(0.5)));
+        stays.add(at(13, 6));
+        for (int tick = 0; tick < 3; tick++) {
+            for (float partial : new float[] {0, 0.4F, 1}) {
+                PoseTrack.Pose there = track.at(partial);
+                assertEquals(500, there.x(), 1e-9);
+                assertEquals(700 + stays.at(partial).x(), there.z(), 1e-9);
+                assertEquals(-Math.sqrt(0.5), there.qy(), 1e-9);
+                assertEquals(Math.sqrt(0.5), there.qw(), 1e-9);
+            }
+            track.tick();
+            stays.tick();
+        }
+        PoseTrack still = new PoseTrack();
+        still.add(at(1, 3));
+        still.jump(jump);
+        assertTrue(still.still());
     }
 }

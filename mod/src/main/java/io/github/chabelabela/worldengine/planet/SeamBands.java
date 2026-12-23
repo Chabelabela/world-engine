@@ -18,6 +18,8 @@ public final class SeamBands {
     public static final int WIDTH = 128;
     /** Depth into a band at which things are carried to the twin face: the band's middle. */
     public static final int TELEPORT_DEPTH = WIDTH / 2;
+    /** What lies beyond a seam is made ready this long before something crosses it. */
+    public static final double LEAD_SECONDS = 6;
 
     private final List<SeamBand> bands;
 
@@ -118,58 +120,46 @@ public final class SeamBands {
     }
 
     /**
-     * Where pre-loading helps something at level point (x, z): where it would land walking straight out across the
-     * seam, for the band it is in, or for each band on its face within {@link #WIDTH} blocks of it. Empty elsewhere.
-     * Returns {x, z} points on the twin faces.
+     * The seams near level point (x, z): the band it is in, or each band on its face within {@code reach} blocks of it.
      */
-    public List<double[]> preloadTargets(double x, double z) {
-        List<double[]> targets = new ArrayList<>();
+    public List<SeamBand> near(double x, double z, double reach) {
         int bx = (int) Math.floor(x);
         int bz = (int) Math.floor(z);
         SeamBand in = at(bx, bz);
         if (in != null) {
-            double[] p = straightOut(in, x, z);
-            targets.add(in.toTwin(p[0], p[1]));
-            return targets;
+            return List.of(in);
         }
         PlanetHit hit = Planets.at(bx, bz);
         if (hit == null) {
-            return targets;
+            return List.of();
         }
+        List<SeamBand> near = new ArrayList<>(2);
         for (SeamBand band : bands) {
-            if (band.planet() != hit.planet() || band.face() != hit.cell().face()) {
-                continue;
-            }
-            double depth = band.depth(x, z); // negative on the face
-            if (depth < -WIDTH) {
-                continue;
-            }
-            double[] p = straightOut(band, x, z);
-            double px = p[0];
-            double pz = p[1];
-            if (at((int) Math.floor(px), (int) Math.floor(pz)) == band) {
-                targets.add(band.toTwin(px, pz));
+            if (band.planet() == hit.planet() && band.face() == hit.cell().face() && band.depth(x, z) >= -reach) {
+                near.add(band);
             }
         }
-        return targets;
+        return near;
     }
 
     /**
-     * Level point (x, z) moved straight out across {@code band}'s seam to {@link #TELEPORT_DEPTH}, or kept if deeper.
+     * Where pre-loading helps something at level point (x, z) that moves at (vx, vz) blocks a second: where it would
+     * land across the seam, for the band it is in and for each band on its face that it is within {@link #WIDTH} blocks
+     * of or will cross within {@link #LEAD_SECONDS}. Empty elsewhere. Returns {x, z} points on the twin faces.
      */
-    private static double[] straightOut(SeamBand band, double x, double z) {
-        double step = Math.max(0, TELEPORT_DEPTH - band.depth(x, z));
-        double px = x + step * switch (band.side()) {
-            case WEST -> -1;
-            case EAST -> 1;
-            default -> 0;
-        };
-        double pz = z + step * switch (band.side()) {
-            case NORTH -> -1;
-            case SOUTH -> 1;
-            default -> 0;
-        };
-        return new double[] {px, pz};
+    public List<double[]> preloadTargets(double x, double z, double vx, double vz) {
+        List<double[]> targets = new ArrayList<>(2);
+        for (SeamBand band : near(x, z, WIDTH + LEAD_SECONDS * Math.hypot(vx, vz))) {
+            double depth = band.depth(x, z);
+            if (depth < -WIDTH && band.depth(x + LEAD_SECONDS * vx, z + LEAD_SECONDS * vz) < TELEPORT_DEPTH) {
+                continue;
+            }
+            double[] p = band.landing(x, z, vx, vz);
+            if (at((int) Math.floor(p[0]), (int) Math.floor(p[1])) == band) {
+                targets.add(band.toTwin(p[0], p[1]));
+            }
+        }
+        return targets;
     }
 
     /**

@@ -45,6 +45,24 @@ public record SeamBand(PlanetSpec planet, PlanetFace face, Side side, PlanetFace
         };
     }
 
+    /**
+     * Where something at level point (x, z) that moves by (vx, vz) in some time gets to {@link SeamBands#TELEPORT_DEPTH}
+     * and crosses; straight out from where it is if it isn't on its way there. Returns {x, z}.
+     */
+    public double[] landing(double x, double z, double vx, double vz) {
+        double left = Math.max(0, SeamBands.TELEPORT_DEPTH - depth(x, z));
+        double speed = depth(x + vx, z + vz) - depth(x, z);
+        if (speed > 0.1 && speed * 4 > Math.hypot(vx, vz)) {
+            return new double[] {x + vx * left / speed, z + vz * left / speed};
+        }
+        return switch (side) {
+            case WEST -> new double[] {x - left, z};
+            case EAST -> new double[] {x + left, z};
+            case NORTH -> new double[] {x, z - left};
+            case SOUTH -> new double[] {x, z + left};
+        };
+    }
+
     /** The twin of level point (x, z): where it lies on {@link #twinFace}. Returns {x, z}. */
     public double[] toTwin(double x, double z) {
         double[] r = rotate(turns, x, z);

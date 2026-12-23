@@ -12,6 +12,8 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.control.LookControl;
 import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -272,12 +274,10 @@ public final class ShipRides {
                 area = entity.getBoundingBox().expandTowards(movement).inflate(entity.getBbHeight() + 1);
                 near = new ArrayList<>(2);
             }
-            if (ship.worldBox().intersects(area)) {
-                if (riding != null && riding.ship == ship.id()) {
-                    near.addFirst(ship);
-                } else {
-                    near.add(ship);
-                }
+            if (riding != null && riding.ship == ship.id()) {
+                near.addFirst(ship); // even if it has just been put elsewhere: it takes the entity along in its tick
+            } else if (ship.worldBox().intersects(area)) {
+                near.add(ship);
             }
         }
         return near;
@@ -355,6 +355,9 @@ public final class ShipRides {
 
     // ------------------------------------------------------------------------------------------------ being carried
 
+    /** Ships fly less far than this in a tick: 400 m/s are 20 blocks. */
+    public static final double MAX_FLOWN = 32;
+
     /**
      * One tick of ships moving, for an entity whose movement is worked out here, before it moves itself: it is carried
      * by the ship it is aboard and pushed by the others.
@@ -428,6 +431,9 @@ public final class ShipRides {
 
     /** As much of {@code way} as the world's blocks let {@code entity} go. */
     private static Vec3 throughWorld(Entity entity, Vec3 way) {
+        if (way.lengthSqr() > MAX_FLOWN * MAX_FLOWN) {
+            return way; // the ship was put elsewhere rather than flown there
+        }
         return Entity.collideBoundingBox(entity, way, entity.getBoundingBox(), entity.level(), List.of());
     }
 
@@ -491,6 +497,54 @@ public final class ShipRides {
         double angle = Math.acos(Mth.clamp(riding.lean.dot(towards), -1, 1));
         riding.lean = angle <= LEAN_STEP ? towards
                 : riding.lean.lerp(towards, LEAN_STEP / angle).normalize();
+    }
+
+    // ------------------------------------------------------------------------------------------------ crossing seams
+
+    /**
+     * {@code entity}, aboard a ship that crosses a seam, goes with it, and so does whoever rides it: all of what they
+     * do in the world, now and a tick ago, is on the other side.
+     */
+    public static void jump(Entity entity, SeamJump jump) {
+        jumpAlone(entity, jump);
+        entity.getIndirectPassengers().forEach(passenger -> jumpAlone(passenger, jump));
+    }
+
+    private static void jumpAlone(Entity entity, SeamJump jump) {
+        Vec3 before = jump.move(new Vec3(entity.xo, entity.yo, entity.zo));
+        Vec3 old = jump.move(new Vec3(entity.xOld, entity.yOld, entity.zOld));
+        entity.setPos(jump.move(entity.position()));
+        entity.xo = before.x;
+        entity.zo = before.z;
+        entity.xOld = old.x;
+        entity.zOld = old.z;
+        entity.setDeltaMovement(jump.turn(entity.getDeltaMovement()));
+        entity.setYRot(jump.turn(entity.getYRot()));
+        entity.yRotO = jump.turn(entity.yRotO);
+        if (entity instanceof LivingEntity living) {
+            living.yBodyRot = jump.turn(living.yBodyRot);
+            living.yBodyRotO = jump.turn(living.yBodyRotO);
+            living.yHeadRot = jump.turn(living.yHeadRot);
+            living.yHeadRotO = jump.turn(living.yHeadRotO);
+            if (jump.turns() != 0 && entity.level().isClientSide()) {
+                living.lerpHeadTo(living.yHeadRot, 1); // it was turning to a look from before; the next is on its way
+            }
+        }
+        if (entity instanceof Mob mob && !entity.level().isClientSide()) {
+            LookControl look = mob.getLookControl();
+            if (look.isLookingAtTarget()) {
+                look.setLookAt(jump.move(new Vec3(look.getWantedX(), look.getWantedY(), look.getWantedZ())));
+            }
+            mob.getNavigation().stop(); // its path is on the other side
+        }
+        entity.getInterpolation().cancel(); // it led to where the entity would have been
+        Riding riding = Riding.of(entity);
+        if (riding != null) {
+            riding.frame = riding.frame == null ? null : riding.frame.jump(jump);
+            riding.lean = jump.turn(riding.lean);
+            riding.leanBefore = jump.turn(riding.leanBefore);
+            riding.carried = jump.turn(riding.carried);
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ being told

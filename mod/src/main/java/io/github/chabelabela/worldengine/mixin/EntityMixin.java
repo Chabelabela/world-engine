@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import io.github.chabelabela.worldengine.ship.ride.EntityKeeper;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -194,5 +195,11 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest {
     @ModifyReturnValue(method = "getEyeY", at = @At("RETURN"))
     private double worldengine$lean(double y) {
         return RideEyes.lean((Entity) (Object) this, y);
+    }
+
+    /** Whoever is aboard a ship is there even where no chunk is ({@link EntityKeeper}). */
+    @ModifyReturnValue(method = "isAlwaysTicking", at = @At("RETURN"))
+    private boolean worldengine$aboard(boolean original) {
+        return original || EntityKeeper.keeps((Entity) (Object) this);
     }
 }

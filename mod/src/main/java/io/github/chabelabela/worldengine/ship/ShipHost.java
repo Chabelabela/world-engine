@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
+import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
@@ -9,17 +10,22 @@ import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
+import io.github.chabelabela.worldengine.physics.PhysicsSnapshot;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
+import io.github.chabelabela.worldengine.planet.SeamBands;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import java.util.ArrayList;
@@ -42,6 +48,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
@@ -118,12 +125,19 @@ public final class ShipHost implements AutoCloseable {
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
     private final Map<Integer, Double> lastGravity = new HashMap<>();
     private final Map<Integer, Changes> changed = new TreeMap<>();
+    /** Where ships may cross to a neighbouring face, or null where there are no planets. */
+    private final SeamBands seams;
+    private final Map<Integer, SeamJumps> jumps = new HashMap<>();
+    /** Physics ticks that had been queued when a ship was last put somewhere: what they tell of it is older. */
+    private final Map<Integer, Long> put = new HashMap<>();
+    /** Where each ship's middle last was over a face, or a band short of its middle. */
+    private final Map<Integer, Vec3> lastGood = new HashMap<>();
     private final Map<Integer, Long> built = new HashMap<>(); // ship → tick its body was last built again
     private long ticks;
     private boolean stopped;
 
     private ShipHost(ServerLevel level, PhysicsThread physics, Ships ships, Gravity gravity,
-            Supplier<Collection<ShipSync.Viewer>> viewers) {
+            Supplier<Collection<ShipSync.Viewer>> viewers, SeamBands seams) {
         this.level = level;
         this.physics = physics;
         this.ships = ships;
@@ -131,6 +145,7 @@ public final class ShipHost implements AutoCloseable {
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
         this.riders = new HostRiders(level);
         this.flight = new ShipFlight(physics);
+        this.seams = seams;
         LIVE.add(this);
     }
 
@@ -175,7 +190,7 @@ public final class ShipHost implements AutoCloseable {
                 try {
                     universe = new ShipHost(overworld, PhysicsThread.start(core),
                             overworld.getDataStorage().computeIfAbsent(Ships.TYPE), ShipHost::gravityAt,
-                            () -> ShipSync.players(overworld));
+                            () -> ShipSync.players(overworld), PlanetTerrain.bands());
                     universe.loadAll();
                 } catch (RuntimeException e) {
                     WorldEngineMod.LOGGER.error("World Engine could not start its ship host; ships stay still this "
@@ -245,7 +260,18 @@ public final class ShipHost implements AutoCloseable {
     public static ShipHost forTest(ServerLevel level, int firstPlot, Supplier<Collection<ShipSync.Viewer>> viewers,
             Gravity gravity) {
         return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot), gravity,
-                viewers);
+                viewers, null);
+    }
+
+    /**
+     * For GameTests: as {@link #forTest(ServerLevel, int, Supplier, Gravity)}, whose ships cross the planets' seams,
+     * with its physics on the calling thread or, {@code threaded}, on one of its own.
+     */
+    public static ShipHost forSeamTest(ServerLevel level, int firstPlot, Supplier<Collection<ShipSync.Viewer>> viewers,
+            Gravity gravity, boolean threaded) {
+        return new ShipHost(level, threaded ? PhysicsThread.start(WorldEngineMod.core())
+                : PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot), gravity, viewers,
+                PlanetTerrain.bands());
     }
 
     /**
@@ -254,7 +280,7 @@ public final class ShipHost implements AutoCloseable {
      */
     public static ShipHost reloadForTest(ServerLevel level, Ships ships) {
         ShipHost host = new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), ships,
-                (x, y, z) -> TEST_GRAVITY, List::of);
+                (x, y, z) -> TEST_GRAVITY, List::of, null);
         host.loadAll();
         return host;
     }
@@ -318,6 +344,12 @@ public final class ShipHost implements AutoCloseable {
         return sync;
     }
 
+    /** True if {@code player} has been sent the ship {@code id} (0 for none), and so may see who is aboard. */
+    public static boolean showsAboard(ServerPlayer player, int id) {
+        ShipHost host = id == 0 ? null : of(player.level());
+        return host != null && host.sync.sees(player.getUUID(), id);
+    }
+
     /** Those aboard the ships. */
     public HostRiders riders() {
         return riders;
@@ -331,6 +363,11 @@ public final class ShipHost implements AutoCloseable {
     /** What stopped the physics world, or null while it runs. */
     public Throwable failure() {
         return physics.failure();
+    }
+
+    /** Whether the physics world has the terrain of the section that block column (x, z) is in at height {@code y}. */
+    public boolean hasTerrain(double x, double y, double z) {
+        return fed.containsKey(SectionPos.asLong(BlockPos.containing(x, y, z)));
     }
 
     /** The number of terrain sections the physics world has. */
@@ -507,7 +544,7 @@ public final class ShipHost implements AutoCloseable {
         double g = lastGravity.getOrDefault(id, 0.0);
         physics.submit(world -> {
             ShipMass before = world.shipMass(id);
-            ShipMotion motion = world.ships().stream().filter(s -> s.id() == id).findFirst().orElseThrow().motion();
+            ShipMotion motion = motionOf(world, id);
             world.removeShip(id);
             world.addShip(id, motion, blocks);
             ShipMass after = world.shipMass(id);
@@ -537,6 +574,9 @@ public final class ShipHost implements AutoCloseable {
         sync.removed(id);
         clearPlot(ship);
         lastGravity.remove(id);
+        lastGood.remove(id);
+        jumps.remove(id);
+        put.remove(id);
         flight.forget(id);
         if (added.remove(id)) {
             physics.submit(world -> world.removeShip(id));
@@ -575,6 +615,7 @@ public final class ShipHost implements AutoCloseable {
             return false;
         }
         ship.setMotion(motion);
+        put.put(id, physics.queuedTicks());
         physics.submit(world -> world.setShipMotion(id, motion));
         return true;
     }
@@ -595,6 +636,13 @@ public final class ShipHost implements AutoCloseable {
         if (!stopped && takeMotions()) {
             ships.setDirty();
         }
+        if (!stopped && seams != null) {
+            for (ShipRecord ship : all) {
+                if (added.contains(ship.id())) {
+                    crossSeam(ship);
+                }
+            }
+        }
         riders.tick(all);
         if (!stopped) {
             for (ShipRecord ship : all) {
@@ -610,7 +658,10 @@ public final class ShipHost implements AutoCloseable {
         ticks++;
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
-            needTerrainAround(ship, chunks);
+            needTerrainAround(ship, ship.motion(), chunks);
+            if (seams != null) {
+                needTerrainAcross(ship, chunks);
+            }
             if (ticks % GRAVITY_TICKS == 0) {
                 updateGravity(ship);
             }
@@ -638,19 +689,94 @@ public final class ShipHost implements AutoCloseable {
     /** Copies the physics world's latest motions into the ship records; true if any ship moved. */
     private boolean takeMotions() {
         boolean moved = false;
-        for (ShipState state : physics.latest().ships()) {
+        PhysicsSnapshot latest = physics.latest();
+        for (ShipState state : latest.ships()) {
             ShipRecord ship = ships.get(state.id());
-            if (ship != null && !state.motion().equals(ship.motion())) {
-                ship.setMotion(state.motion());
+            if (ship == null || latest.tick() <= put.getOrDefault(ship.id(), -1L)) {
+                continue;
+            }
+            SeamJumps jumped = jumps.get(state.id());
+            ShipMotion motion = jumped == null ? state.motion() : jumped.catchUp(latest.tick(), state.motion());
+            if (!motion.equals(ship.motion())) {
+                ship.setMotion(motion);
                 moved = true;
             }
         }
         return moved;
     }
 
-    /** Marks the sections around {@code ship} needed, feeds the new ones, and keeps their chunks loaded. */
-    private void needTerrainAround(ShipRecord ship, Set<Long> chunks) {
-        double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), MARGIN);
+    // ------------------------------------------------------------------------------------------------ seams
+
+    /** The middle of {@code ship}'s mass in the world: where it is, to a seam. */
+    private static Vec3 middle(ShipRecord ship) {
+        ShipMass mass = ship.mass();
+        return ship.frame().toWorld(mass == null ? ship.box().getCenter() : new Vec3(mass.cx(), mass.cy(), mass.cz()));
+    }
+
+    /**
+     * Takes {@code ship} to the neighbouring face once its middle has got to the middle of an overlap band, where
+     * everything crosses ({@link SeamCrossingHandler}). Near a planet's corner there is nothing to cross to: there it
+     * stays where it last was, without its speed along the ground.
+     */
+    private void crossSeam(ShipRecord ship) {
+        int id = ship.id();
+        Vec3 at = middle(ship);
+        int bx = Mth.floor(at.x);
+        int bz = Mth.floor(at.z);
+        SeamBand band = seams.at(bx, bz);
+        if (band != null && band.depth(at.x, at.z) >= SeamBands.TELEPORT_DEPTH) {
+            SeamJump jump = SeamJump.across(band);
+            sync.jump(ship, jump); // first, so that all vanilla sends of whom it takes along is of the other side
+            riders.jump(ship, jump, player -> sync.sees(player.getUUID(), id));
+            ship.jump(jump);
+            jumps.computeIfAbsent(id, i -> new SeamJumps()).add(physics.queuedTicks(), jump);
+            physics.submit(world -> world.setShipMotion(id, jump.move(motionOf(world, id))));
+            lastGood.put(id, jump.move(at));
+            ships.setDirty();
+        } else if (band != null || Planets.at(bx, bz) != null) {
+            lastGood.put(id, at);
+        } else {
+            Vec3 good = lastGood.get(id);
+            if (good == null || Math.abs(good.x - at.x) > ShipRides.MAX_FLOWN
+                    || Math.abs(good.z - at.z) > ShipRides.MAX_FLOWN) {
+                lastGood.remove(id); // put where nothing is
+                return;
+            }
+            ShipMotion m = ship.motion();
+            setMotion(id, new ShipMotion(m.x() + good.x - at.x, m.y(), m.z() + good.z - at.z, m.qx(), m.qy(), m.qz(),
+                    m.qw(), 0, m.vy(), 0, m.wx(), m.wy(), m.wz()));
+        }
+    }
+
+    private static ShipMotion motionOf(NativeCore.PhysicsWorld world, int id) {
+        return world.ships().stream().filter(s -> s.id() == id).findFirst().orElseThrow().motion();
+    }
+
+    /**
+     * Gets the ground ready on the other side of every seam that {@code ship} is near: around where it would be there
+     * now, which is the same ground, and around where it will come out.
+     */
+    private void needTerrainAcross(ShipRecord ship, Set<Long> chunks) {
+        Vec3 at = middle(ship);
+        ShipMotion m = ship.motion();
+        for (SeamBand band : seams.near(at.x, at.z, SeamBands.WIDTH)) {
+            needTerrainAround(ship, SeamJump.across(band).move(m), chunks);
+        }
+        if (ticks % SeamCrossingHandler.PRELOAD_REFRESH_TICKS == 0) {
+            double wide = Math.max(ship.worldBox().getXsize(), ship.worldBox().getZsize()) / 2;
+            for (double[] target : seams.preloadTargets(at.x, at.z, m.vx(), m.vz())) {
+                SeamCrossingHandler.preload(level, target, Math.min(8, SeamCrossingHandler.PRELOAD_RADIUS
+                        + Mth.ceil(wide / 16)), level.players().stream().anyMatch(p -> Riding.ship(p) == ship.id()));
+            }
+        }
+    }
+
+    /**
+     * Marks the sections around {@code ship}, moving as {@code motion}, needed, feeds the new ones, and keeps their
+     * chunks loaded.
+     */
+    private void needTerrainAround(ShipRecord ship, ShipMotion motion, Set<Long> chunks) {
+        double[] box = ShipGeometry.worldBox(motion, ship.min(), ship.max(), MARGIN);
         int minSectionY = level.getMinSectionY();
         int maxSectionY = level.getMaxSectionY();
         int sy0 = Math.max(SectionPos.blockToSectionCoord(box[1]), minSectionY);
@@ -722,6 +848,7 @@ public final class ShipHost implements AutoCloseable {
     public void close() {
         stopped = true;
         LIVE.remove(this);
+        riders.close();
         try {
             physics.close();
             if (takeMotions()) {

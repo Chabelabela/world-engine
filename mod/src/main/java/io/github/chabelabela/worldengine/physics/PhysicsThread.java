@@ -32,6 +32,7 @@ public final class PhysicsThread implements AutoCloseable {
     private volatile Throwable failure;
     private final AtomicInteger pendingTicks = new AtomicInteger();
     private long ticks; // only touched by queued tasks
+    private long queuedTicks; // only touched by the owning thread
     private boolean closed; // only touched by the owning thread
 
     private PhysicsThread(NativeCore.PhysicsWorld world, ExecutorService executor) {
@@ -62,6 +63,7 @@ public final class PhysicsThread implements AutoCloseable {
     /** Queues one server tick: {@link #STEPS_PER_TICK} steps, then publishes the ships' states. */
     public void tick() {
         pendingTicks.incrementAndGet();
+        queuedTicks++;
         queue(() -> {
             try {
                 world.step(STEPS_PER_TICK);
@@ -76,6 +78,11 @@ public final class PhysicsThread implements AutoCloseable {
     /** Ticks queued but not finished yet; always 0 for {@link #inline} threads. */
     public int pendingTicks() {
         return pendingTicks.get();
+    }
+
+    /** All ticks queued so far: what is submitted now runs before any later {@link PhysicsSnapshot#tick}. */
+    public long queuedTicks() {
+        return queuedTicks;
     }
 
     /** The ships' states after the last tick that has finished. Never blocks. */

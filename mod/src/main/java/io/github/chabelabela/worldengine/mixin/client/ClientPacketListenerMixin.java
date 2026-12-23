@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.mixin.client;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import io.github.chabelabela.worldengine.client.SeamView;
 import io.github.chabelabela.worldengine.client.ship.ClientRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import net.minecraft.client.Minecraft;
@@ -17,6 +18,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** A teleport takes a player off their ship; the server puts them back aboard if that is where they are (M2d). */
 @Mixin(ClientPacketListener.class)
 abstract class ClientPacketListenerMixin {
+    @Inject(method = "handleMovePlayer", at = @At("HEAD"))
+    private void worldengine$teleporting(ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.isSameThread() && minecraft.player != null) {
+            SeamView.teleportedFrom(minecraft.player.getX(), minecraft.player.getZ());
+        }
+    }
+
     @Inject(method = "handleMovePlayer", at = @At("TAIL"))
     private void worldengine$teleported(ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
         LocalPlayer player = Minecraft.getInstance().player;

@@ -6,6 +6,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -125,6 +126,13 @@ public final class ShipRecord implements RideShip {
         if (!now.samePlace(frame)) {
             frame = now;
         }
+    }
+
+    /** The ship crosses a seam: it is where it was, and was a tick ago, on the other side. */
+    void jump(SeamJump jump) {
+        motion = jump.move(motion);
+        frame = frameOf(motion);
+        before = before.jump(jump);
     }
 
     /** A new tick begins: where the ship is becomes where it was the tick before. */

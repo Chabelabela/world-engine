@@ -8,8 +8,8 @@ import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
-import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -29,6 +29,7 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -38,6 +39,7 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -64,9 +66,15 @@ public class RideGameTests {
         final List<ShipSync.Viewer> viewers = new ArrayList<>();
 
         Deck(GameTestHelper helper) {
+            this(helper, false, false);
+        }
+
+        /** With {@code seams}, the ship crosses planets' seams; {@code threaded}, its physics has its own thread. */
+        Deck(GameTestHelper helper, boolean seams, boolean threaded) {
             this.helper = helper;
             this.level = helper.getLevel();
-            this.host = ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0);
+            this.host = seams ? ShipHost.forSeamTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0,
+                    threaded) : ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0);
             BlockPos core = helper.absolutePos(new BlockPos(3, 0, 3)).above(HIGH);
             for (BlockPos pos : BlockPos.betweenClosed(core.offset(-3, -1, -3), core.offset(3, -1, 3))) {
                 level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
@@ -173,6 +181,58 @@ public class RideGameTests {
             pig.discard();
         }
         helper.succeed();
+    }
+
+    @GameTest
+    public void everyoneStaysAboardAShipThatIsPutElsewhere(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(-2, 0, -1));
+            deck.tick(5, pig);
+            Vec3 place = deck.place(pig);
+            for (Vec3 way : new Vec3[] {new Vec3(0, 12, 0), new Vec3(7, -9, 30), new Vec3(300_000, 0, -200_000)}) {
+                ShipMotion m = deck.ship.motion();
+                // As a command does: after the ships' tick, before the entities'.
+                deck.host.setMotion(deck.ship.id(), new ShipMotion(m.x() + way.x, m.y() + way.y, m.z() + way.z, m.qx(),
+                        m.qy(), m.qz(), m.qw(), 0, 0, 0, 0, 0, 0));
+                for (int t = 0; t < 10; t++) {
+                    deck.tick(1, pig);
+                    deck.near(deck.place(pig), place, 1.0E-3, "it keeps its place, moved by " + way + ", tick " + t);
+                    helper.assertTrue(Riding.ship(pig) == deck.ship.id() && pig.onGround(), "it stands aboard");
+                }
+            }
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    /** A fast ship may be where no chunk is ready yet. Vanilla hides everyone there but players. */
+    @GameTest
+    public void whoeverIsAboardIsThereEvenWhereNoChunkIs(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(-2, 0, -1));
+            deck.tick(5, pig);
+            ShipMotion m = deck.ship.motion();
+            for (double x : new double[] {600_000, 0, 650_000}) {
+                deck.host.setMotion(deck.ship.id(), new ShipMotion(m.x() + x, m.y(), m.z(), m.qx(), m.qy(), m.qz(),
+                        m.qw(), 0, 0, 0, 0, 0, 0));
+                deck.tick(3, pig);
+                helper.assertTrue(deck.level.getEntity(pig.getId()) == pig, "it is in the level, moved by " + x);
+            }
+            // Out there it falls off, and is as any other: hidden until its chunk is there, and then not shown twice.
+            pig.setPos(deck.at(300, 5, 0));
+            deck.tick(2);
+            helper.assertTrue(Riding.ship(pig) == 0, "it has left the ship");
+            helper.assertTrue(deck.level.getEntity(pig.getId()) == null, "it is hidden, as no chunk is there");
+            ChunkPos chunk = pig.chunkPosition();
+            deck.level.getChunkSource().addTicketWithRadius(TicketType.FORCED, chunk, 1);
+            deck.level.getChunk(chunk.x(), chunk.z());
+            helper.runAfterDelay(5, () -> {
+                helper.assertTrue(deck.level.getEntity(pig.getId()) == pig, "it is shown again with its chunk");
+                deck.level.getChunkSource().removeTicketWithRadius(TicketType.FORCED, chunk, 1);
+                pig.discard();
+                helper.succeed();
+            });
+        }
     }
 
     @GameTest

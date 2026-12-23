@@ -14,14 +14,16 @@
       "io.github.chabelabela.worldengine.gametest.ShipSyncGameTests",
       "io.github.chabelabela.worldengine.gametest.RideGameTests",
       "io.github.chabelabela.worldengine.gametest.BuildGameTests",
-      "io.github.chabelabela.worldengine.gametest.FlightGameTests"
+      "io.github.chabelabela.worldengine.gametest.FlightGameTests",
+      "io.github.chabelabela.worldengine.gametest.ShipSeamGameTests"
     ],
     "fabric-client-gametest": [
       "io.github.chabelabela.worldengine.gametest.client.SkyClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.ShipClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.RideClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.BuildClientGameTest",
-      "io.github.chabelabela.worldengine.gametest.client.FlightClientGameTest"
+      "io.github.chabelabela.worldengine.gametest.client.FlightClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.SeamClientGameTest"
     ]
   },
   "depends": {

@@ -89,6 +89,7 @@ public final class ClientShips {
                 ship.setControls(payload);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Jump.TYPE, (payload, context) -> jump(payload));
         PilotSeat.register();
         FlightPanel.register();
         RideShips.setClient(asked -> asked != level ? List.of() : seenThrough == null ? placed
@@ -206,6 +207,22 @@ public final class ClientShips {
             double[] q = PoseCodec.unpack(poses.rotations()[i]);
             ship.track.add(new PoseTrack.Pose(poses.tick(), poses.positions()[3 * i], poses.positions()[3 * i + 1],
                     poses.positions()[3 * i + 2], q[0], q[1], q[2], q[3]));
+        }
+    }
+
+    /**
+     * A ship crosses a seam, and everyone aboard with it, at once and by the same move: to them, and in the picture
+     * between two ticks, only the world around the ship is another.
+     */
+    private static void jump(ShipPayloads.Jump payload) {
+        currentLevel();
+        ClientShip ship = SHIPS.get(payload.ship());
+        if (ship != null) {
+            ship.jump(payload.jump());
+            ClientRiders.jump(ship, payload.jump(), level);
+        }
+        if (ClientPlayNetworking.canSend(ShipPayloads.Jumped.TYPE)) {
+            ClientPlayNetworking.send(new ShipPayloads.Jumped(payload.jump().turns()));
         }
     }
 

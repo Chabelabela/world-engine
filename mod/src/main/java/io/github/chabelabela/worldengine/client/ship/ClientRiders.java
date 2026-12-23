@@ -1,14 +1,18 @@
 package io.github.chabelabela.worldengine.client.ship;
 
+import io.github.chabelabela.worldengine.client.SeamView;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -85,6 +89,41 @@ public final class ClientRiders {
             takeOff(level, entry.getIntKey());
             return true;
         });
+    }
+
+    /** Everyone aboard {@code ship} crosses a seam with it. */
+    static void jump(RideShip ship, SeamJump jump, ClientLevel level) {
+        List<Entity> along = new ArrayList<>();
+        for (Entity entity : level.entitiesForRendering()) {
+            if (!entity.isPassenger() && Riding.ship(entity) == ship.id()) {
+                along.add(entity);
+            }
+        }
+        for (Entity entity : along) {
+            ShipRides.jump(entity, jump);
+        }
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null && along.contains(player.getRootVehicle())) {
+            player.yBob = jump.turn(player.yBob);
+            player.yBobO = jump.turn(player.yBobO);
+            PilotSeat.jump(jump);
+            SeamView.crossed();
+        }
+    }
+
+    /**
+     * After all entities have ticked: whoever is aboard a ship but not in a chunk this client has, as just after a seam,
+     * isn't ticked by vanilla, and is kept in their place here.
+     */
+    public static void placeStrays(ClientLevel level) {
+        for (int id : TRACKS.keySet()) {
+            Entity entity = level.getEntity(id);
+            if (entity != null && !entity.isPassenger() && !level.isTickingEntity(entity)) {
+                entity.setOldPosAndRot();
+                beforeTick(entity);
+                afterTick(entity);
+            }
+        }
     }
 
     private static void takeOff(ClientLevel level, int id) {

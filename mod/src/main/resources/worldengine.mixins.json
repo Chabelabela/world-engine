@@ -13,12 +13,15 @@
     "FallingBlockEntityMixin",
     "LevelMixin",
     "LivingEntityMixin",
+    "PersistentEntitySectionManagerMixin",
     "PlayerListMixin",
     "PlayerMixin",
     "ServerGamePacketListenerImplMixin",
+    "ServerLevelAccessor",
     "ServerLevelMixin",
     "ServerPlayerGameModeMixin",
-    "ServerPlayerMixin"
+    "ServerPlayerMixin",
+    "TrackedEntityMixin"
   ],
   "client": [
     "client.AbstractSoundInstanceMixin",
@@ -36,6 +39,7 @@
     "client.MultiPlayerGameModeMixin",
     "client.ParticleMixin",
     "client.QuadParticleGroupMixin",
+    "client.RenderSectionMixin",
     "client.RenderSectionRegionMixin",
     "client.SkyRendererMixin",
     "client.SodiumLevelSliceMixin",

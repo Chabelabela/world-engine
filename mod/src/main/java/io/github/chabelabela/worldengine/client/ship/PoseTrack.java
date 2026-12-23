@@ -1,6 +1,8 @@
 package io.github.chabelabela.worldengine.client.ship;
 
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import java.util.ArrayDeque;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Where the client draws a ship, from the poses the server sends at up to 20 a second. Poses are queued and taken one
@@ -48,6 +50,22 @@ public final class PoseTrack {
         if (next != null) {
             current = next;
         }
+    }
+
+    /** The ship crosses a seam: every pose here is from before it, and goes along, so that nothing is seen to move. */
+    public void jump(SeamJump jump) {
+        boolean still = previous == current;
+        previous = previous == null ? null : jump(previous, jump);
+        current = still ? previous : jump(current, jump);
+        for (int i = queued.size(); i > 0; i--) {
+            queued.add(jump(queued.remove(), jump));
+        }
+    }
+
+    private static Pose jump(Pose pose, SeamJump jump) {
+        Vec3 at = jump.move(new Vec3(pose.x, pose.y, pose.z));
+        double[] q = jump.turn(pose.qx, pose.qy, pose.qz, pose.qw);
+        return new Pose(pose.tick, at.x, at.y, at.z, q[0], q[1], q[2], q[3]);
     }
 
     public boolean hasPose() {

@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship.ride;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.chabelabela.worldengine.mixin.ServerLevelAccessor;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -13,6 +14,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.Direction;
@@ -57,6 +59,8 @@ public final class HostRiders {
 
     private final ServerLevel level;
     private final Set<Entity> aboard = Collections.newSetFromMap(new IdentityHashMap<>());
+    /** Those aboard, and who rides them, that the level keeps although their chunks may not be there. */
+    private Set<Entity> kept = Collections.newSetFromMap(new IdentityHashMap<>());
     private Int2ObjectMap<List<ShipPayloads.Rider>> places = new Int2ObjectOpenHashMap<>();
     private final List<SeatEntity> seats = new ArrayList<>();
 
@@ -68,6 +72,8 @@ public final class HostRiders {
     public static void register() {
         ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Aboard.TYPE,
                 (payload, context) -> told(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Jumped.TYPE,
+                (payload, context) -> followed(context.player(), payload));
         ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> comeBack(listener.player));
     }
 
@@ -115,6 +121,29 @@ public final class HostRiders {
                         riding.standing));
             }
         }
+        keep(aboard);
+    }
+
+    /** From now on the level keeps those who are {@code aboard}, and who rides them, and no others. */
+    private void keep(Set<Entity> aboard) {
+        EntityKeeper entities = (EntityKeeper) ((ServerLevelAccessor) level).worldengine$entities();
+        Set<Entity> before = kept;
+        kept = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Entity entity : aboard) {
+            kept.add(entity);
+            entity.getIndirectPassengers().forEach(kept::add);
+        }
+        for (Entity entity : before) {
+            if (!kept.contains(entity)) {
+                entities.worldengine$letGo(entity);
+            }
+        }
+        kept.forEach(entities::worldengine$keep);
+    }
+
+    /** The ships stop: everyone is vanilla's again. */
+    public void close() {
+        keep(Set.of());
     }
 
     /** The seats someone sits in, as of the last tick. */
@@ -129,6 +158,53 @@ public final class HostRiders {
             seat.positionRider(passenger);
             movedAlong(passenger);
         }
+    }
+
+    /**
+     * {@code ship} crosses a seam by {@code jump}, and everyone aboard with it. The clients of those players who are
+     * {@code told} have heard already: they move whom they show by themselves.
+     */
+    public void jump(RideShip ship, SeamJump jump, Predicate<ServerPlayer> told) {
+        // Whoever came aboard since the last tick too.
+        Set<Entity> along = Collections.newSetFromMap(new IdentityHashMap<>());
+        along.addAll(aboard);
+        along.addAll(seats);
+        along.addAll(level.players());
+        along.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.REACH)));
+        along.removeIf(entity -> entity.isRemoved() || entity.isPassenger() || entity.level() != level
+                || Riding.ship(entity) != ship.id());
+        for (Entity entity : along) {
+            ShipRides.jump(entity, jump);
+        }
+        // Only now, as whom a player sees depends on where the others are.
+        for (Entity entity : along) {
+            jumped(entity, jump, told);
+            entity.getIndirectPassengers().forEach(passenger -> jumped(passenger, jump, told));
+        }
+    }
+
+    private static void jumped(Entity entity, SeamJump jump, Predicate<ServerPlayer> told) {
+        if (entity instanceof ServerPlayer player && player.connection != null) {
+            if (told.test(player)) {
+                Riding riding = Riding.make(player);
+                riding.turnsAhead = riding.turnsAhead + jump.turns() & 3;
+            }
+            movedAlong(player);
+        }
+    }
+
+    /** {@code player}'s client has made a jump too: its looks are from after it now. */
+    public static void followed(ServerPlayer player, ShipPayloads.Jumped payload) {
+        Riding riding = Riding.of(player);
+        if (riding != null && riding.turnsAhead != 0) {
+            riding.turnsAhead = riding.turnsAhead - payload.turns() & 3;
+        }
+    }
+
+    /** The yaw a player's client told, as it is on the side of the seams their ship has crossed. */
+    public static float yaw(ServerPlayer player, float told) {
+        Riding riding = Riding.of(player);
+        return riding == null || riding.turnsAhead == 0 ? told : told + 90.0F * riding.turnsAhead;
     }
 
     /** {@code ship} is about to be gone: everyone aboard goes on with the speed it had. */

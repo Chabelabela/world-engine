@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -43,6 +44,8 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Riders.TYPE, Riders.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlaceAboard.TYPE, PlaceAboard.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Controls.TYPE, Controls.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Jump.TYPE, Jump.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Jumped.TYPE, Jumped.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Pilot.TYPE, Pilot.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Aboard.TYPE, Aboard.CODEC);
@@ -442,6 +445,47 @@ public final class ShipPayloads {
 
         @Override
         public Type<PlaceAboard> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Server to client: {@code ship} has crossed a seam by {@code jump}, with everyone aboard. All its poses sent before
+     * are from before the jump, all that follow from after it.
+     */
+    public record Jump(int ship, SeamJump jump) implements CustomPacketPayload {
+        public static final Type<Jump> TYPE = new Type<>(WorldEngineMod.id("ship_jump"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Jump> CODEC = CustomPacketPayload.codec(
+                Jump::write, Jump::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeByte(jump.turns());
+            buf.writeDouble(jump.tx());
+            buf.writeDouble(jump.tz());
+        }
+
+        private static Jump read(RegistryFriendlyByteBuf buf) {
+            return new Jump(buf.readVarInt(), new SeamJump(buf.readByte() & 3, buf.readDouble(), buf.readDouble()));
+        }
+
+        @Override
+        public Type<Jump> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Client to server: your {@link Jump} of {@code turns} quarter turns has been made here. Until then, the player's
+     * looks are as they were before it.
+     */
+    public record Jumped(int turns) implements CustomPacketPayload {
+        public static final Type<Jumped> TYPE = new Type<>(WorldEngineMod.id("ship_jumped"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Jumped> CODEC = CustomPacketPayload.codec(
+                (payload, buf) -> buf.writeByte(payload.turns), buf -> new Jumped(buf.readByte() & 3));
+
+        @Override
+        public Type<Jumped> type() {
             return TYPE;
         }
     }

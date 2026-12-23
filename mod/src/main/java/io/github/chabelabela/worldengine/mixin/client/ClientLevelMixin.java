@@ -40,6 +40,11 @@ abstract class ClientLevelMixin {
         PilotSeat.afterRide(passenger);
     }
 
+    @Inject(method = "tickEntities", at = @At("TAIL"))
+    private void worldengine$strays(CallbackInfo ci) {
+        ClientRiders.placeStrays((ClientLevel) (Object) this);
+    }
+
     @Inject(method = "tickEntities", at = @At("HEAD"))
     private void worldengine$entitiesMove(CallbackInfo ci) {
         ClientShips.entitiesMove();

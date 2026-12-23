@@ -57,6 +57,13 @@ public final class Riding {
      * from where the ship had it. 0 for one who didn't.
      */
     double landing;
+    /** On the server: it is shown and ticks whether or not its chunk is ready, as players do ({@link EntityKeeper}). */
+    boolean kept;
+    /**
+     * On the server: the quarter turns by which a player's ship has crossed seams that their client hasn't said it made
+     * yet. Its looks are from before them.
+     */
+    int turnsAhead;
     /** On a client: its player is held still until the ship it was put aboard is here. */
     boolean held;
 

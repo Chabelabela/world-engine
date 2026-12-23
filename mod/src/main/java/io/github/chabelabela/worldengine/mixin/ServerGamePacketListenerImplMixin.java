@@ -38,7 +38,8 @@ abstract class ServerGamePacketListenerImplMixin implements HostRiders.Listener 
     @WrapMethod(method = "handlePlayerPositionChange")
     private void worldengine$moveInShip(double x, double y, double z, float yRot, float xRot, boolean onGround,
             boolean horizontalCollision, Operation<Void> original) {
-        HostRiders.move(player, x, y, z, (toX, toY, toZ) -> original.call(toX, toY, toZ, yRot, xRot, onGround,
+        float yaw = HostRiders.yaw(player, yRot);
+        HostRiders.move(player, x, y, z, (toX, toY, toZ) -> original.call(toX, toY, toZ, yaw, xRot, onGround,
                 horizontalCollision));
     }
 
