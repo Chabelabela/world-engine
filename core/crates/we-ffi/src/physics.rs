@@ -20,7 +20,7 @@ use crate::{WE_ERR_BAD_INDEX, WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use we_physics::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, MAX_SHIP_FORCES, PhysicsError,
-    SECTION_BLOCKS, SECTION_WORDS, SectionPos, ShipBlock, ShipForce, ShipMotion, World,
+    SECTION_BLOCKS, SECTION_WORDS, SectionPos, ShipBlock, ShipForce, ShipMotion, Steering, World,
 };
 
 /// A block's shape code for a full cube.
@@ -323,6 +323,39 @@ pub unsafe extern "C" fn we_physics_set_ship_controls(
     })
 }
 
+/// What ship `id`'s reaction wheels do until set again: at most `torque` N·m
+/// about each axis of the ship; `command`, 3 doubles from −1 to 1, how hard
+/// the pilot turns it about each; `assist`, not 0 for wheels that hold its
+/// attitude and turn it at a steady rate (`we_physics::Steering`).
+///
+/// # Safety
+/// `world` must be null or live; `command` must be null or valid for reading
+/// 3 doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_steering(
+    world: *mut WePhysics,
+    id: u32,
+    torque: f64,
+    command: *const f64,
+    assist: i32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if command.is_null() {
+        return WE_ERR_NULL;
+    }
+    guard(|| {
+        let c = unsafe { read(command, 3) };
+        let steering = Steering {
+            torque,
+            command: [c[0], c[1], c[2]],
+            assist: assist != 0,
+        };
+        status(world.0.set_ship_steering(id, &steering))
+    })
+}
+
 /// Advances `steps` steps of 1/60 s (at most `we_physics::MAX_STEPS`).
 ///
 /// # Safety
@@ -558,6 +591,37 @@ mod tests {
             assert_eq!(we_physics_remove_ship(w.0, 1), WE_OK);
             assert_eq!(we_physics_ship_count(w.0), 0);
             assert_eq!(we_physics_clear_section(w.0, 0, 0, 0), WE_OK);
+        }
+    }
+
+    #[test]
+    fn steering_reaches_the_ship() {
+        let w = world();
+        assert_eq!(add_cube(&w, 1, &AT_REST), WE_OK);
+        let command = [0.0, 1.0, 0.0];
+        unsafe {
+            assert_eq!(we_physics_set_ship_gravity(w.0, 1, 0.0), WE_OK);
+            assert_eq!(
+                we_physics_set_ship_steering(w.0, 1, 1.0e6, command.as_ptr(), 1),
+                WE_OK
+            );
+            assert_eq!(we_physics_step(w.0, 120), WE_OK);
+        }
+        let r = records(&w)[0];
+        assert!((r[12] - we_physics::TURN_RATE).abs() < 1e-3, "{r:?}");
+        unsafe {
+            assert_eq!(
+                we_physics_set_ship_steering(w.0, 1, -1.0, command.as_ptr(), 1),
+                WE_ERR_INVALID
+            );
+            assert_eq!(
+                we_physics_set_ship_steering(w.0, 9, 1.0, command.as_ptr(), 1),
+                WE_ERR_BAD_INDEX
+            );
+            assert_eq!(
+                we_physics_set_ship_steering(w.0, 1, 1.0, std::ptr::null(), 1),
+                WE_ERR_NULL
+            );
         }
     }
 

@@ -117,6 +117,10 @@ fn physics_call_sequence() {
             we_physics_set_ship_controls(world, 1, std::ptr::null(), 0, [0.0; 3].as_ptr()),
             WE_OK
         );
+        assert_eq!(
+            we_physics_set_ship_steering(world, 1, 1.0e5, [0.0; 3].as_ptr(), 1),
+            WE_OK
+        );
         for _ in 0..200 {
             assert_eq!(we_physics_step(world, 3), WE_OK);
         }

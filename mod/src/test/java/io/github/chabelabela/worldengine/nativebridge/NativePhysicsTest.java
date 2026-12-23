@@ -81,6 +81,22 @@ class NativePhysicsTest {
     }
 
     @Test
+    void reactionWheelsTurnTheShipAndStopIt() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            world.addShip(1, ShipMotion.at(0, 0, 0), rod());
+            world.setShipGravity(1, 0);
+            world.setShipSteering(1, 1e5, 0, 1, 0, true);
+            world.step(120);
+            assertEquals(1, world.ships().get(0).motion().wy(), 1e-3, "the rate of a full command");
+            world.setShipSteering(1, 1e5, 0, 0, 0, true);
+            world.step(300);
+            assertEquals(0, world.ships().get(0).motion().wy(), 1e-3);
+            assertThrows(NativeCoreException.class, () -> world.setShipSteering(1, 1e5, 2, 0, 0, true));
+            assertThrows(NativeCoreException.class, () -> world.setShipSteering(7, 1e5, 0, 0, 0, true));
+        }
+    }
+
+    @Test
     void slabsCollideAsTheirBoxes() {
         try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
             // A terrain section that is only a slab floor, and a top slab dropped on it.

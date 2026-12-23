@@ -26,7 +26,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 6;
+    public static final int EXPECTED_ABI_VERSION = 7;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -55,6 +55,7 @@ public final class NativeCore {
     private final MethodHandle setShipMotionFn;
     private final MethodHandle setShipGravityFn;
     private final MethodHandle setShipControlsFn;
+    private final MethodHandle setShipSteeringFn;
     private final MethodHandle stepFn;
     private final MethodHandle shipCountFn;
     private final MethodHandle readShipsFn;
@@ -108,6 +109,9 @@ public final class NativeCore {
         setShipControlsFn = linker.downcallHandle(
                 find(lib, "we_physics_set_ship_controls"),
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        setShipSteeringFn = linker.downcallHandle(
+                find(lib, "we_physics_set_ship_steering"),
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS, JAVA_INT));
         stepFn = linker.downcallHandle(
                 find(lib, "we_physics_step"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
         shipCountFn = linker.downcallHandle(
@@ -487,6 +491,23 @@ public final class NativeCore {
                 MemorySegment torque = arena.allocateFrom(JAVA_DOUBLE, tx, ty, tz);
                 checkShip((int) setShipControlsFn.invokeExact(h, id, doubles(arena, f), forces.size(), torque),
                         "we_physics_set_ship_controls", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /**
+         * What ship {@code id}'s reaction wheels do from now on: they give at most {@code torque} N m about each axis
+         * of the ship, and the pilot turns it by ({@code cx}, {@code cy}, {@code cz}), each from -1 to 1, about them.
+         * With {@code assist} they turn it at a steady rate while a command is given, and hold the way it points while
+         * none is; without, a command is plain torque.
+         */
+        public void setShipSteering(int id, double torque, double cx, double cy, double cz, boolean assist) {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment command = arena.allocateFrom(JAVA_DOUBLE, cx, cy, cz);
+                checkShip((int) setShipSteeringFn.invokeExact(h, id, torque, command, assist ? 1 : 0),
+                        "we_physics_set_ship_steering", id);
             } catch (Throwable t) {
                 throw wrap(t);
             }

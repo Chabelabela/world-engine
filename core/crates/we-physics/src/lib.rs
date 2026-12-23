@@ -19,11 +19,13 @@
 //!   are reproducible on one platform but not bit-identical across platforms.
 
 mod blocks;
+mod steering;
 mod world;
 
 pub use blocks::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass, mass_of,
 };
+pub use steering::{Steering, TURN_RATE};
 pub use world::{
     MAX_SHIP_FORCES, MAX_STEPS, PhysicsError, STANDARD_GRAVITY, STEP_SECONDS, SectionPos,
     ShipForce, ShipMotion, ShipState, World,

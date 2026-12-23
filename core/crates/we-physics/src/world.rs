@@ -3,6 +3,7 @@
 use crate::blocks::{
     self, BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass,
 };
+use crate::steering::{self, Steering};
 use crate::{SECTION_BLOCKS, SECTION_SIZE, SECTION_WORDS};
 use rapier3d_f64::parry::bounding_volume::Aabb;
 use rapier3d_f64::prelude::*;
@@ -94,13 +95,58 @@ struct Section {
 
 struct Ship {
     body: RigidBodyHandle,
+    mass: ShipMass,
     forces: Vec<ShipForce>,
     torque: [f64; 3],
+    steering: Steering,
+    /// The attitude the wheels hold, if they do.
+    held: Option<Rotation>,
 }
 
 impl Ship {
+    /// True if something pushes or turns the ship whatever it does, so it can't sleep.
     fn is_driven(&self) -> bool {
-        !self.forces.is_empty() || self.torque != [0.0; 3]
+        !self.forces.is_empty() || self.torque != [0.0; 3] || self.steering.is_commanded()
+    }
+
+    /// Sets the forces and torques on the ship's body for one step.
+    fn drive(&mut self, body: &mut RigidBody) {
+        let driven = self.is_driven();
+        if !driven && (!self.steering.is_active() || body.is_sleeping()) {
+            return;
+        }
+        // The forces turn with the ship, so they are put in world terms every step.
+        let rotation = *body.rotation();
+        let mut force = Vector::ZERO;
+        let mut torque = vector(self.torque);
+        let center = vector(self.mass.center);
+        for f in &self.forces {
+            force += vector(f.force);
+            torque += (vector(f.point) - center).cross(vector(f.force));
+        }
+        if self.steering.is_active() {
+            let spin = rotation.inverse() * body.angvel();
+            torque += steering::torque(
+                &self.steering,
+                &mut self.held,
+                &self.mass,
+                rotation,
+                spin,
+                torque,
+            );
+        }
+        body.reset_forces(false);
+        body.reset_torques(false);
+        body.add_force(rotation * force, driven);
+        body.add_torque(rotation * torque, driven);
+    }
+
+    /// Nothing turns or pushes the ship any more: what the last step set must not go on.
+    fn stop_driving(&self, body: &mut RigidBody) {
+        if !self.is_driven() && !self.steering.is_active() {
+            body.reset_forces(false);
+            body.reset_torques(false);
+        }
     }
 }
 
@@ -433,8 +479,11 @@ impl World {
             id,
             Ship {
                 body: handle,
+                mass: summed,
                 forces: Vec::new(),
                 torque: [0.0; 3],
+                steering: Steering::NONE,
+                held: None,
             },
         );
         Ok(())
@@ -457,9 +506,18 @@ impl World {
 
     /// Moves ship `id` to `motion` at once (a teleport), and wakes it if that
     /// changes its pose or velocities.
+    ///
+    /// An attitude its wheels hold is turned with it, so that a ship put down facing another way isn't turned back.
     pub fn set_ship_motion(&mut self, id: u32, motion: &ShipMotion) -> Result<(), PhysicsError> {
         let pose = motion_pose(motion)?;
-        let body = self.ship_body(id)?;
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        let body = &mut self.physics.bodies[ship.body];
+        ship.held = ship
+            .held
+            .map(|h| pose.rotation * body.rotation().inverse() * h);
         body.set_position(pose, true);
         body.set_linvel(vector(motion.linvel), true);
         body.set_angvel(vector(motion.angvel), true);
@@ -496,11 +554,23 @@ impl World {
             .ok_or(PhysicsError::UnknownShip(id))?;
         ship.forces = forces.to_vec();
         ship.torque = torque;
-        if !ship.is_driven() {
-            let body = &mut self.physics.bodies[ship.body];
-            body.reset_forces(false);
-            body.reset_torques(false);
+        ship.stop_driving(&mut self.physics.bodies[ship.body]);
+        Ok(())
+    }
+
+    /// What ship `id`'s reaction wheels do from now on, until this is set again (see [`Steering`]).
+    pub fn set_ship_steering(&mut self, id: u32, steering: &Steering) -> Result<(), PhysicsError> {
+        if !steering.is_valid() {
+            return Err(PhysicsError::Invalid(
+                "a steering torque must be finite and not negative, and commands within -1..=1",
+            ));
         }
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        ship.steering = *steering;
+        ship.stop_driving(&mut self.physics.bodies[ship.body]);
         Ok(())
     }
 
@@ -510,20 +580,8 @@ impl World {
             return Err(PhysicsError::Invalid("too many steps in one call"));
         }
         for _ in 0..steps {
-            for ship in self.ships.values().filter(|s| s.is_driven()) {
-                // The forces turn with the ship, so they are put in world terms every step.
-                let body = &mut self.physics.bodies[ship.body];
-                let pose = *body.position();
-                body.reset_forces(false);
-                body.reset_torques(false);
-                for f in &ship.forces {
-                    body.add_force_at_point(
-                        pose.rotation * vector(f.force),
-                        pose.transform_point(vector(f.point)),
-                        true,
-                    );
-                }
-                body.add_torque(pose.rotation * vector(ship.torque), true);
+            for ship in self.ships.values_mut() {
+                ship.drive(&mut self.physics.bodies[ship.body]);
             }
             self.physics.step();
         }

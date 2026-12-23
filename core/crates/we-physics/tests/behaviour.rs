@@ -513,3 +513,217 @@ fn bad_arguments_are_refused() {
     assert_eq!(world.ship_count(), 1);
     assert_eq!(world.section_count(), 0);
 }
+
+/// A rocket of 3 × 12 × 3 blocks of 600 kg: about 65 t, and slow to turn over.
+fn rocket() -> Vec<ShipBlock> {
+    let mut blocks = Vec::new();
+    for x in 0..3 {
+        for y in 0..12 {
+            for z in 0..3 {
+                blocks.push(ShipBlock::full([x, y, z], 600.0));
+            }
+        }
+    }
+    blocks
+}
+
+/// A world with only [`rocket`] as ship 1, weightless.
+fn rocket_in_space(motion: &ShipMotion) -> World {
+    let mut world = World::new();
+    world.add_ship(1, motion, &rocket()).unwrap();
+    world.set_ship_gravity(1, 0.0).unwrap();
+    world
+}
+
+fn wheels(torque: f64, command: [f64; 3], assist: bool) -> Steering {
+    Steering {
+        torque,
+        command,
+        assist,
+    }
+}
+
+fn length(v: [f64; 3]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+#[test]
+fn wheels_turn_a_ship_at_a_steady_rate_and_then_hold_it() {
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0, 0.0, 1.0], true))
+        .unwrap();
+    run(&mut world, 120);
+    let turning = state(&world, 1).motion.angvel;
+    assert!((turning[2] - TURN_RATE).abs() < 0.01, "{turning:?}");
+    assert!(turning[0].abs() + turning[1].abs() < 1e-9, "{turning:?}");
+
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0; 3], true))
+        .unwrap();
+    run(&mut world, 180);
+    let stopped = state(&world, 1).motion;
+    assert!(length(stopped.angvel) < 1e-3, "{stopped:?}");
+    run(&mut world, 600);
+    let later = state(&world, 1).motion;
+    assert!((tilt(&later) - tilt(&stopped)).abs() < 1e-3, "{later:?}");
+}
+
+#[test]
+fn wheels_hold_a_ship_against_an_off_centre_thruster() {
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    // 1 MN, 0.8 blocks off the centre of mass: 0.8 MN·m, which one wheel can hold.
+    let push = ShipForce {
+        force: [0.0, 1.0e6, 0.0],
+        point: [2.3, 0.0, 1.5],
+    };
+    world.set_ship_controls(1, &[push], [0.0; 3]).unwrap();
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0; 3], true))
+        .unwrap();
+    run(&mut world, 600);
+    let s = state(&world, 1).motion;
+    assert!(tilt(&s) < 0.01, "{s:?}");
+    assert!(s.linvel[1] > 150.0 && s.linvel[0].abs() < 2.0, "{s:?}");
+
+    // Twice as far off, it is more than the wheel can hold: the ship tumbles.
+    let push = ShipForce {
+        point: [3.1, 0.0, 1.5],
+        ..push
+    };
+    world.set_ship_controls(1, &[push], [0.0; 3]).unwrap();
+    run(&mut world, 300);
+    let s = state(&world, 1).motion;
+    assert!(length(s.angvel) > 1.0, "{s:?}");
+}
+
+#[test]
+fn weak_wheels_bring_a_heavy_ship_back_without_swinging_past() {
+    // Bumped to 0.15 rad/s, which takes the wheels about five seconds to stop.
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    let weak = wheels(2.0e4, [0.0; 3], true);
+    world.set_ship_steering(1, &weak).unwrap();
+    run(&mut world, 1);
+    // Bumped by a torque: set_ship_motion would take the attitude held along.
+    let inertia = world.ship_mass(1).unwrap().inertia[0][0];
+    let kick = [inertia * 0.15 * 60.0, 0.0, 0.0];
+    world.set_ship_controls(1, &[], kick).unwrap();
+    run(&mut world, 1);
+    world.set_ship_controls(1, &[], [0.0; 3]).unwrap();
+    let mut worst: f64 = 0.0;
+    let mut past: f64 = 0.0;
+    let mut returning = false;
+    for _ in 0..60 * 60 {
+        run(&mut world, 1);
+        let m = state(&world, 1).motion;
+        let angle = 2.0 * m.rotation[0].atan2(m.rotation[3]);
+        returning |= m.angvel[0] < 0.0;
+        worst = worst.max(angle);
+        if returning {
+            past = past.max(-angle);
+        }
+    }
+    let end = state(&world, 1).motion;
+    assert!(worst > 0.1, "{worst}");
+    assert!(past < 0.02, "swung {past} rad past");
+    assert!(tilt(&end) < 0.005 && length(end.angvel) < 1e-3, "{end:?}");
+}
+
+#[test]
+fn a_ship_knocked_far_off_holds_the_attitude_it_ends_up_in() {
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    world
+        .set_ship_steering(1, &wheels(1.0e5, [0.0; 3], true))
+        .unwrap();
+    run(&mut world, 1);
+    let inertia = world.ship_mass(1).unwrap().inertia[0][0];
+    world
+        .set_ship_controls(1, &[], [inertia * 0.6 * 60.0, 0.0, 0.0])
+        .unwrap();
+    run(&mut world, 1);
+    world.set_ship_controls(1, &[], [0.0; 3]).unwrap();
+    run(&mut world, 60 * 60);
+    let s = state(&world, 1).motion;
+    assert!(tilt(&s) > 0.6 && length(s.angvel) < 1e-3, "{s:?}");
+}
+
+#[test]
+fn without_assist_a_ship_turns_freely() {
+    let mut world = rocket_in_space(&ShipMotion {
+        angvel: [0.3, 0.2, 0.1],
+        ..ShipMotion::at([0.0; 3])
+    });
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0; 3], false))
+        .unwrap();
+    run(&mut world, 600);
+    assert!(length(state(&world, 1).motion.angvel) > 0.2);
+
+    // A command is plain torque: the ship turns faster and faster.
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0, 0.5, 0.0], false))
+        .unwrap();
+    run(&mut world, 60);
+    let inertia = world.ship_mass(1).unwrap().inertia[1][1];
+    let spin = state(&world, 1).motion.angvel[1];
+    assert!((spin - 0.5e6 / inertia).abs() < 1e-3 * spin, "{spin}");
+}
+
+#[test]
+fn a_steadied_ship_on_the_ground_sleeps_until_its_pilot_turns_it() {
+    let mut world = World::new();
+    floor(&mut world, -2..2, -2..2);
+    world
+        .add_ship(1, &ShipMotion::at([0.0, 0.5, 0.0]), &rocket())
+        .unwrap();
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0; 3], true))
+        .unwrap();
+    run(&mut world, 600);
+    assert!(state(&world, 1).sleeping, "{:?}", state(&world, 1));
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0, 1.0, 0.0], true))
+        .unwrap();
+    run(&mut world, 60);
+    let s = state(&world, 1);
+    assert!(!s.sleeping && s.motion.angvel[1] > 0.3, "{s:?}");
+}
+
+#[test]
+fn a_held_attitude_turns_with_a_ship_put_elsewhere() {
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    world
+        .set_ship_steering(1, &wheels(1.0e6, [0.0; 3], true))
+        .unwrap();
+    run(&mut world, 30);
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let turned = ShipMotion {
+        rotation: [0.0, half, 0.0, half],
+        ..ShipMotion::at([500.0, 0.0, 0.0])
+    };
+    world.set_ship_motion(1, &turned).unwrap();
+    run(&mut world, 120);
+    let s = state(&world, 1).motion;
+    assert!((s.rotation[1] - half).abs() < 1e-6, "{s:?}");
+}
+
+#[test]
+fn bad_steering_is_refused() {
+    let mut world = rocket_in_space(&ShipMotion::at([0.0; 3]));
+    for bad in [
+        wheels(-1.0, [0.0; 3], true),
+        wheels(f64::NAN, [0.0; 3], true),
+        wheels(1.0, [1.5, 0.0, 0.0], true),
+        wheels(1.0, [0.0, f64::NAN, 0.0], true),
+    ] {
+        assert!(matches!(
+            world.set_ship_steering(1, &bad),
+            Err(PhysicsError::Invalid(_))
+        ));
+    }
+    assert_eq!(
+        world.set_ship_steering(2, &Steering::NONE),
+        Err(PhysicsError::UnknownShip(2))
+    );
+}
