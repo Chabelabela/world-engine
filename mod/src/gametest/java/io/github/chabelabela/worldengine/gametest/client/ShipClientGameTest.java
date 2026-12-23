@@ -8,13 +8,17 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.Map;
 import java.util.OptionalLong;
+import java.util.TreeMap;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -27,7 +31,8 @@ import net.minecraft.world.level.levelgen.Heightmap;
  * the test checks that the client gets a copy that matches the server's, that the ship is drawn where the structure
  * was (screenshots, counting gold pixels), that an edit in its plot reaches the client, that its plot is not drawn as
  * terrain, and that a ship comes back, lit, to a player who returns. A second ship is dropped beside the first to fall
- * and tip over onto it. The screenshots are also for a person to look at (CI uploads them).
+ * and tip over onto it. At the end the world is saved, closed and opened again, and both ships must be where they were.
+ * The screenshots are also for a person to look at (CI uploads them).
  * Runs with {@code ./gradlew runClientGameTest}; it needs a display (CI uses a virtual one).
  */
 public class ShipClientGameTest implements FabricClientGameTest {
@@ -36,6 +41,9 @@ public class ShipClientGameTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        TestWorldSave save;
+        Map<Integer, double[]> saved;
+        int goldBefore;
         try (TestSingleplayerContext singleplayer = context.worldBuilder()
                 .adjustSettings(creator -> creator.setWorldType(creator.getNormalPresetList().stream()
                         .filter(type -> type.preset() != null
@@ -151,7 +159,43 @@ public class ShipClientGameTest implements FabricClientGameTest {
                 throw new AssertionError("the ship should be drawn again, lit: " + back + " gold pixels, " + before
                         + " before");
             }
+            goldBefore = before;
+            saved = server.computeOnServer(ShipClientGameTest::positions);
+            save = singleplayer.getWorldSave();
         }
+
+        // Saved, closed and opened again: the ships are read from disk, and stay where they were.
+        try (TestSingleplayerContext reopened = save.open()) {
+            TestServerContext server = reopened.getServer();
+            for (int id : saved.keySet()) {
+                expectInSync(context, server, id, "after reopening");
+            }
+            context.waitTicks(100); // long enough to see a ship that fell for want of its ground
+            Map<Integer, double[]> now = server.computeOnServer(ShipClientGameTest::positions);
+            for (Map.Entry<Integer, double[]> ship : saved.entrySet()) {
+                double[] was = ship.getValue();
+                double[] is = now.get(ship.getKey());
+                if (is == null || Math.abs(is[0] - was[0]) > 0.5 || Math.abs(is[1] - was[1]) > 0.5
+                        || Math.abs(is[2] - was[2]) > 0.5) {
+                    throw new AssertionError("ship " + ship.getKey() + " was at " + Arrays.toString(was)
+                            + " when saved and is at " + Arrays.toString(is));
+                }
+            }
+            int reloaded = goldIn(context.takeScreenshot("worldengine-ship-8-reopened"));
+            if (reloaded < goldBefore / 2) {
+                throw new AssertionError("the ship should be drawn after reopening: " + reloaded + " gold pixels, "
+                        + goldBefore + " before");
+            }
+        }
+    }
+
+    /** Where each ship is, by id. */
+    private static Map<Integer, double[]> positions(MinecraftServer server) {
+        Map<Integer, double[]> positions = new TreeMap<>();
+        for (ShipRecord ship : ShipHost.of(server.overworld()).ships().all()) {
+            positions.put(ship.id(), new double[] {ship.motion().x(), ship.motion().y(), ship.motion().z()});
+        }
+        return positions;
     }
 
     private static ShipRecord newest(MinecraftServer server) {

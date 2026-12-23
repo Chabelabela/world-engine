@@ -1,6 +1,9 @@
 package io.github.chabelabela.worldengine.gametest;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
@@ -16,6 +19,7 @@ import io.github.chabelabela.worldengine.ship.Ships;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
@@ -184,6 +188,34 @@ public class ShipGameTests {
             helper.assertTrue(back.mass() != null && Math.abs(back.mass().mass() - 6_400) < 1e-6,
                     "built from its plot: " + back.mass());
             helper.assertTrue(restarted.failure() == null, "physics runs: " + restarted.failure());
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aSavedShipsGroundIsLoadedBeforeItMoves(GameTestHelper helper) {
+        Ships saved;
+        ShipRecord ship;
+        try (ShipHost host = host(helper)) {
+            ShipAssembly.Result result = ShipAssembly.assemble(host, raft(helper, 4));
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ship = result.ship();
+            saved = host.ships();
+        }
+        // As if it had been saved far from here, where nothing is loaded.
+        double x = ship.motion().x() + 4_000;
+        JsonElement json = Ships.CODEC.encodeStart(JsonOps.INSTANCE, saved).getOrThrow();
+        json.getAsJsonObject().getAsJsonArray("ships").get(0).getAsJsonObject().getAsJsonArray("motion")
+                .set(0, new JsonPrimitive(x));
+        Ships loaded = Ships.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+        int cx = SectionPos.blockToSectionCoord(x);
+        int cz = SectionPos.blockToSectionCoord(ship.motion().z());
+        ServerLevel level = helper.getLevel();
+        helper.assertTrue(level.getChunkSource().getChunkNow(cx, cz) == null, "not loaded yet");
+        try (ShipHost restarted = ShipHost.reloadForTest(level, loaded)) {
+            helper.assertTrue(level.getChunkSource().getChunkNow(cx, cz) != null, "its ground is loaded at once");
+            restarted.tick();
+            helper.assertTrue(restarted.sectionCount() > 0, "and in the physics world from the first step");
         }
         helper.succeed();
     }

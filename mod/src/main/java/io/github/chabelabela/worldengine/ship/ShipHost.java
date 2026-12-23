@@ -236,14 +236,34 @@ public final class ShipHost implements AutoCloseable {
         return fed.size();
     }
 
-    /** Adds every saved ship to the physics world, from its plot. */
+    /** Adds every saved ship to the physics world, from its plot, and loads the terrain around it. */
     void loadAll() {
         for (ShipRecord ship : List.copyOf(ships.all())) {
+            boolean there;
             try {
-                add(ship);
+                there = add(ship);
             } catch (RuntimeException e) {
                 WorldEngineMod.LOGGER.error("Could not load ship {}; forgetting it", ship.id(), e);
                 ships.remove(ship.id());
+                continue;
+            }
+            if (there) {
+                loadTerrain(ship);
+            }
+        }
+    }
+
+    /**
+     * Loads the chunks around {@code ship} now, rather than whenever their ticket gets to them. A saved ship must not
+     * be stepped before its ground is there, or it falls into it or through it: in a server that has just started,
+     * none of that ground is loaded.
+     */
+    private void loadTerrain(ShipRecord ship) {
+        double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), MARGIN);
+        for (int sx = SectionPos.blockToSectionCoord(box[0]); sx <= SectionPos.blockToSectionCoord(box[3]); sx++) {
+            for (int sz = SectionPos.blockToSectionCoord(box[2]); sz <= SectionPos.blockToSectionCoord(box[5]); sz++) {
+                level.getChunkSource().addTicketWithRadius(shipTicket, new ChunkPos(sx, sz), 1);
+                level.getChunk(sx, sz);
             }
         }
     }
