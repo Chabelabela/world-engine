@@ -60,6 +60,7 @@ public class RideGameTests {
         final GameTestHelper helper;
         final ServerLevel level;
         final ShipHost host;
+        private boolean stopped;
         final ShipRecord ship;
 
         /** Those who are sent the ship, and who is aboard. */
@@ -131,8 +132,16 @@ public class RideGameTests {
         @Override
         public void close() {
             helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
-            host.remove(ship.id());
+            if (!stopped) {
+                host.remove(ship.id());
+                host.close();
+            }
+        }
+
+        /** As when the server stops: the ship is let go of, but stays saved. */
+        void stop() {
             host.close();
+            stopped = true;
         }
     }
 

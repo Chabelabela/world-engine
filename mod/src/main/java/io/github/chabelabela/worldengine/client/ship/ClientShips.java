@@ -17,7 +17,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -117,11 +116,6 @@ public final class ClientShips {
                 : placed.stream().filter(ship -> ship != seenThrough).toList());
         ClientTickEvents.START_CLIENT_TICK.register(ClientShips::advance);
         ClientTickEvents.END_CLIENT_TICK.register(ClientShips::tick);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            clear();
-            level = null;
-            universe = false;
-        });
     }
 
     /**
@@ -178,7 +172,10 @@ public final class ClientShips {
         return ship == null ? 0 : ship.meshes().size();
     }
 
-    /** Forgets the ships if the client has changed level, and returns the level (null for none). */
+    /**
+     * Forgets the ships if the client has changed or left its level, and returns the level (null for none). Fabric's
+     * disconnect event won't do for that: it may come on the network's thread, while the ships are being drawn.
+     */
     private static ClientLevel currentLevel() {
         ClientLevel now = Minecraft.getInstance().level;
         if (now != level) {

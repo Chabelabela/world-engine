@@ -167,4 +167,14 @@ For a submarine of your own, watch *Buoyancy* on the panel: with empty tanks it 
 - A submarine with little of it above the water bobs for up to a minute after it comes up.
 - The blocks have no recipes yet.
 
-**Not checked:** how it looks and feels on a real graphics card, the sounds by ear, a dedicated server (it needs Minecraft's EULA accepted, which is the owner's to do), and a network between two machines.
+**Not checked:** how it looks and feels on a real graphics card, the sounds by ear, and a network between two machines.
+
+**Checked afterwards: a real dedicated server** (2026-12-24, after the owner accepted Minecraft's EULA). The built jar on a Fabric 26.3 server, with two players over a link 80 to 140 ms slow each way:
+
+- They sit, dive, steer, come up, get up and walk about in the submarine: both are aboard on every tick, never in the water, and nobody is kicked for flying.
+- One leaves and comes back: in the same place aboard. The server stops and starts again with both aboard: both come back where they were.
+- That turned up three faults, all fixed:
+  1. A client could crash when its server closed: its ships' meshes were thrown away on the network's thread while they were being drawn.
+  2. Whoever sat in a seat when the server stopped, or quit a single-player world sitting, came back a tenth of a block inside the floor and fell through it. They now come back beside the seat, as those who only leave a server do.
+  3. Fast ships could fall through the ground. See decision 7 of the [M2 overview](2026-11-24-m2-overview.md).
+- For its first second or two a server closes every connection, as vanilla's does. It takes longer with ships: it loads each one, and the ground around it, before anything moves.

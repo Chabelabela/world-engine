@@ -141,8 +141,21 @@ public final class HostRiders {
         kept.forEach(entities::worldengine$keep);
     }
 
-    /** The ships stop: everyone is vanilla's again. */
+    /**
+     * The ships are about to stop: everyone is vanilla's again. Players are saved only after that, when a seat has no
+     * ship any more, so whoever sits gets their place beside it now.
+     */
     public void close() {
+        for (SeatEntity seat : seats) {
+            RideShip ship = seat.ship();
+            for (Entity passenger : seat.getPassengers()) {
+                Riding riding = Riding.of(passenger);
+                if (ship != null && riding != null && passenger instanceof ServerPlayer player) {
+                    riding.told = seat.beside(ship, player);
+                    riding.up = ship.frame().up(Direction.UP);
+                }
+            }
+        }
         keep(Set.of());
     }
 

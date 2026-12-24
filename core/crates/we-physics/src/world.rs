@@ -5,10 +5,12 @@ use crate::blocks::{
 };
 use crate::floating::{Afloat, Fittings, Floating, Moving, Six};
 use crate::steering::{self, Steering};
+use crate::sweep::Feelers;
 use crate::water::{STILL_WATER, Water};
 use crate::{SECTION_BLOCKS, SECTION_SIZE, SECTION_WORDS};
 use rapier3d_f64::parry::bounding_volume::Aabb;
 use rapier3d_f64::prelude::*;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -18,6 +20,8 @@ pub const STEP_SECONDS: f64 = 1.0 / 60.0;
 pub const MAX_STEPS: u32 = 600;
 /// A new ship's gravity in m/s², until [`World::set_ship_gravity`] says otherwise.
 pub const STANDARD_GRAVITY: f64 = 9.81;
+/// No ship gets faster than this, in m/s: some 6 times a low orbit's speed around the home planet.
+pub const MAX_SPEED: f64 = 2000.0;
 /// Most forces one ship may have (one per thruster).
 pub const MAX_SHIP_FORCES: usize = 4096;
 /// Most parts one ship may have to work with in the water ([`Fittings::len`]).
@@ -108,10 +112,13 @@ struct Ship {
     mass: ShipMass,
     forces: Vec<ShipForce>,
     torque: [f64; 3],
+    /// What pulls on every part of it besides its gravity, in m/s².
+    pull: Vector,
     steering: Steering,
     /// The attitude the wheels hold, if they do.
     held: Option<Rotation>,
     floating: Floating,
+    feelers: Feelers,
     /// How it moved in the last step in the water: velocity and spin.
     moved: [f64; 6],
 }
@@ -156,7 +163,7 @@ impl Ship {
     /// What thrusters and wheels do this step, if there are any.
     fn parts(&mut self, body: &RigidBody) -> Option<Push> {
         let pushed = !self.forces.is_empty() || self.torque != [0.0; 3];
-        if !pushed && !self.steering.is_active() {
+        if !pushed && !self.steering.is_active() && self.pull == Vector::ZERO {
             return None;
         }
         // The forces turn with the ship, so they are put in world terms every step.
@@ -179,7 +186,8 @@ impl Ship {
                 torque,
             );
         }
-        Some((rotation * force, rotation * torque))
+        let pull = self.pull * self.mass.mass;
+        Some((rotation * force + pull, rotation * torque))
     }
 
     /// What acts on the ship this step if it is in the water, or has some aboard: `parts`, and the water. True if it
@@ -317,6 +325,10 @@ impl Build {
             mass,
         })
     }
+
+    fn feelers(&self) -> Feelers {
+        Feelers::new(&self.full, &self.boxes, vector(self.mass.center))
+    }
 }
 
 /// Terrain and ships. See the crate documentation.
@@ -368,6 +380,16 @@ fn section_origin(pos: SectionPos) -> Vector {
     )
 }
 
+/// The section `p` is in.
+fn section_at(p: Vector) -> SectionPos {
+    let at = |v: f64| (v / f64::from(SECTION_SIZE)).floor() as i32;
+    SectionPos {
+        x: at(p.x),
+        y: at(p.y),
+        z: at(p.z),
+    }
+}
+
 fn motion_pose(motion: &ShipMotion) -> Result<Pose, PhysicsError> {
     if !(finite(&motion.position)
         && finite(&motion.rotation)
@@ -393,6 +415,9 @@ impl World {
         // Each ship's gravity scale is its local g (World::set_ship_gravity).
         physics.gravity = Vector::NEG_Y;
         physics.integration_parameters.dt = STEP_SECONDS;
+        physics
+            .integration_parameters
+            .normalized_max_linear_velocity = MAX_SPEED;
         Self {
             physics,
             terrain: None,
@@ -599,10 +624,12 @@ impl World {
                 body: handle,
                 mass: build.mass,
                 forces: Vec::new(),
+                pull: Vector::ZERO,
                 torque: [0.0; 3],
                 steering: Steering::NONE,
                 held: None,
                 floating: Floating::new(blocks),
+                feelers: build.feelers(),
                 moved: [0.0; 6],
             },
         );
@@ -629,6 +656,7 @@ impl World {
         ship.body = handle;
         ship.mass = build.mass;
         ship.floating.rebuild(blocks, &pose, &self.water);
+        ship.feelers = build.feelers();
         Ok(())
     }
 
@@ -697,6 +725,39 @@ impl World {
         }
         self.ship_body(id)?.set_gravity_scale(gravity, true);
         Ok(())
+    }
+
+    /// How ship `id` falls: with `gravity` along −Y, and `pull` (m/s², in the world's axes) on top of it. As
+    /// [`Self::set_ship_gravity`], but for a fall that changes all the time: it doesn't wake the ship.
+    pub fn set_ship_fall(
+        &mut self,
+        id: u32,
+        gravity: f64,
+        pull: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        if !(gravity.is_finite() && finite(&pull)) {
+            return Err(PhysicsError::Invalid("a ship's fall must be finite"));
+        }
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        ship.pull = vector(pull);
+        self.physics.bodies[ship.body].set_gravity_scale(gravity, false);
+        Ok(())
+    }
+
+    /// Stops ship `id` as it is, or lets it go on just as it was moving. Nothing acts on a ship that is stopped.
+    pub fn set_ship_stopped(&mut self, id: u32, stopped: bool) -> Result<(), PhysicsError> {
+        self.ship_body(id)?.set_enabled(!stopped);
+        Ok(())
+    }
+
+    /// Where ship `id`'s centre of mass is, in world coordinates.
+    pub fn ship_center(&self, id: u32) -> Option<[f64; 3]> {
+        let ship = self.ships.get(&id)?;
+        let pose = self.physics.bodies[ship.body].position();
+        Some(array(pose.transform_point(vector(ship.mass.center))))
     }
 
     /// The forces and torque (N·m, in the ship's frame) that act on ship `id`
@@ -819,12 +880,73 @@ impl World {
             return Err(PhysicsError::Invalid("too many steps in one call"));
         }
         for _ in 0..steps {
+            let mut from = Vec::with_capacity(self.ships.len());
             for ship in self.ships.values_mut() {
-                ship.drive(&mut self.physics.bodies[ship.body], &self.water);
+                let body = &mut self.physics.bodies[ship.body];
+                ship.drive(body, &self.water);
+                from.push(*body.position());
             }
             self.physics.step();
+            self.stop_at_terrain(&from);
         }
         Ok(())
+    }
+
+    /// Puts ships that passed into terrain in the last step, from the poses `from`, back to where they met it.
+    fn stop_at_terrain(&mut self, from: &[Pose]) {
+        if self.terrain.is_none() && self.sections.is_empty() {
+            return;
+        }
+        for (ship, from) in self.ships.values().zip(from) {
+            let body = &self.physics.bodies[ship.body];
+            if body.is_sleeping() {
+                continue;
+            }
+            // One feeler is mostly in the same section as the last.
+            let first = section_at(from.translation);
+            let last = Cell::new((first, self.sections.get(&first)));
+            let met = ship.feelers.stop(
+                from,
+                body.position(),
+                |a, b| self.has_terrain(a, b),
+                |p| {
+                    let pos = section_at(p);
+                    if last.get().0 != pos {
+                        last.set((pos, self.sections.get(&pos)));
+                    }
+                    last.get()
+                        .1
+                        .is_some_and(|section| self.is_solid(section, p - section_origin(pos), p))
+                },
+            );
+            if let Some(pose) = met {
+                self.physics.bodies[ship.body].set_position(pose, true);
+            }
+        }
+    }
+
+    /// Whether any section between the corners `a` and `b` has terrain that collides.
+    fn has_terrain(&self, a: Vector, b: Vector) -> bool {
+        let (a, b) = (section_at(a), section_at(b));
+        (a.y..=b.y).any(|y| {
+            (a.z..=b.z).any(|z| {
+                (a.x..=b.x).any(|x| {
+                    self.sections
+                        .get(&SectionPos { x, y, z })
+                        .is_some_and(|s| s.partial.is_some() || s.full.iter().any(|&w| w != 0))
+                })
+            })
+        })
+    }
+
+    /// Whether `p`, which is at `local` in `section`, is inside a block.
+    fn is_solid(&self, section: &Section, local: Vector, p: Vector) -> bool {
+        let local = local.clamp(Vector::ZERO, Vector::splat(15.0));
+        let index = local.y as usize * 256 + local.z as usize * 16 + local.x as usize;
+        section.full[index / 64] >> (index % 64) & 1 == 1
+            || section
+                .partial
+                .is_some_and(|c| self.physics.colliders[c].shape().contains_local_point(p))
     }
 
     /// The number of ships.

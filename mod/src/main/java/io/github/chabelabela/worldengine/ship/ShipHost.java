@@ -894,8 +894,8 @@ public final class ShipHost implements AutoCloseable {
     @Override
     public void close() {
         stopped = true;
-        LIVE.remove(this);
         riders.close();
+        LIVE.remove(this);
         try {
             physics.close();
             if (takeMotions()) {

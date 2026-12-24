@@ -317,33 +317,91 @@ fn removing_the_ground_wakes_a_ship_and_drops_it() {
     assert_eq!(world.section_count(), 3);
 }
 
-#[test]
-fn a_fast_ship_does_not_tunnel_through_one_block_of_floor() {
-    let mut world = World::new();
-    let mut layer = EMPTY;
-    for word in &mut layer[(15 * 256) / 64..] {
-        *word = u64::MAX; // y = 15: the floor is the one block layer at y = −1
+/// A floor of `size` × `size` sections around the origin, `thick` blocks thick, with its top at y = 0; or of slabs, half
+/// a block thick, if `thick` is 0.
+fn thin_floor(world: &mut World, size: i32, thick: usize) {
+    let mut layers = EMPTY;
+    layers[(16 - thick) * 4..].fill(u64::MAX);
+    let slabs: Vec<Cuboid> = (0..256)
+        .map(|i| [f64::from(i % 16), f64::from(i / 16)])
+        .map(|[x, z]| Cuboid::new([x, 15.5, z], [x + 1.0, 16.0, z + 1.0]))
+        .collect();
+    let slabs = if thick == 0 { &slabs[..] } else { &[] };
+    for x in -size / 2..size - size / 2 {
+        for z in -size / 2..size - size / 2 {
+            world
+                .set_section(SectionPos { x, y: -1, z }, &layers, slabs)
+                .unwrap();
+        }
     }
-    world
-        .set_section(
-            SectionPos {
-                x: -1,
-                y: -1,
-                z: -1,
-            },
-            &layer,
-            &[],
-        )
-        .unwrap();
-    let mut motion = ShipMotion::at([-8.0, 60.0, -8.0]);
-    motion.linvel = [0.0, -300.0, 0.0];
-    world.add_ship(1, &motion, &cube(2, 2500.0)).unwrap();
-    run(&mut world, 120);
-    let s = state(&world, 1);
-    assert!(
-        s.motion.position[1] > -0.01 && s.motion.position[1] < 0.01,
-        "{s:?}"
-    );
+}
+
+/// Lets a cube of `n` blocks a side hit a floor as thick as `thick` says at `velocity`, from 16 heights that spread over
+/// a step's way. How deep each got, and whether it stays there.
+fn slam(n: i32, thick: usize, velocity: [f64; 3], angvel: [f64; 3]) -> Vec<(f64, bool)> {
+    let fall = -velocity[1] * STEP_SECONDS;
+    (0..16)
+        .map(|k| {
+            let mut world = World::new();
+            thin_floor(&mut world, 8, thick);
+            let height = 20.0 + f64::from(k) / 16.0 * fall;
+            // So that it hits the middle of the floor.
+            let ahead = height / -velocity[1];
+            let mut motion =
+                ShipMotion::at([0.3 - velocity[0] * ahead, height, 0.1 - velocity[2] * ahead]);
+            motion.linvel = velocity;
+            motion.angvel = angvel;
+            world.add_ship(1, &motion, &cube(n, 2500.0)).unwrap();
+            let mut deepest: f64 = 0.0;
+            for _ in 0..90 {
+                run(&mut world, 1);
+                deepest = deepest.min(state(&world, 1).motion.position[1]);
+            }
+            let y = state(&world, 1).motion.position[1];
+            (deepest, y > -2.0 * f64::from(n))
+        })
+        .collect()
+}
+
+#[test]
+fn a_fast_ship_does_not_tunnel_through_the_floor() {
+    for thick in [0, 1, 3] {
+        for n in [1, 3, 7] {
+            for speed in [30.0, 60.0, 150.0, 300.0, 600.0, 1000.0, 1900.0] {
+                for (deepest, _) in slam(n, thick, [0.0, -speed, 0.0], [0.0; 3]) {
+                    assert!(
+                        deepest > -0.3,
+                        "{n}³ at {speed} m/s got {deepest} into {thick}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fast_ship_that_comes_in_slanted_and_turning_stays_above_the_floor() {
+    for thick in [0, 1] {
+        for n in [1, 3, 7] {
+            for speed in [60.0, 300.0, 1000.0] {
+                let way = [0.8 * speed, -0.6 * speed, 0.1 * speed];
+                for (deepest, stays) in slam(n, thick, way, [2.0, 1.0, -3.0]) {
+                    assert!(stays, "{n}³ at {speed} m/s got {deepest} through {thick}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn no_ship_gets_faster_than_max_speed() {
+    let mut world = World::new();
+    let mut motion = ShipMotion::at([0.0; 3]);
+    motion.linvel = [5.0 * MAX_SPEED, 0.0, 0.0];
+    world.add_ship(1, &motion, &cube(1, 1000.0)).unwrap();
+    run(&mut world, 60);
+    let speed = state(&world, 1).motion.linvel[0];
+    assert!((speed - MAX_SPEED).abs() < 1.0, "{speed}");
 }
 
 #[test]

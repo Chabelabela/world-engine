@@ -27,6 +27,7 @@ mod floating;
 mod hull;
 mod level;
 mod steering;
+mod sweep;
 mod water;
 mod world;
 
@@ -39,8 +40,8 @@ pub use floating::{
 pub use steering::{Steering, TURN_RATE};
 pub use water::STILL_WATER;
 pub use world::{
-    MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_STEPS, PhysicsError, STANDARD_GRAVITY, STEP_SECONDS,
-    SectionPos, ShipForce, ShipMotion, ShipState, World,
+    MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_SPEED, MAX_STEPS, PhysicsError, STANDARD_GRAVITY,
+    STEP_SECONDS, SectionPos, ShipForce, ShipMotion, ShipState, World,
 };
 
 /// Blocks along each edge of a terrain section.

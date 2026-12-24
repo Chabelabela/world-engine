@@ -319,6 +319,23 @@ public class FlightGameTests {
         helper.succeed();
     }
 
+    /** A server that stops lets go of its ships before it saves its players. */
+    @GameTest
+    public void whoSitsWhenTheServerStopsComesBackBesideTheSeat(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            rocket(deck);
+            ServerPlayer player = aboard(deck, 1.5, 0, -1.5);
+            sit(deck, player);
+            deck.tick(2);
+            deck.stop();
+            HostRiders.Berth berth = HostRiders.berth(player);
+            helper.assertTrue(berth != null && berth.ship() == deck.ship.id()
+                    && berth.place().distanceTo(new Vec3(1.5, 0, -1.5)) < 1.0E-3, "beside the seat: " + berth);
+            leave(player);
+        }
+        helper.succeed();
+    }
+
     /** Everyone who sees a ship knows its throttle: those who come later too. */
     @GameTest
     public void whoSeesItIsToldItsThrottle(GameTestHelper helper) {
