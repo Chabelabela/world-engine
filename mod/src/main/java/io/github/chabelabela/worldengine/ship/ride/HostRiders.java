@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship.ride;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.chabelabela.worldengine.content.ControlSeatBlock;
 import io.github.chabelabela.worldengine.mixin.ServerLevelAccessor;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.Shipyard;
@@ -14,6 +15,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -41,15 +43,22 @@ public final class HostRiders {
     static final double JOIN_DISTANCE = 8;
     /** The seconds a client's ship may be behind the server's, for the distance above. */
     static final double JOIN_LAG = 1;
+    /** Who comes back to the game sits down in their seat if they are this near to it by then. */
+    private static final double BESIDE_SEAT = 3;
     /** A client that is this many jumps behind won't say so any more. */
     private static final int MOST_AHEAD = 8;
 
-    /** Where a player who logs out aboard a ship is in it: saved with the player. */
-    public record Berth(int ship, Vec3 place, Direction up) {
+    /**
+     * Where a player who logs out aboard a ship is in it: saved with the player. If they sit, that is beside their
+     * {@code seat}, a block of the ship's plot, as someone else may sit there when they come back; else that is null.
+     */
+    public record Berth(int ship, Vec3 place, Direction up, BlockPos seat) {
         public static final Codec<Berth> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.INT.fieldOf("ship").forGetter(Berth::ship),
                 Vec3.CODEC.fieldOf("place").forGetter(Berth::place),
-                Direction.CODEC.fieldOf("up").forGetter(Berth::up)).apply(i, Berth::new));
+                Direction.CODEC.fieldOf("up").forGetter(Berth::up),
+                BlockPos.CODEC.optionalFieldOf("seat").forGetter(b -> Optional.ofNullable(b.seat())))
+                .apply(i, (ship, place, up, seat) -> new Berth(ship, place, up, seat.orElse(null))));
     }
 
     /** What vanilla's packet listener does for the players aboard, by {@code ServerGamePacketListenerImplMixin}. */
@@ -332,6 +341,7 @@ public final class HostRiders {
             return; // told before their client knew that they sat down
         }
         int now = riding == null ? 0 : riding.ship;
+        BlockPos seat = riding == null ? null : riding.seat;
         RideShip ship = RideShips.get(player.level(), payload.ship());
         if (ship == null || !finite(payload.place()) || !ShipRides.inReach(ship, payload.place())
                 || !ShipRides.takesPart(player)) {
@@ -339,6 +349,7 @@ public final class HostRiders {
                 RideShip left = ShipRides.shipOf(player);
                 ShipRides.takeOff(player);
                 riding.landing = left == null ? JOIN_DISTANCE : joinDistance(left, player.position());
+                riding.seat = seat; // a client that has just joined may say so before it hears that it is aboard
             }
             return;
         }
@@ -356,6 +367,12 @@ public final class HostRiders {
         riding.asked = payload.place();
         riding.up = payload.up();
         riding.standing = payload.standing();
+        riding.seat = null;
+        if (seat != null && player.isAlive() && Plots.at(player.level(), seat) == ship
+                && Vec3.atCenterOf(seat).closerThan(ship.toPlot(payload.place()), BESIDE_SEAT)
+                && player.level().getBlockState(seat).getBlock() instanceof ControlSeatBlock) {
+            SeatEntity.sit(player, ship, seat); // unless someone else does by now
+        }
     }
 
     private static boolean finite(Vec3 v) {
@@ -451,11 +468,15 @@ public final class HostRiders {
         }
         SeatEntity seat = SeatEntity.of(player);
         RideShip ship = seat == null ? null : seat.ship();
-        return ship == null ? new Berth(riding.ship, riding.told, riding.up)
-                : new Berth(riding.ship, seat.beside(ship, player), ship.frame().up(Direction.UP));
+        BlockPos in = seat == null ? riding.seat : seat.seat();
+        return ship == null ? new Berth(riding.ship, riding.told, riding.up, in)
+                : new Berth(riding.ship, seat.beside(ship, player), ship.frame().up(Direction.UP), in);
     }
 
-    /** {@code player} joined: back aboard the ship they left the game on, wherever it is now. */
+    /**
+     * {@code player} joined: back aboard the ship they left the game on, wherever it is now. If they sat, they are put
+     * beside their seat first, and sit down once their client tells that it has the ship ({@link #told}).
+     */
     private static void comeBack(ServerPlayer player) {
         Berth berth = ((Sleeper) player).worldengine$takeBerth();
         ShipHost host = berth == null ? null : ShipHost.of(player.level());
@@ -464,8 +485,14 @@ public final class HostRiders {
                 || !ServerPlayNetworking.canSend(player, ShipPayloads.PlaceAboard.TYPE)) {
             return;
         }
+        comeBack(player, ship, berth);
+    }
+
+    /** {@code player} is back aboard {@code ship}, where {@code berth} says. */
+    public static void comeBack(ServerPlayer player, RideShip ship, Berth berth) {
         ShipRides.tell(player, ship, berth.place(), berth.up(), false);
         Vec3 at = ship.frame().toWorld(berth.place());
         player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot());
+        Riding.of(player).seat = berth.seat();
     }
 }

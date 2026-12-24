@@ -18,6 +18,8 @@ use std::fmt;
 pub const STEP_SECONDS: f64 = 1.0 / 60.0;
 /// Most steps one [`World::step`] call may take (ten seconds).
 pub const MAX_STEPS: u32 = 600;
+/// With less gravity than this, in m/s², there is no telling what a ship weighs.
+const WEIGHTLESS: f64 = 1e-3;
 /// A new ship's gravity in m/s², until [`World::set_ship_gravity`] says otherwise.
 pub const STANDARD_GRAVITY: f64 = 9.81;
 /// No ship gets faster than this, in m/s: some 6 times a low orbit's speed around the home planet.
@@ -72,6 +74,9 @@ pub struct ShipState {
     pub id: u32,
     pub motion: ShipMotion,
     pub sleeping: bool,
+    /// How much of its weight something held up when that was last [measured](World::measure_weights), and with it that
+    /// of all aboard: 1 at rest and in steady flight, 0 in free fall, more while it brakes its fall. 1 without gravity.
+    pub weight: f64,
 }
 
 /// A force on a ship, in its own frame: `force` newtons at `point`, both turning with the ship.
@@ -121,6 +126,47 @@ struct Ship {
     feelers: Feelers,
     /// How it moved in the last step in the water: velocity and spin.
     moved: [f64; 6],
+    scales: Scales,
+}
+
+/// What a ship weighs: its speed when that was last measured, and what its fall alone has added to it since, and in how
+/// many seconds.
+struct Scales {
+    velocity: Vector,
+    fallen: Vector,
+    seconds: f64,
+    weight: f64,
+}
+
+impl Scales {
+    fn new(velocity: Vector) -> Self {
+        Self {
+            velocity,
+            fallen: Vector::ZERO,
+            seconds: 0.0,
+            weight: 1.0,
+        }
+    }
+
+    fn fall(&mut self, fall: Vector) {
+        self.fallen += fall * STEP_SECONDS;
+        self.seconds += STEP_SECONDS;
+    }
+
+    /// Whatever the ship did besides falling, something made it do.
+    fn measure(&mut self, velocity: Vector, gravity: f64) {
+        if self.seconds > 0.0 {
+            let held = (velocity - self.velocity - self.fallen) / self.seconds;
+            self.weight = if gravity < WEIGHTLESS {
+                1.0
+            } else {
+                held.y / gravity
+            };
+        }
+        self.velocity = velocity;
+        self.fallen = Vector::ZERO;
+        self.seconds = 0.0;
+    }
 }
 
 /// A force and a torque about the centre of mass, in the world's frame.
@@ -631,6 +677,7 @@ impl World {
                 floating: Floating::new(blocks),
                 feelers: build.feelers(),
                 moved: [0.0; 6],
+                scales: Scales::new(vector(motion.linvel)),
             },
         );
         Ok(())
@@ -645,9 +692,10 @@ impl World {
         let pose = *old.position();
         // The centre of mass is another point of the ship now, which moves differently if the ship turns.
         let way = pose.rotation * (vector(build.mass.center) - vector(ship.mass.center));
+        let faster = old.angvel().cross(way);
         let builder = RigidBodyBuilder::dynamic()
             .pose(pose)
-            .linvel(old.linvel() + old.angvel().cross(way))
+            .linvel(old.linvel() + faster)
             .angvel(old.angvel())
             .gravity_scale(old.gravity_scale());
         self.physics.remove_body(ship.body);
@@ -655,6 +703,7 @@ impl World {
         let ship = self.ships.get_mut(&id).expect("found above");
         ship.body = handle;
         ship.mass = build.mass;
+        ship.scales.velocity += faster;
         ship.floating.rebuild(blocks, &pose, &self.water);
         ship.feelers = build.feelers();
         Ok(())
@@ -744,6 +793,22 @@ impl World {
             .ok_or(PhysicsError::UnknownShip(id))?;
         ship.pull = vector(pull);
         self.physics.bodies[ship.body].set_gravity_scale(gravity, false);
+        Ok(())
+    }
+
+    /// Works out what every ship weighs ([`ShipState::weight`]) from all it did since this was last called. Being held in
+    /// place or on its way by [`Self::set_ship_motion`] counts, as if something had carried it.
+    pub fn measure_weights(&mut self) {
+        for ship in self.ships.values_mut() {
+            let body = &self.physics.bodies[ship.body];
+            ship.scales.measure(body.linvel(), body.gravity_scale());
+        }
+    }
+
+    /// What ship `id` did so far doesn't count for its weight: its speed is now seen from elsewhere.
+    pub fn forget_weight(&mut self, id: u32) -> Result<(), PhysicsError> {
+        let velocity = self.ship_body(id)?.linvel();
+        self.ships.get_mut(&id).expect("just found").scales = Scales::new(velocity);
         Ok(())
     }
 
@@ -884,6 +949,8 @@ impl World {
             for ship in self.ships.values_mut() {
                 let body = &mut self.physics.bodies[ship.body];
                 ship.drive(body, &self.water);
+                ship.scales
+                    .fall(ship.pull - Vector::Y * body.gravity_scale());
                 from.push(*body.position());
             }
             self.physics.step();
@@ -980,6 +1047,7 @@ impl World {
                 angvel: array(body.angvel()),
             },
             sleeping: body.is_sleeping(),
+            weight: ship.scales.weight,
         }
     }
 

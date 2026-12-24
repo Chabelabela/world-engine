@@ -314,14 +314,69 @@ public class FlightGameTests {
             HostRiders.Berth berth = HostRiders.berth(player);
             helper.assertTrue(berth != null && berth.ship() == deck.ship.id()
                     && berth.place().distanceTo(new Vec3(1.5, 0, -1.5)) < 1.0E-3, "beside the seat: " + berth);
+            helper.assertTrue(deck.ship.anchor().offset(0, 0, -2).equals(berth.seat()), "and which one: " + berth);
+            json = HostRiders.Berth.CODEC.encodeStart(JsonOps.INSTANCE, berth).getOrThrow();
+            helper.assertTrue(HostRiders.Berth.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow().equals(berth), "saved");
+            json.getAsJsonObject().remove("seat");
+            HostRiders.Berth old = HostRiders.Berth.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+            helper.assertTrue(old.seat() == null && old.place().equals(berth.place()), "from before seats were saved");
+            player.stopRiding();
+            RideGameTests.send(player, deck.ship.id(), new Vec3(1.5, 0, -1.5), player.position());
+            berth = HostRiders.berth(player);
+            helper.assertTrue(berth != null && berth.seat() == null, "whoever stands comes back standing: " + berth);
             leave(player);
+        }
+        helper.succeed();
+    }
+
+    /** They are put beside it until their client has the ship; then they sit, if the seat is still there and free. */
+    @GameTest
+    public void whoComesBackSitsDownAgain(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            rocket(deck);
+            int id = deck.ship.id();
+            BlockPos seat = deck.ship.anchor().offset(0, 0, -2);
+            Vec3 beside = new Vec3(1.5, 0, -1.5);
+            HostRiders.Berth berth = new HostRiders.Berth(id, beside, Direction.UP, seat);
+
+            ServerPlayer first = RideGameTests.player(helper, deck.at(0, 20, 0));
+            HostRiders.comeBack(first, deck.ship, berth);
+            deck.tick(3);
+            deck.near(deck.place(first), beside, 1.0E-3, "beside the seat at first");
+            helper.assertTrue(!first.isPassenger(), "their client hasn't got the ship yet");
+            helper.assertTrue(berth.equals(HostRiders.berth(first)), "leaving now loses nothing: "
+                    + HostRiders.berth(first));
+            // Their client may still say that they are aboard nothing before it hears that they are.
+            RideGameTests.send(first, 0, Vec3.ZERO, first.position());
+            helper.assertTrue(!first.isPassenger(), "not yet");
+            RideGameTests.send(first, id, beside, first.position());
+            helper.assertTrue(SeatEntity.of(first) != null && SeatEntity.of(first).seat().equals(seat), "in the seat");
+            deck.tick(2);
+            deck.near(deck.place(first), SEATED, 1.0E-6, "on it");
+
+            ServerPlayer second = RideGameTests.player(helper, deck.at(0, 20, 0));
+            HostRiders.comeBack(second, deck.ship, berth);
+            RideGameTests.send(second, id, beside, second.position());
+            helper.assertTrue(!second.isPassenger() && SeatEntity.of(first) != null, "it is taken");
+            deck.near(deck.place(second), beside, 1.0E-3, "so they stay beside it");
+            first.stopRiding();
+            SeatEntity.at(deck.ship, deck.level, seat).discard();
+            RideGameTests.send(second, id, beside, second.position());
+            helper.assertTrue(!second.isPassenger(), "nobody is made to sit later");
+            leave(first);
+
+            set(deck, 0, 0, -2, Blocks.OAK_PLANKS.defaultBlockState());
+            HostRiders.comeBack(second, deck.ship, berth);
+            RideGameTests.send(second, id, beside, second.position());
+            helper.assertTrue(!second.isPassenger() && Riding.ship(second) == id, "the seat is gone, the ship isn't");
+            leave(second);
         }
         helper.succeed();
     }
 
     /** A server that stops lets go of its ships before it saves its players. */
     @GameTest
-    public void whoSitsWhenTheServerStopsComesBackBesideTheSeat(GameTestHelper helper) {
+    public void whoSitsWhenTheServerStopsComesBackToTheSeat(GameTestHelper helper) {
         try (Deck deck = new Deck(helper)) {
             rocket(deck);
             ServerPlayer player = aboard(deck, 1.5, 0, -1.5);
@@ -331,6 +386,7 @@ public class FlightGameTests {
             HostRiders.Berth berth = HostRiders.berth(player);
             helper.assertTrue(berth != null && berth.ship() == deck.ship.id()
                     && berth.place().distanceTo(new Vec3(1.5, 0, -1.5)) < 1.0E-3, "beside the seat: " + berth);
+            helper.assertTrue(deck.ship.anchor().offset(0, 0, -2).equals(berth.seat()), "and which one: " + berth);
             leave(player);
         }
         helper.succeed();

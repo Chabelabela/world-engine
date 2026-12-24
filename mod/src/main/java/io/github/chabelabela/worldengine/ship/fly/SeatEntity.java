@@ -24,8 +24,9 @@ import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * What someone sits on in a ship's Control Seat: there while they sit, and never saved. It knows the seat's block in the
- * ship's plot, and on the server and on every client it is wherever the ship has that block, with whoever sits on it.
+ * What someone sits on in a ship's Control Seat: there while they sit, and never saved ({@code HostRiders} has those who
+ * come back to the game sit down anew). It knows the seat's block in the ship's plot, and on the server and on every
+ * client it is wherever the ship has that block, with whoever sits on it.
  */
 public final class SeatEntity extends Entity {
     private static final EntityDataAccessor<BlockPos> SEAT = SynchedEntityData.defineId(SeatEntity.class,

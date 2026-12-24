@@ -175,6 +175,6 @@ For a submarine of your own, watch *Buoyancy* on the panel: with empty tanks it 
 - One leaves and comes back: in the same place aboard. The server stops and starts again with both aboard: both come back where they were.
 - That turned up three faults, all fixed:
   1. A client could crash when its server closed: its ships' meshes were thrown away on the network's thread while they were being drawn.
-  2. Whoever sat in a seat when the server stopped, or quit a single-player world sitting, came back a tenth of a block inside the floor and fell through it. They now come back beside the seat, as those who only leave a server do.
+  2. Whoever sat in a seat when the server stopped, or quit a single-player world sitting, came back a tenth of a block inside the floor and fell through it. They now come back beside the seat, as those who only leave a server do. (Since [M3](2026-12-24-m3e-exit-test.md#added-after-the-test), both come back in the seat.)
   3. Fast ships could fall through the ground. See decision 7 of the [M2 overview](2026-11-24-m2-overview.md).
 - For its first second or two a server closes every connection, as vanilla's does. It takes longer with ships: it loads each one, and the ground around it, before anything moves.

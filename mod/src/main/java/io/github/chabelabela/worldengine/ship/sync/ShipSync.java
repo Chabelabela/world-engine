@@ -675,10 +675,10 @@ public final class ShipSync {
         ShipMass mass = ship.mass();
         // Gravity to a tenth: it changes all the time as a ship climbs.
         return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.helm(),
-                mass == null ? 0 : (float) mass.mass(), Math.round(ship.gravity() * 10) / 10F);
+                mass == null ? 0 : (float) mass.mass(), Math.round(ship.gravity() * 10) / 10F, (float) ship.weight());
     }
 
-    /** Tells everyone who sees {@code w} how it is set and what it has to lift, if that changed. */
+    /** Tells everyone who sees {@code w} how it is set, what it lifts and what those aboard weigh, if that changed. */
     private void sendControls(Watched w) {
         ShipPayloads.Controls now = controlsOf(w.ship);
         if (now.equals(w.controls)) {

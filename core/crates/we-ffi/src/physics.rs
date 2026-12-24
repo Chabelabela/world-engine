@@ -7,14 +7,16 @@
 //!   how fast the second runs against the first.
 //! - **orbit**: a body's index and a motion whose position is that of the
 //!   ship's centre of mass, all about that body along axes that don't turn.
-//! - **ship record**, 24 doubles: the id, the motion, 1 if asleep or 0, then
+//! - **ship record**, 25 doubles: the id, the motion, 1 if asleep or 0, then
 //!   how it lies in the water (`we_physics::Afloat`): how high the water
 //!   around it stands (−∞ for none), what it displaces and could displace,
 //!   the water inside it, all in m³, what its pumps throw out in m³/s, and
 //!   the number of its hull, which changes with its spaces; then the body it
 //!   orbits, or −1 on a surface; how often it left the path it coasted on; and
 //!   the seconds until it gets below `we_sim::LOW` if it coasts (infinite if
-//!   it won't, 0 if that isn't known yet). In orbit, its motion is an orbit's.
+//!   it won't, 0 if that isn't known yet); then how much of its weight something
+//!   holds up (`we_physics::ShipState::weight`; 1 in orbit). In orbit, its motion
+//!   is an orbit's.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
@@ -52,7 +54,7 @@ pub const WE_ERR_NO_PLANET: i32 = -6;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 24;
+pub const WE_PHYSICS_SHIP_LEN: usize = 25;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
@@ -816,12 +818,12 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
     i32::try_from(world.0.world().ship_count()).unwrap_or(i32::MAX)
 }
 
-/// Writes the records (24 doubles each) of up to `capacity` ships, by id, to
+/// Writes the records (25 doubles each) of up to `capacity` ships, by id, to
 /// `out`, and returns the number of ships there are.
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `24 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `25 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -849,6 +851,7 @@ pub unsafe extern "C" fn we_physics_read_ships(
                 record[14] = if s.sleeping { 1.0 } else { 0.0 };
                 record[21] = -1.0;
                 record[23] = f64::INFINITY;
+                record[24] = s.weight;
                 if let Some(o) = world.0.orbiting(s.id) {
                     record[1..4].copy_from_slice(&o.orbit.place);
                     record[4..8].copy_from_slice(&o.rotation);

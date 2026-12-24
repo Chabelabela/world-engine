@@ -19,6 +19,7 @@ import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -75,6 +76,9 @@ public final class ShipRecord implements RideShip {
     private ShipFrame frame;
     private ShipFrame before;
     private Pull pull = Pull.NONE;
+    /** How much of its weight something holds up, evened out over a few ticks, and what those aboard feel of that. */
+    private double heldUp = 1;
+    private double weight = 1;
     private final ShipParts parts = new ShipParts();
     private float throttle;
     private boolean assist = true;
@@ -215,6 +219,23 @@ public final class ShipRecord implements RideShip {
 
     void setPull(Pull pull) {
         this.pull = pull;
+    }
+
+    @Override
+    public double weight() {
+        return weight;
+    }
+
+    /**
+     * Something holds up this {@code share} of the ship's weight. Those aboard come to feel it over a few ticks, so that
+     * a bump doesn't lift anyone off their feet, or {@code atOnce}. They never feel more than their usual weight: they
+     * can still jump up a step while the engines push hard.
+     */
+    void setWeight(double share, boolean atOnce) {
+        double now = parts.gravity() ? 1 : Mth.clamp(share, 0, 1);
+        heldUp = atOnce ? now : (heldUp + now) / 2;
+        // In steps, as every change is sent; and engines don't hold a hovering ship up quite evenly.
+        weight = heldUp > 0.9 ? 1 : Math.round(heldUp * 32) / 32.0;
     }
 
     /** The ship crosses a seam: it is where it was, and was a tick ago, on the other side. */

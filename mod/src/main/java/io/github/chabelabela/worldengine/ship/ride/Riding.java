@@ -61,6 +61,11 @@ public final class Riding {
      * from where the ship had it. 0 for one who didn't.
      */
     double landing;
+    /**
+     * On the server: the plot block of the seat a player who has come back to the game sat in when they left it, and sits
+     * down in again once their client has the ship; else null.
+     */
+    BlockPos seat;
     /** On the server: it is shown and ticks whether or not its chunk is ready, as players do ({@link EntityKeeper}). */
     boolean kept;
     /**

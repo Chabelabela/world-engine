@@ -116,6 +116,10 @@ fn physics_call_sequence() {
         assert_eq!(we_physics_read_ships(world, records.as_mut_ptr(), 1), 1);
         assert_eq!(records[0], 1.0);
         assert!(records[2].abs() < 1e-3, "rests on the floor: {records:?}");
+        assert!(
+            (records[24] - 1.0).abs() < 1e-3,
+            "with its weight: {records:?}"
+        );
         let mut mass = [0.0f64; WE_PHYSICS_MASS_LEN];
         assert_eq!(we_physics_ship_mass(world, 1, mass.as_mut_ptr()), WE_OK);
         assert_eq!(mass[0], 3750.0);

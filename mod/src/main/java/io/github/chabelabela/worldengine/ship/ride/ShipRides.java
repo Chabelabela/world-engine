@@ -345,6 +345,7 @@ public final class ShipRides {
         riding.support = null;
         riding.told = null;
         riding.asked = null;
+        riding.seat = null;
     }
 
     /** {@code entity} isn't aboard any ship any more, having been put somewhere else. */
@@ -841,6 +842,22 @@ public final class ShipRides {
         AABB under = ShipCollider.box(feet.add(down.scale(depth + EPSILON)), riding.up,
                 entity.getBbWidth() - 2 * EPSILON, depth);
         return ShipCollider.fits(under, PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
+    }
+
+    /** Whether a block of {@code ship}, aboard which {@code entity} is, is at most {@code distance} away from it. */
+    static boolean near(Entity entity, RideShip ship, double distance) {
+        Riding riding = Riding.of(entity);
+        Vec3 feet = frame(riding, ship).toShip(entity.position());
+        return !ShipCollider.fits(ShipCollider.box(feet, riding.up, entity.getBbWidth(), entity.getBbHeight())
+                .inflate(distance), PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
+    }
+
+    /** {@code entity} doesn't stand on its ship, even if it touches it: it goes any way rather than along the deck. */
+    static void floatOff(Entity entity) {
+        Riding riding = Riding.of(entity);
+        if (riding != null && decides(entity)) {
+            riding.standing = false;
+        }
     }
 
     /** Whether {@code entity} is clear of {@code ship}'s blocks at {@code place} of it, standing along {@code up}. */

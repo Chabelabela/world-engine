@@ -27,17 +27,17 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 9;
+    public static final int EXPECTED_ABI_VERSION = 10;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
     /** {@code WE_SEAM_NOT_FOLDABLE}: {@code we_seam_cross} left the point where it is. */
     private static final int SEAM_NOT_FOLDABLE = 1;
     /**
-     * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, then how it lies in
-     * the water and its hull's number.
+     * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, how it lies in the
+     * water and its hull's number, its orbit, and how much of its weight something holds up.
      */
-    private static final int SHIP_RECORD = 24;
+    private static final int SHIP_RECORD = 25;
 
     private final MethodHandle abiVersionFn;
     private final MethodHandle terrainColumnsFn;
@@ -644,7 +644,7 @@ public final class NativeCore {
                     ships.add(new ShipState(id, ShipMotion.fromArray(r, o + 1), asleep,
                             new Afloat(r[o + 15], r[o + 16], r[o + 17], r[o + 18], r[o + 19]), holds,
                             r[o + 21] < 0 ? null
-                                    : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23])));
+                                    : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23]), r[o + 24]));
                 }
                 last.clear();
                 ships.forEach(ship -> last.put(ship.id(), ship));

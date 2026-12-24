@@ -154,6 +154,110 @@ fn a_ship_flies_the_same_in_both_frames() {
     }
 }
 
+fn weight(sim: &Sim) -> f64 {
+    sim.world().ship(ID).unwrap().weight
+}
+
+/// Flies on for a second with engines that push the ship up at `thrust` m/s², and says what it weighed all that time.
+fn weights(sim: &mut Sim, thrust: f64) -> (f64, f64) {
+    let push = ShipForce {
+        force: [0.0, 27_000.0 * thrust, 0.0],
+        point: [1.5; 3],
+    };
+    let forces = if thrust == 0.0 { &[][..] } else { &[push] };
+    sim.world_mut()
+        .set_ship_controls(ID, forces, [0.0; 3])
+        .unwrap();
+    let mut seen = (f64::INFINITY, f64::NEG_INFINITY);
+    for _ in 0..20 {
+        sim.advance(3, 1.0).unwrap();
+        let now = weight(sim);
+        seen = (seen.0.min(now), seen.1.max(now));
+    }
+    seen
+}
+
+fn all_about(seen: (f64, f64), wanted: f64, by: f64) {
+    assert!(
+        seen.0 > wanted - by && seen.1 < wanted + by,
+        "{seen:?}, wanted {wanted}"
+    );
+}
+
+#[test]
+fn a_ship_weighs_as_much_as_something_holds_up() {
+    // Falling, rising, and as fast as in orbit, where its path is a curve in the grid; from the first tick on.
+    for linvel in [
+        [0.0; 3],
+        [30.0, 40.0, -10.0],
+        [240.0, 20.0, -60.0],
+        [-330.0, 0.0, 0.0],
+    ] {
+        let mut sim = sim(ShipMotion {
+            linvel,
+            ..ShipMotion::at([2_000.0, 1_000.0, 1_000.0])
+        });
+        all_about(weights(&mut sim, 0.0), 0.0, 1e-3);
+        // Engines give it back: here the planet pulls at 8.17 m/s².
+        all_about(weights(&mut sim, 8.17), 1.0, 0.03);
+        all_about(weights(&mut sim, 2.0 * 8.17), 2.0, 0.06);
+        all_about(weights(&mut sim, 0.0), 0.0, 1e-3);
+    }
+}
+
+#[test]
+fn a_ship_that_is_carried_or_lies_somewhere_has_its_weight() {
+    let mut sim = sim(ShipMotion::at([0.0, 1.0, 0.0]));
+    assert_eq!(weight(&sim), 1.0, "a new one, too");
+    let all = [u64::MAX; SECTION_WORDS];
+    for (x, z) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+        let under = SectionPos { x, y: -1, z };
+        sim.world_mut().set_section(under, &all, &[]).unwrap();
+    }
+    sim.advance(3, 1.0).unwrap();
+    assert!(weight(&sim) < 1e-3, "it falls: {}", weight(&sim));
+    sim.advance(60, 1.0).unwrap();
+    all_about(weights(&mut sim, 0.0), 1.0, 1e-3);
+    sim.advance(300, 1.0).unwrap();
+    assert!(sim.world().ship(ID).unwrap().sleeping);
+    all_about(weights(&mut sim, 0.0), 1.0, 1e-3);
+    // Held in the air by hand, as by a command or a test, and moved along so.
+    for speed in [0.0, 5.0] {
+        let held = ShipMotion {
+            linvel: [speed, speed, 0.0],
+            ..ShipMotion::at([0.0, 500.0, 0.0])
+        };
+        sim.set_ship_motion(ID, &held).unwrap();
+        sim.advance(3, 1.0).unwrap();
+        for _ in 0..20 {
+            sim.set_ship_motion(ID, &held).unwrap();
+            sim.advance(3, 1.0).unwrap();
+            // To the east, a little less: the planet turns, too.
+            assert!((weight(&sim) - 1.0).abs() < 0.02, "{}", weight(&sim));
+        }
+    }
+    // Without gravity nothing has any weight to speak of, so all is as usual.
+    sim.set_over_planet(ID, false).unwrap();
+    sim.world_mut().set_ship_gravity(ID, 0.0).unwrap();
+    all_about(weights(&mut sim, 3.0), 1.0, 1e-9);
+}
+
+#[test]
+fn the_switch_from_orbit_and_a_change_of_blocks_weigh_nothing() {
+    let (mut sim, _) = in_orbit(1_400.0);
+    sim.advance(3, 1.0).unwrap();
+    sim.leave_orbit(ID).unwrap();
+    all_about(weights(&mut sim, 0.0), 0.0, 1e-3);
+    let mut turning = motion(&sim);
+    turning.angvel = [0.0, 0.0, 2.0];
+    sim.set_ship_motion(ID, &turning).unwrap();
+    sim.advance(3, 1.0).unwrap();
+    let mut longer = cube(3);
+    longer.extend((3..9).map(|x| ShipBlock::full([x, 1, 1], 5_000.0)));
+    sim.rebuild_ship(ID, &longer).unwrap();
+    all_about(weights(&mut sim, 0.0), 0.0, 1e-3);
+}
+
 #[test]
 fn a_ship_in_orbit_stays_on_it_for_good() {
     let (mut sim, mu) = in_orbit(2_000.0);

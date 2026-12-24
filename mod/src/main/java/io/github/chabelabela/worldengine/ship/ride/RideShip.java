@@ -36,6 +36,14 @@ public interface RideShip {
         return Pull.NONE;
     }
 
+    /**
+     * How much of their usual weight those aboard feel while the ship is on a planet's side: all of it at rest and in
+     * steady flight, none while the ship falls freely with them.
+     */
+    default double weight() {
+        return 1;
+    }
+
     /** How much of the sun the ship sees while it is in orbit: 1 in full sunlight, 0 in its planet's shadow. */
     default double daylight() {
         return 1;

@@ -53,8 +53,8 @@ import org.joml.Vector3d;
 public class OrbitGameTests {
     private static final PlanetLayout HOME = Planets.HOME.layout();
     /** Somewhere over the middle of a face, far from any seam. */
-    private static final double X = HOME.faceOriginX(PlanetFace.E1) + 6_000;
-    private static final double Z = HOME.faceOriginZ(PlanetFace.E1) + 5_000;
+    static final double X = HOME.faceOriginX(PlanetFace.E1) + 6_000;
+    static final double Z = HOME.faceOriginZ(PlanetFace.E1) + 5_000;
     private static final double TICK = 0.05;
 
     /** A day clock that goes on when the test says so. */
@@ -112,7 +112,7 @@ public class OrbitGameTests {
     }
 
     /** Puts the ship's middle at (x, y, z) in the level. */
-    private static void put(Deck deck, double x, double y, double z, double[] q, Vec3 v, double wy) {
+    static void put(Deck deck, double x, double y, double z, double[] q, Vec3 v, double wy) {
         ShipMotion there = new ShipMotion(x, y, z, q[0], q[1], q[2], q[3], v.x, v.y, v.z, 0, wy, 0);
         deck.host.setMotion(deck.ship.id(), there);
         Vec3 off = new Vec3(x, y, z).subtract(middle(deck.ship, deck.ship.frame()));

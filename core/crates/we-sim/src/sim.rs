@@ -225,6 +225,7 @@ impl Sim {
     pub fn set_ship_motion(&mut self, id: u32, motion: &ShipMotion) -> Result<(), PhysicsError> {
         self.world.set_ship_motion(id, motion)?;
         if self.orbiters.remove(&id).is_some() {
+            self.world.forget_weight(id)?;
             self.world.set_ship_stopped(id, false)?;
             if self.over_planets.contains(&id) {
                 self.fall(id)?;
@@ -284,6 +285,7 @@ impl Sim {
         };
         self.world.set_ship_stopped(id, false)?;
         self.world.set_ship_motion(id, &motion)?;
+        self.world.forget_weight(id)?;
         self.orbiters.remove(&id);
         self.over_planets.insert(id);
         self.fall(id)?;
@@ -553,6 +555,7 @@ impl Sim {
                 }
             }
         }
+        self.world.measure_weights();
         for &id in &ids {
             self.cross(id);
         }

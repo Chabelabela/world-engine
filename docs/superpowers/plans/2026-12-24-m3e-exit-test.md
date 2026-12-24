@@ -18,7 +18,7 @@
 | Into orbit with a second burn at the highest point | between 3,046 and 3,296 m, once round in 5 minutes |
 | The panel's highest and lowest points against `we-orbit`, from the server's own numbers | within half a metre, or 0.014%; 0.1% is allowed |
 | Once round and more at 100 times the speed of time | the same orbit to the centimetre |
-| The world is closed and opened again | the same orbit to the centimetre, the pilot aboard next to the seat |
+| The world is closed and opened again | the same orbit to the centimetre, the pilot back in the seat |
 | Braking, coming down, and landing on the engines | on dry ground at 1.6 m/s; pilot and rocket whole |
 
 ## Two players and a real server
@@ -30,11 +30,18 @@ By hand, with the built jar on a dedicated Fabric 26.3 server, and two real clie
 | Up into orbit under thrust, one in the seat and one standing | both aboard on every tick, no jump at the switch |
 | Floating, and standing with artificial gravity | each sees the other where they are |
 | Time warp by key at 25 times | the same orbit afterwards |
-| The server stops and starts again while both are in orbit | both back in the same place aboard, on the same orbit |
+| The server stops and starts again while both are in orbit | both back in the same place aboard, the pilot in the seat, on the same orbit |
 | Coming down, the ship upside down | see the first fault below; after its fix nobody leaves the ship |
 | The ship is removed while both are away | both come back on the ground |
 
 A world from M2 opened with its ships in place.
+
+## Added after the test
+
+Two limits of M3 that are none any more:
+
+- **Whoever is in a falling ship falls with it, below 1.2 km too.** The core measures how much of a ship's weight something holds up, be it the ground, water or engines (`ShipState.weight`, ABI v10): all of it at rest and in steady flight, none in free fall. Everyone aboard has as much of their weight. So they float on in a ship that comes out of orbit, get about as they do there, and come down on the floor as the engines brake. At the switch nothing moves aboard. A bump is evened out over a few ticks, and nobody weighs more than usual, or they couldn't jump up a step while the engines push hard. With artificial gravity everyone keeps their whole weight. What will hold ships up later, such as air (M5), counts by itself.
+- **A pilot comes back in the seat.** The seat is saved with the player. On joining they are put beside it, and sit down as soon as their client has the ship, a moment later. If the seat is gone or someone else sits there, they stay beside it.
 
 ## What that turned up, all fixed
 
@@ -92,15 +99,14 @@ In a new world with World Type **World Engine**, in creative mode.
 **Down again:**
 
 1. Turn to the crossed mark, the way back, and burn until *Speed* is down to about 70 m/s. That is how fast the planet's own turning carries the ground along below you, so over the ground you then hardly move at first.
-2. Point up, towards the two chevrons, and let it fall. Below 1.2 km the panel and the marks are about the ground again: engines that push towards the crossed mark take off the fall and whatever drift there is.
+2. Point up, towards the two chevrons, and let it fall; whoever isn't seated floats on until the engines push. Below 1.2 km the panel and the marks are about the ground again: engines that push towards the crossed mark take off the fall and whatever drift there is.
 3. Brake in time: with this rocket, be no faster than about 80 m/s at 1,100 m and 25 m/s at 130 m.
 
 `/worldengine ship orbit` puts a ship into orbit without flying there, and `/worldengine ship list` tells its number.
 
 ## Known limits of M3
 
-- **Below 1.2 km**, whoever floats free in a falling ship falls as in Minecraft, not with the ship.
-- **Coming back into the game** puts a pilot beside the seat, not in it.
+- **Below 1.2 km**, those aboard feel only how the ship moves up and down, not how it speeds up or turns sideways.
 - **Planets from afar are a stand-in** made of coarse cells until M4, and from 700 m up the real ground and the globe behind it don't match at the edge of the view.
 - **Nothing brakes a ship but its engines** and nothing uses fuel until M5. An orbit just above the ground is possible.
 - **Ships in orbit don't see or touch each other**, and don't dock until M7.

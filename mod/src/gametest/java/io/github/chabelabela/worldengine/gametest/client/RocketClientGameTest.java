@@ -289,14 +289,14 @@ public class RocketClientGameTest extends AboardClientGameTest {
                 "the same orbit: " + is + ", was " + was);
     }
 
-    /** The world is opened again: the ship is on its orbit, and the pilot is by their seat and sits down again. */
+    /** The world is opened again: the ship is on its orbit, and the pilot in their seat, as when they left. */
     private void comeBack(Conic orbit) {
         context.waitFor(minecraft -> minecraft.player != null && Navigator.fix(1) != null
                 && Navigator.fix(1).orbiting(), TIMEOUT);
+        context.waitFor(minecraft -> SeatEntity.of(minecraft.player) != null, TIMEOUT);
         context.waitTicks(20);
         context.takeScreenshot("worldengine-rocket-7-back-in-the-game");
         check(context.computeOnClient(minecraft -> Riding.ship(minecraft.player)) == id, "aboard");
-        sit();
         check(fix().flying(), "with the keys in hand");
         same(orbit, real());
         readouts();

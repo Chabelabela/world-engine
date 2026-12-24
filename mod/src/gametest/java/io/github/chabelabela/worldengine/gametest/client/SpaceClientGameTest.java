@@ -11,7 +11,9 @@ import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.CircularOrbit;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.Weight;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,6 +25,9 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
@@ -64,6 +69,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
             sights();
             warp();
             overTheTop();
+            fallTogether();
         }
     }
 
@@ -215,15 +221,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
         command("tp @a %.1f %.1f %.1f 180 10", deck.x, deck.y, deck.z);
         context.waitTicks(20);
         check(context.computeOnClient(minecraft -> minecraft.player.onGround()), "stands on the deck");
-        server.runOnServer(s -> {
-            ShipHost host = ShipHost.of(s.overworld());
-            ShipMotion m = ship(s).inOrbit();
-            Vector3d out = new Vector3d(m.x(), m.y(), m.z()).normalize();
-            Quaterniond over = new Quaterniond().rotationTo(new Vector3d(0, 1, 0), out.negate(new Vector3d()));
-            double from = Planets.HOME.radius() + ShipHost.GROUND_FROM + 60;
-            host.putInOrbit(id, HOME, new ShipMotion(out.x * from, out.y * from, out.z * from, over.x, over.y, over.z,
-                    over.w, -20 * out.x, -20 * out.y, -20 * out.z, 0, 0, 0));
-        });
+        comeDown(-1);
         context.waitTicks(4);
         Eyes last = eyes();
         int down = 0;
@@ -244,6 +242,74 @@ public class SpaceClientGameTest extends AboardClientGameTest {
             last = now;
         }
         near(last.up, new Vec3(0, -1, 0), 0.3, "upright in the world");
+    }
+
+    /** The ship is in orbit and about to come down, its deck turned up (1) or down (-1). */
+    private void comeDown(int side) {
+        server.runOnServer(s -> {
+            Vector3d out = new Vector3d(1, 0.3, 0.2).normalize();
+            Quaterniond turn = new Quaterniond().rotationTo(new Vector3d(0, side, 0), out);
+            double from = Planets.HOME.radius() + ShipHost.GROUND_FROM + 60;
+            ShipHost.of(s.overworld()).putInOrbit(id, HOME, new ShipMotion(out.x * from, out.y * from, out.z * from,
+                    turn.x, turn.y, turn.z, turn.w, -20 * out.x, -20 * out.y, -20 * out.z, 0, 0, 0));
+        });
+    }
+
+    /**
+     * Below orbits, too, who is in a ship that falls freely floats in it, however it leans and turns, and gets about as in
+     * orbit; once it has weight again they come down, unharmed.
+     */
+    private void fallTogether() {
+        over(900, 30);
+        board(0, 0, -2); // still with artificial gravity
+        BlockPos signal = server.computeOnServer(s -> {
+            AABB box = ship(s).box();
+            BlockPos anchor = ship(s).anchor();
+            return BlockPos.betweenClosedStream(box.move(anchor.getX(), anchor.getY(), anchor.getZ()).deflate(0.1))
+                    .filter(pos -> s.overworld().getBlockState(pos).is(Blocks.REDSTONE_BLOCK)).findFirst().orElseThrow()
+                    .immutable();
+        });
+        check(!context.computeOnClient(minecraft -> Weight.floats(minecraft.player)), "they stand");
+        float health = context.computeOnClient(minecraft -> minecraft.player.getHealth());
+        over(900, 30);
+        server.runOnServer(s -> s.overworld().setBlockAndUpdate(signal, Blocks.AIR.defaultBlockState()));
+        context.waitFor(minecraft -> Weight.floats(minecraft.player), TIMEOUT);
+        // All the way out of an orbit, too, there is nothing they would notice.
+        comeDown(1);
+        context.waitTicks(20);
+        Vec3 last = place("floating");
+        Vec3 first = last;
+        int down = 0;
+        for (int t = 0; down < 40; t++) {
+            check(t < 300, "the ship comes down");
+            context.waitTick();
+            Vec3 now = place("floating");
+            String when = "tick " + t + " of floating, " + down + " since it came down";
+            near(now, last, 0.01, when + ": the place aboard");
+            check(context.computeOnClient(minecraft -> Weight.floats(minecraft.player)), when + ": they float");
+            down += context.computeOnClient(minecraft -> ClientShips.inSpace(minecraft.player.position(), 1) == null)
+                    ? 1 : 0;
+            last = now;
+        }
+        near(last, first, 0.02, "they float where they were");
+        over(900, 30);
+        context.waitTicks(15); // that was a push
+        first = place("leaning");
+        check(server.computeOnServer(s -> Weight.floats(player(s))), "on the server, too");
+        context.getInput().holdKeyFor(options -> options.keyJump, 6);
+        context.waitTicks(4);
+        last = place("pushed off");
+        check(last.y > first.y + 0.4, "they push off: " + last + " from " + first);
+        context.takeScreenshot("worldengine-space-17-floating-in-a-falling-ship");
+        context.waitTicks(10);
+        Vec3 later = place("drifting");
+        check(later.y >= last.y, "and don't come down: " + later + " from " + last);
+        near(serverPlace(), place("on the client"), 0.3, "the server has them there, too");
+        server.runOnServer(s -> s.overworld().setBlockAndUpdate(signal, Blocks.REDSTONE_BLOCK.defaultBlockState()));
+        context.waitFor(minecraft -> minecraft.player.onGround() && Riding.ship(minecraft.player) == id, TIMEOUT);
+        check(place("landed").y < first.y + 0.1, "on the deck: " + place("landed"));
+        check(context.computeOnClient(minecraft -> minecraft.player.getHealth()) == health, "unharmed");
+        context.takeScreenshot("worldengine-space-18-and-down-again");
     }
 
     /** Where the camera is, the way it looks and what is up for it, in the ship's frame; and whether that is in orbit. */

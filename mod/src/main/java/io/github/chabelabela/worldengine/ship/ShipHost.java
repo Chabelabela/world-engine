@@ -902,6 +902,7 @@ public final class ShipHost implements AutoCloseable {
             if (state.orbit() != null) {
                 int body = ship.orbit() == null ? -1 : ship.orbit().body();
                 goUp(ship, state.orbit(), state.motion());
+                ship.setWeight(0, false); // for when it comes down again: clients then know it already
                 if (body != state.orbit().body()) {
                     updateGravity(ship);
                 }
@@ -910,10 +911,12 @@ public final class ShipHost implements AutoCloseable {
             }
             if (ship.orbit() != null) {
                 comeDown(ship, state.motion());
+                ship.setWeight(state.weight(), true);
                 updateGravity(ship);
                 moved = true;
                 continue;
             }
+            ship.setWeight(state.weight(), false);
             SeamJumps jumped = jumps.get(state.id());
             ShipMotion motion = jumped == null ? state.motion() : jumped.catchUp(latest.tick(), state.motion());
             if (!motion.equals(ship.motion())) {

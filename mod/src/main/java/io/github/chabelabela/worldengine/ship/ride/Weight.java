@@ -8,11 +8,13 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The weight of everything aboard ships in orbit (M3c): as much of its usual one as the ship's {@link Pull} makes it,
- * and none while the ship coasts. Whoever has none floats. They push themselves off and along what is near them, about as
- * fast as they walk; away from everything they only have the little jets of their suit, and drift on for ever.
+ * The weight of everything aboard ships. In orbit (M3c), it is as much of its usual one as the ship's {@link Pull} makes
+ * it, and none while the ship coasts; on a planet's side, as much as something holds the ship up ({@link
+ * RideShip#weight}), and none while it falls freely. Whoever has none floats. They push themselves off and along what is
+ * near them, about as fast as they walk; away from everything they only have the little jets of their suit, and drift on
+ * for ever.
  *
- * <p>This is asked for every entity that moves, so what isn't in a ship's plot costs one comparison.
+ * <p>This is asked for every entity that moves, so what has nothing to do with ships costs next to nothing.
  */
 public final class Weight {
     /** Feet hold on to the floor from this much of the usual weight on. */
@@ -34,25 +36,31 @@ public final class Weight {
     private Weight() {
     }
 
-    /** The ship in orbit at which {@code entity} is, or null. */
-    private static RideShip orbiting(Entity entity) {
+    /** The ship that says what {@code entity} weighs: the one in orbit it is at, or the one it is aboard. Or null. */
+    private static RideShip with(Entity entity) {
         RideShip ship = Plots.at(entity.level(), entity.getX(), entity.getZ());
-        return ship != null && ship.berthed() ? ship : null;
+        if (ship != null) {
+            return ship.berthed() ? ship : null;
+        }
+        ship = ShipRides.shipOf(entity);
+        return ship != null && ship.frame() != null && !ship.berthed() ? ship : null;
     }
 
+    /** What pulls {@code entity} at {@code ship}, in times of its usual weight. */
     private static Vec3 pull(RideShip ship, Entity entity) {
-        return ship.pull().at(ship.box(), ship.frame().toShip(entity.position()));
+        return ship.berthed() ? ship.pull().at(ship.box(), ship.frame().toShip(entity.position()))
+                : new Vec3(0, -ship.weight(), 0);
     }
 
     /** What of its {@code usual} weight {@code entity} has downwards ({@code EntityMixin}). */
     public static double of(Entity entity, double usual) {
-        RideShip ship = usual == 0 ? null : orbiting(entity);
+        RideShip ship = usual == 0 ? null : with(entity);
         return ship == null ? usual : usual * Math.max(0, -pull(ship, entity).y);
     }
 
     /** What pulls {@code entity} any other way than down, in blocks per tick². */
     public static Vec3 aside(Entity entity, double usual) {
-        RideShip ship = orbiting(entity);
+        RideShip ship = with(entity);
         if (ship == null || entity.isNoGravity()) {
             return Vec3.ZERO;
         }
@@ -62,7 +70,7 @@ public final class Weight {
 
     /** Whether {@code entity} floats: it has next to no weight. */
     public static boolean floats(Entity entity) {
-        RideShip ship = orbiting(entity);
+        RideShip ship = with(entity);
         return ship != null && -pull(ship, entity).y < HOLDS;
     }
 
@@ -71,13 +79,15 @@ public final class Weight {
      * go: left, up and forwards; players who are {@code jumping} want to go up, and down if they sneak.
      */
     public static boolean travel(LivingEntity entity, Vec3 input, boolean jumping) {
-        RideShip ship = orbiting(entity);
+        RideShip ship = with(entity);
         if (ship == null) {
             return false;
         }
         Player player = entity instanceof Player p ? p : null;
         if (player != null) {
-            holdLine(player, ship);
+            if (ship.berthed()) {
+                holdLine(player, ship);
+            }
             if (player.getAbilities().flying) {
                 return false;
             }
@@ -93,14 +103,18 @@ public final class Weight {
         }
         Vec3 way = way(entity, input, player != null && jumping);
         boolean wants = way.lengthSqr() > 1.0e-6;
-        boolean near = !entity.level().noBlockCollision(entity, entity.getBoundingBox().inflate(ARM));
+        boolean near = ship.berthed()
+                ? !entity.level().noBlockCollision(entity, entity.getBoundingBox().inflate(ARM))
+                : ShipRides.near(entity, ship, ARM);
         if (wants) {
             Vec3 faster = velocity.add(way.scale(near ? PUSH * entity.getSpeed() : JETS));
             boolean most = !near && faster.length() > JETS_UP_TO && faster.length() > velocity.length();
             velocity = most ? faster.scale(Math.max(JETS_UP_TO, velocity.length()) / faster.length()) : faster;
         }
         entity.setDeltaMovement(velocity);
+        ShipRides.floatOff(entity);
         entity.move(MoverType.SELF, velocity);
+        ShipRides.floatOff(entity);
         entity.setDeltaMovement(entity.getDeltaMovement().scale(near ? wants ? PUSHING : HOLDING_ON : 1));
         entity.resetFallDistance();
         return true;

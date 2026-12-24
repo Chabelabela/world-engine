@@ -211,6 +211,11 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     @Override
+    public double weight() {
+        return controls == null ? 1 : controls.weight();
+    }
+
+    @Override
     public double daylight() {
         if (orbit == null) {
             return 1;

@@ -35,7 +35,7 @@ pub use terrain::{we_terrain_columns, we_terrain_version};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub const WE_ABI_VERSION: u32 = 9;
+pub const WE_ABI_VERSION: u32 = 10;
 pub const WE_OK: i32 = 0;
 pub const WE_ERR_NULL: i32 = -1;
 pub const WE_ERR_BAD_INDEX: i32 = -2;
@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn reports_abi_version() {
-        assert_eq!(we_abi_version(), 9);
+        assert_eq!(we_abi_version(), 10);
     }
 
     #[test]

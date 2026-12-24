@@ -548,9 +548,10 @@ public final class ShipPayloads {
 
     /**
      * How a ship's pilot has set it: its throttle, -1 to 1, whether its reaction wheels hold it steady, and its rudders;
-     * and what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s².
+     * what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s²; and how much
+     * of their {@code weight} those aboard feel ({@code RideShip.weight}).
      */
-    public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity)
+    public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight)
             implements CustomPacketPayload {
         public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
@@ -565,11 +566,13 @@ public final class ShipPayloads {
             buf.writeByte(helm.forward().get3DDataValue());
             buf.writeFloat(mass);
             buf.writeFloat(gravity);
+            buf.writeFloat(weight);
         }
 
         private static Controls read(RegistryFriendlyByteBuf buf) {
             return new Controls(buf.readVarInt(), buf.readFloat(), buf.readBoolean(), new Helm(buf.readFloat(),
-                    buf.readFloat(), Direction.from3DDataValue(buf.readByte())), buf.readFloat(), buf.readFloat());
+                    buf.readFloat(), Direction.from3DDataValue(buf.readByte())), buf.readFloat(), buf.readFloat(),
+                    buf.readFloat());
         }
 
         @Override

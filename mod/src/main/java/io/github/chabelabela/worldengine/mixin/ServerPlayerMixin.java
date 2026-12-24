@@ -31,7 +31,7 @@ abstract class ServerPlayerMixin implements HostRiders.Sleeper {
         output.storeNullable(WORLDENGINE$BERTH, HostRiders.Berth.CODEC, HostRiders.berth((ServerPlayer) (Object) this));
     }
 
-    /** Seats aren't saved: whoever sits in one comes back beside it. */
+    /** What one sits on in a seat isn't saved: the berth says which seat it was, and one sits down in it again. */
     @Inject(method = "saveParentVehicle", at = @At("HEAD"), cancellable = true)
     private void worldengine$noSeat(ValueOutput output, CallbackInfo ci) {
         if (SeatEntity.of((ServerPlayer) (Object) this) != null) {
