@@ -307,11 +307,13 @@ The sizes below are **rough planning ranges for one experienced developer workin
 **Plans:**
 - [M3 overview](superpowers/plans/2026-12-24-m3-overview.md): phases M3a–M3e and their order, and the decisions a prototype measured.
 - [M3a the core](superpowers/plans/2026-12-24-m3a-orbits-in-the-core.md): a design record. Done.
-- `we-sim`: a server-authoritative universe clock with time warp (on rails only); the celestial system; ships switching between *integrated* and *on rails*; sphere-of-influence transitions. **Core done in M3a** ([record](superpowers/plans/2026-12-24-m3a-orbits-in-the-core.md)).
+- [M3b orbit on the server](superpowers/plans/2026-12-24-m3b-orbit-on-the-server.md): a design record. Done.
+
+- `we-sim`: a server-authoritative universe clock with time warp (on rails only); the celestial system; ships switching between *integrated* and *on rails*; sphere-of-influence transitions. **Done in M3a and M3b.**
 - Ship-frame gameplay for the crew: zero-g movement and the artificial-gravity block.
-- Frame handoff as designed in the M1 design record, with hysteresis and round-trip conservation tests.
+- Frame handoff as designed in the M1 design record, with hysteresis and round-trip conservation tests. **Done in M3b.**
 - Map view and HUD: orbit lines, apoapsis and periapsis, sphere of influence, time to the next event.
-- Persistence: the simulation state is versioned and saved with the world. Ships survive reloads in orbit.
+- Persistence: the simulation state is versioned and saved with the world. Ships survive reloads in orbit. **Done in M3b.**
 - Energy conservation: ~~coasting ships use a symplectic integrator, and a test bounds energy drift over 100 simulated orbits~~. **Better than that since M3a:** coasting ships move on the exact conic, so there is nothing to drift. A test flies 100 orbits and finds the ship within 1 mm of where it should be.
 
 **Exit:** a crude rocket flown by hand reaches a stable orbit that survives save/reload and time warp. The apoapsis and periapsis readouts match `we-orbit` within 0.1%.
@@ -476,4 +478,4 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 14. ~~Plan and execute M2e: flight and the exit test.~~ Done (2026-12-23): [design record](superpowers/plans/2026-12-23-m2e-flight.md). All of M2's exit test but floating passes. How it feels on a real graphics card is still to be checked.
 15. ~~Plan and execute M2f: floating, boats and submarines.~~ Done (2026-12-24): [design record](superpowers/plans/2026-12-23-m2f-floating.md). All of M2's exit test passes, on a dedicated server too. How it feels on a real graphics card is still to be checked. **M2's code is complete.**
 16. ~~Plan M3 (planetary system), and decide whether ships stay capped at 400 m/s.~~ Done on 2026-12-24: the [M3 overview](superpowers/plans/2026-12-24-m3-overview.md). They may go 2,000 m/s, and nothing in orbit is capped.
-17. Carry out M3, phase by phase (M3a to M3e).
+17. Carry out M3, phase by phase (M3a to M3e). M3a and M3b are done.
