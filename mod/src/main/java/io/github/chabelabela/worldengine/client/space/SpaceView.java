@@ -92,6 +92,11 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
                 globes(orbits, place, toLevel, horizon));
     }
 
+    /** Where the sun is along the axes of a planet that has turned by {@code turned} radians. */
+    static Vector3f sun(double turned) {
+        return new Vector3f((float) Math.cos(turned), 0, (float) Math.sin(turned));
+    }
+
     private static Matrix4f matrix(Quaterniond turn) {
         return new Matrix4f().rotation(new Quaternionf(turn));
     }
@@ -117,8 +122,7 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
                     .translation((float) (at.x * scale), (float) (at.y * scale), (float) (at.z * scale))
                     .rotate(new Quaternionf(new Quaterniond(toLevel).rotateY(turned)))
                     .scale((float) (body.radius() * scale));
-            Vector3f sun = new Vector3f((float) Math.cos(turned), 0, (float) Math.sin(turned));
-            seen.add(new Seen(distance, new Globe(body.index(), toCamera, sun, own)));
+            seen.add(new Seen(distance, new Globe(body.index(), toCamera, sun(turned), own)));
         }
         seen.sort(Comparator.comparingDouble(Seen::distance).reversed());
         return seen.stream().map(Seen::globe).toList();

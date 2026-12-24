@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.nav.Course;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +23,8 @@ import net.minecraft.world.phys.Vec3;
 /** What a pilot reads off their ship, at the top left of the screen, where vanilla shows nothing else. */
 final class FlightPanel {
     private static final int WIDTH = 124;
+    /** With the numbers of an orbit. */
+    private static final int WIDE = 158;
     private static final int LINE = 10;
     private static final int BACK = 0xA0101418;
     private static final int LABEL = 0xFF9AA4AE;
@@ -32,7 +35,11 @@ final class FlightPanel {
     /** Of all it could displace, a ship under water displaces this share or more. */
     private static final double UNDER = 0.98;
 
-    private record Line(String label, String value, int colour) {
+    private record Line(Component label, Component value, int colour) {
+        Line(String label, String value, int colour) {
+            this(Component.translatable("hud.worldengine." + label), value.startsWith("hud.")
+                    ? Component.translatable(value) : Component.literal(value), colour);
+        }
     }
 
     private FlightPanel() {
@@ -41,6 +48,7 @@ final class FlightPanel {
     static void register() {
         HudElementRegistry.attachElementAfter(VanillaHudElements.HOTBAR, WorldEngineMod.id("flight_panel"),
                 FlightPanel::draw);
+        FlightMarks.register();
     }
 
     private static void draw(GuiGraphicsExtractor graphics, DeltaTracker delta) {
@@ -49,12 +57,19 @@ final class FlightPanel {
         if (ship == null || minecraft.level == null || minecraft.gui.hud.getDebugOverlay().showDebugScreen()) {
             return;
         }
-        List<Line> lines = lines(ship, minecraft.level);
+        Navigator.Fix fix = Navigator.fix(delta.getGameTimeDeltaPartialTick(true));
+        Course course = Navigator.course();
+        boolean space = fix != null && OrbitReadout.matters(fix, course);
+        List<Line> lines = lines(ship, minecraft.level, fix != null && fix.orbiting() ? fix : null);
+        if (space && course != null) {
+            add(lines, OrbitReadout.orbit(fix, course));
+        }
+        int width = space ? WIDE : WIDTH;
         Font font = minecraft.font;
         int height = lines.size() * LINE + 6;
         int x = 4;
         int y = 4;
-        graphics.fill(x, y, x + WIDTH, y + height, BACK);
+        graphics.fill(x, y, x + width, y + height, BACK);
         // The throttle's lever.
         graphics.fill(x + 4, y + 4, x + 8, y + height - 4, 0xFF2C2F34);
         // From its zero: at the bottom or, with propellers, which can go astern, in the middle.
@@ -69,17 +84,28 @@ final class FlightPanel {
         for (int i = 0; i < lines.size(); i++) {
             Line line = lines.get(i);
             int at = y + 4 + i * LINE;
-            graphics.text(font, Component.translatable("hud.worldengine." + line.label), x + 13, at, LABEL, false);
-            Component value = line.value.startsWith("hud.") ? Component.translatable(line.value)
-                    : Component.literal(line.value);
-            graphics.text(font, value, x + WIDTH - 4 - font.width(value), at, line.colour, false);
+            graphics.text(font, line.label, x + 13, at, LABEL, false);
+            graphics.text(font, line.value, x + width - 4 - font.width(line.value), at, line.colour, false);
         }
     }
 
-    private static List<Line> lines(ClientShip ship, ClientLevel level) {
+    private static void add(List<Line> lines, List<OrbitReadout.Line> more) {
+        for (OrbitReadout.Line line : more) {
+            lines.add(new Line(line.label(), line.value(), line.good() ? GOOD : line.bad() ? BAD : VALUE));
+        }
+    }
+
+    /** What there is to say of {@code ship}; {@code orbit} is where it is in orbit, or null. */
+    private static List<Line> lines(ClientShip ship, ClientLevel level, Navigator.Fix orbit) {
         List<Line> lines = new ArrayList<>();
         ShipParts parts = ship.parts;
         lines.add(new Line("throttle", number("%.0f %%", ship.throttle() * 100), VALUE));
+        if (orbit != null) {
+            add(lines, OrbitReadout.place(orbit));
+            lines.add(new Line("mass", number("%.1f t", ship.mass() / 1000), VALUE));
+            lines.add(assist(ship));
+            return lines;
+        }
         Vec3 velocity = ship.velocity();
         lines.add(new Line("speed", number("%.1f m/s", velocity.length()), VALUE));
         double climb = Math.abs(velocity.y) < 0.05 ? 0 : velocity.y;
@@ -120,13 +146,17 @@ final class FlightPanel {
             }
         }
         // Assist works the wheels, and the tanks of a ship that dives; a boat needs neither.
-        if (parts.wheels() > 0 || parts.tanks() > 0) {
-            lines.add(new Line("assist", ship.assist() ? "hud.worldengine.on" : "hud.worldengine.off",
-                    ship.assist() ? GOOD : BAD));
-        } else if (parts.propellers().isEmpty()) {
-            lines.add(new Line("assist", "hud.worldengine.no_wheels", BAD));
+        if (parts.wheels() > 0 || parts.tanks() > 0 || parts.propellers().isEmpty()) {
+            lines.add(assist(ship));
         }
         return lines;
+    }
+
+    private static Line assist(ClientShip ship) {
+        return ship.parts.wheels() == 0 && ship.parts.tanks() == 0
+                ? new Line("assist", "hud.worldengine.no_wheels", BAD)
+                : new Line("assist", ship.assist() ? "hud.worldengine.on" : "hud.worldengine.off",
+                        ship.assist() ? GOOD : BAD);
     }
 
     private static String number(String format, double value) {

@@ -81,14 +81,18 @@ final class OrbitTrack {
      * current tick.
      */
     SpacePlace at(float partialTick) {
-        double time = before + (now - before) * partialTick;
-        ShipMotion motion = motion(time);
-        SpaceClock clock = told.clock().after(time - told.clock().ships());
+        SpaceClock clock = clock(partialTick);
+        ShipMotion motion = motion(clock.ships());
         Quaterniond turn = offTurnBefore.slerp(offTurn, partialTick, new Quaterniond());
         turn.mul(new Quaterniond(motion.qx(), motion.qy(), motion.qz(), motion.qw())).normalize();
         Vector3d place = SpacePlace.centre(orbits, told.body(), clock.planets())
                 .add(motion.x(), motion.y(), motion.z()).add(offBefore.lerp(off, partialTick, new Vector3d()));
         return new SpacePlace(told.body(), place, turn, clock);
+    }
+
+    /** What time it is for the ship, {@code partialTick} of the way through the current tick. */
+    SpaceClock clock(float partialTick) {
+        return told.clock().after(before + (now - before) * partialTick - told.clock().ships());
     }
 
     /** How the ship moves about its body when the ships' clock says {@code time}, as far as this client knows. */

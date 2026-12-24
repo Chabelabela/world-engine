@@ -23,6 +23,7 @@ public final class SpacePayloads {
     public static void register() {
         PayloadTypeRegistry.clientboundPlay().register(Orbit.TYPE, Orbit.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Planet.TYPE, Planet.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Warp.TYPE, Warp.CODEC);
     }
 
     /**
@@ -103,6 +104,18 @@ public final class SpacePayloads {
 
         @Override
         public Type<Orbit> type() {
+            return TYPE;
+        }
+    }
+
+    /** The pilot who sends this would like time in orbit to go {@code times} as fast as on the ground (M3d). */
+    public record Warp(float times) implements CustomPacketPayload {
+        public static final Type<Warp> TYPE = new Type<>(WorldEngineMod.id("warp"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Warp> CODEC = CustomPacketPayload.codec(
+                (payload, buf) -> buf.writeFloat(payload.times), buf -> new Warp(buf.readFloat()));
+
+        @Override
+        public Type<Warp> type() {
             return TYPE;
         }
     }

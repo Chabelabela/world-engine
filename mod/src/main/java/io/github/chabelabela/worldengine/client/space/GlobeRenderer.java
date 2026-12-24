@@ -26,6 +26,7 @@ import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
 import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -78,6 +79,7 @@ public final class GlobeRenderer {
 
     /** Registers the payload handler. Call once, from the client initializer. */
     public static void register() {
+        MapGlobes.register();
         ClientPlayNetworking.registerGlobalReceiver(SpacePayloads.Planet.TYPE, (payload, context) -> {
             if (WorldEngineMod.core() == null || payload.body() < 0
                     || payload.body() >= WorldEngineMod.core().orbits().bodies().size()) {
@@ -109,23 +111,36 @@ public final class GlobeRenderer {
                 continue;
             }
             // The planet one is at comes into sight with height; all others shine through the sky.
-            float light = globe.own() ? share : clear;
-            Matrix4f modelView = RenderSystem.getModelViewMatrixCopy().mul(globe.toLevel());
-            GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(modelView,
-                    new Vector4f(light, light, light, share), globe.sun(), new Matrix4f());
-            var indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
-            GpuBuffer indexBuffer = indices.getBuffer(INDICES);
-            pass.pushDebugGroup(() -> "World Engine globe");
-            pass.setPipeline(RenderSystem.getCompiledPipeline(GLOBE));
-            RenderSystem.bindDefaultUniforms(pass);
-            pass.setUniform("DynamicTransforms", transforms);
-            pass.setUniform("Sampler0", ball.colors(), RenderSystem.getSamplerCache().getClampToEdge(
-                    FilterMode.NEAREST, true));
-            pass.setVertexBuffer(0, ball.mesh().slice());
-            pass.setIndexBuffer(indexBuffer, indices.type());
-            pass.drawIndexed(INDICES, 1, 0, 0, 0);
-            pass.popDebugGroup();
+            draw(pass, ball, globe, globe.own() ? share : clear, share);
         }
+    }
+
+    /** Draws {@code globes} as they are, one after the other. */
+    static void draw(RenderPass pass, List<SpaceView.Globe> globes) {
+        for (SpaceView.Globe globe : globes) {
+            Ball ball = BALLS.get(globe.body());
+            if (ball != null) {
+                draw(pass, ball, globe, 1, 1);
+            }
+        }
+    }
+
+    private static void draw(RenderPass pass, Ball ball, SpaceView.Globe globe, float light, float opacity) {
+        Matrix4f modelView = RenderSystem.getModelViewMatrixCopy().mul(globe.toLevel());
+        GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(modelView,
+                new Vector4f(light, light, light, opacity), globe.sun(), new Matrix4f());
+        var indices = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+        GpuBuffer indexBuffer = indices.getBuffer(INDICES);
+        pass.pushDebugGroup(() -> "World Engine globe");
+        pass.setPipeline(RenderSystem.getCompiledPipeline(GLOBE));
+        RenderSystem.bindDefaultUniforms(pass);
+        pass.setUniform("DynamicTransforms", transforms);
+        pass.setUniform("Sampler0", ball.colors(), RenderSystem.getSamplerCache().getClampToEdge(
+                FilterMode.NEAREST, true));
+        pass.setVertexBuffer(0, ball.mesh().slice());
+        pass.setIndexBuffer(indexBuffer, indices.type());
+        pass.drawIndexed(INDICES, 1, 0, 0, 0);
+        pass.popDebugGroup();
     }
 
     private static Ball ballOf(NativeOrbits orbits, int body, Globe globe) {

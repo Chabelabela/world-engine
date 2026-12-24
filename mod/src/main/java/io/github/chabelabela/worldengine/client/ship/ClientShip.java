@@ -93,6 +93,8 @@ final class ClientShip implements RideShip, AutoCloseable {
     private double[] levels;
     private double[] sea;
     private Vec3 velocity = Vec3.ZERO;
+    /** {@link #velocity}, evened out once more: as far behind it as that is behind the truth. */
+    private Vec3 velocityBehind = Vec3.ZERO;
     private final Map<PartSound.Kind, PartSound> sounds = new EnumMap<>(PartSound.Kind.class);
     private ShipPayloads.Gauges gauges;
     /** How its rudders were set a tick ago, and how far its propellers have turned with the throttle by then. */
@@ -159,6 +161,7 @@ final class ClientShip implements RideShip, AutoCloseable {
             Vec3 middle = box.getCenter();
             Vec3 speed = frame.toWorld(middle).subtract(before.toWorld(middle)).scale(20);
             velocity = velocity.lerp(speed, 0.25); // poses don't come evenly
+            velocityBehind = velocityBehind.lerp(velocity, 0.25);
         }
     }
 
@@ -168,6 +171,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         frame = frame == null ? null : frame.jump(jump);
         before = before == null ? null : before.jump(jump);
         velocity = jump.turn(velocity);
+        velocityBehind = jump.turn(velocityBehind);
     }
 
     /**
@@ -179,6 +183,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         frame = new ShipFrame(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
         before = frame;
         velocity = new Vec3(to.vx(), to.vy(), to.vz());
+        velocityBehind = velocity;
         if (!berthed()) {
             orbit = null;
         }
@@ -272,6 +277,11 @@ final class ClientShip implements RideShip, AutoCloseable {
     /** How its middle moves, in m/s, evened out over a few ticks. */
     Vec3 velocity() {
         return velocity;
+    }
+
+    /** As {@link #velocity()}, but not late while the ship speeds up or falls; a little less even for that. */
+    Vec3 velocityNow() {
+        return velocity.scale(2).subtract(velocityBehind);
     }
 
     /** Starts the roar of its thrusters once one burns, and the churn of its propellers once one turns. */

@@ -2,6 +2,8 @@ package io.github.chabelabela.worldengine.physics;
 
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -28,6 +30,8 @@ public final class PhysicsThread implements AutoCloseable {
 
     private final NativeCore.PhysicsWorld world;
     private final ExecutorService executor;
+    /** What an {@link #untimely} world hasn't done yet, or null. */
+    private final Deque<Runnable> waiting;
     private volatile PhysicsSnapshot latest = PhysicsSnapshot.EMPTY;
     private volatile Throwable failure;
     private final AtomicInteger pendingTicks = new AtomicInteger();
@@ -35,9 +39,10 @@ public final class PhysicsThread implements AutoCloseable {
     private long queuedTicks; // only touched by the owning thread
     private boolean closed; // only touched by the owning thread
 
-    private PhysicsThread(NativeCore.PhysicsWorld world, ExecutorService executor) {
+    private PhysicsThread(NativeCore.PhysicsWorld world, ExecutorService executor, Deque<Runnable> waiting) {
         this.world = world;
         this.executor = executor;
+        this.waiting = waiting;
     }
 
     /** A new, empty physics world on its own daemon thread. */
@@ -47,12 +52,20 @@ public final class PhysicsThread implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         });
-        return new PhysicsThread(core.newPhysicsWorld(), executor);
+        return new PhysicsThread(core.newPhysicsWorld(), executor, null);
     }
 
     /** A new, empty physics world whose commands and ticks run at once, on the calling thread. */
     public static PhysicsThread inline(NativeCore core) {
-        return new PhysicsThread(core.newPhysicsWorld(), null);
+        return new PhysicsThread(core.newPhysicsWorld(), null, null);
+    }
+
+    /**
+     * For tests: as {@link #inline}, but all that is queued runs right after somebody has looked at {@link #latest()}.
+     * A thread of its own does that when it is least convenient, and only now and then.
+     */
+    public static PhysicsThread untimely(NativeCore core) {
+        return new PhysicsThread(core.newPhysicsWorld(), null, new ArrayDeque<>());
     }
 
     /** Queues {@code command} to run on the physics thread with the world. */
@@ -92,7 +105,15 @@ public final class PhysicsThread implements AutoCloseable {
 
     /** The ships' states after the last tick that has finished. Never blocks. */
     public PhysicsSnapshot latest() {
-        return latest;
+        PhysicsSnapshot now = latest;
+        catchUp();
+        return now;
+    }
+
+    private void catchUp() {
+        while (waiting != null && !waiting.isEmpty()) {
+            waiting.remove().run();
+        }
     }
 
     /** The first thing that was thrown, which stopped the world, or null if it is running. */
@@ -107,6 +128,7 @@ public final class PhysicsThread implements AutoCloseable {
     public boolean awaitIdle(Duration timeout) throws InterruptedException {
         CountDownLatch done = new CountDownLatch(1);
         queue(done::countDown, false);
+        catchUp();
         return done.await(timeout.toNanos(), TimeUnit.NANOSECONDS);
     }
 
@@ -126,7 +148,9 @@ public final class PhysicsThread implements AutoCloseable {
                 }
             }
         };
-        if (executor == null) {
+        if (waiting != null) {
+            waiting.add(guarded);
+        } else if (executor == null) {
             guarded.run();
         } else {
             executor.execute(guarded);
@@ -140,6 +164,7 @@ public final class PhysicsThread implements AutoCloseable {
             return;
         }
         queue(world::close, false);
+        catchUp();
         closed = true;
         if (executor != null) {
             executor.shutdown();

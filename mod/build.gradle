@@ -106,4 +106,9 @@ tasks.configureEach {
     if (name in ['runClient', 'runServer', 'runGameTest', 'runClientGameTest']) {
         dependsOn cargoBuild
     }
+    if (name == 'runGameTest') {
+        // Some tests stop their server with a ship aboard, whose blocks stay in the world: every run gets a new one.
+        def world = layout.buildDirectory.dir('run/gameTest/world').get().asFile
+        doFirst { world.deleteDir() }
+    }
 }

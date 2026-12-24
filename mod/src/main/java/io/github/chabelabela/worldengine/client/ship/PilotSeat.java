@@ -8,6 +8,7 @@ import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import java.util.List;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -74,10 +75,16 @@ public final class PilotSeat {
         rise = key("rise", InputConstants.KEY_H, category);
         dive = key("dive", InputConstants.KEY_N, category);
         ClientTickEvents.END_CLIENT_TICK.register(PilotSeat::sendKeys);
+        Navigator.register(category);
     }
 
     private static KeyMapping key(String name, int key, KeyMapping.Category category) {
         return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.worldengine." + name, key, category));
+    }
+
+    /** The keys that fly a ship, but for those that move the player. */
+    public static List<KeyMapping> keys() {
+        return List.of(rollLeft, rollRight, cut, assist, rise, dive);
     }
 
     /** The seat this client's player flies from, or null. */

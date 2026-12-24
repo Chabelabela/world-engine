@@ -37,6 +37,7 @@ import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -47,6 +48,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
@@ -57,6 +59,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -166,8 +169,8 @@ public final class ShipHost implements AutoCloseable {
     private final SeamBands seams;
     /** Time in orbit, or null where ships stay in the level, with {@link #gravity}. */
     private final SpaceTime time;
-    /** The clocks when the ships were as their records say. */
-    private SpaceClock taken = SpaceClock.START;
+    /** What the physics world told last, which the ships' records are as of. */
+    private PhysicsSnapshot taken = PhysicsSnapshot.EMPTY;
     /** Physics ticks that had been queued when a ship was told to go into orbit or come down: its answer is newer. */
     private final Map<Integer, Long> handedOver = new HashMap<>();
     private final Map<Integer, SeamJumps> jumps = new HashMap<>();
@@ -217,6 +220,12 @@ public final class ShipHost implements AutoCloseable {
             SeatEntity seat = SeatEntity.of(context.player());
             if (seat != null) {
                 seat.press(new PilotKeys(payload.keys()));
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(SpacePayloads.Warp.TYPE, (payload, context) -> {
+            ShipHost host = of(context.player().level());
+            if (host != null) {
+                host.wish(context.player(), payload.times());
             }
         });
         // A client forgets every ship when it changes level, so the sync must not think it still has them.
@@ -327,13 +336,11 @@ public final class ShipHost implements AutoCloseable {
 
     /**
      * For GameTests: a host for {@code level} as the universe has it, with {@code ships}, which fly over the planets and
-     * into orbit, by the day clock {@code day}; its physics on the calling thread or, {@code threaded}, on one of its
-     * own.
+     * into orbit, by the day clock {@code day}, with {@code physics}, one of {@link PhysicsThread}'s ways to run.
      */
     public static ShipHost forOrbitTest(ServerLevel level, Ships ships, Supplier<Collection<ShipSync.Viewer>> viewers,
-            SpaceTime.DayClock day, boolean threaded) {
-        ShipHost host = new ShipHost(level, threaded ? PhysicsThread.start(WorldEngineMod.core())
-                : PhysicsThread.inline(WorldEngineMod.core()), ships, ShipHost::gravityAt, viewers,
+            SpaceTime.DayClock day, Function<NativeCore, PhysicsThread> physics) {
+        ShipHost host = new ShipHost(level, physics.apply(WorldEngineMod.core()), ships, ShipHost::gravityAt, viewers,
                 PlanetTerrain.bands(), day);
         host.loadAll();
         return host;
@@ -780,7 +787,7 @@ public final class ShipHost implements AutoCloseable {
                 }
             }
         }
-        sync.tick(riders, taken, warp());
+        sync.tick(riders, taken.clock(), warp());
         if (stopped) {
             return;
         }
@@ -829,7 +836,7 @@ public final class ShipHost implements AutoCloseable {
         });
         double warp = 1;
         if (time != null) {
-            time.tick(physics.latest(), riders.seats());
+            time.tick(taken, riders.seats());
             warp = time.warp();
             SpaceClock now = time.now();
             physics.submit(world -> world.setPlanets(now.planets(), now.pace()));
@@ -842,6 +849,38 @@ public final class ShipHost implements AutoCloseable {
         }
     }
 
+    /**
+     * {@code pilot} would like time in orbit to go {@code times} as fast, if they fly a ship there. All others who do
+     * and want it slower are told, as it is up to them now. With burning engines there is no warp, so then nothing is
+     * wished for, and they are told that.
+     */
+    public void wish(ServerPlayer pilot, double times) {
+        ShipRecord flown = inOrbit(pilot);
+        if (time == null || flown == null) {
+            return;
+        }
+        if (times > 1 && !flown.parts().forces(Math.max(flown.throttle(), 0)).isEmpty()) {
+            pilot.sendOverlayMessage(Component.translatable("hud.worldengine.wish.engines"));
+            return;
+        }
+        double before = time.wish(pilot.getUUID());
+        time.wish(pilot.getUUID(), times);
+        double wish = time.wish(pilot.getUUID());
+        for (SeatEntity seat : riders.seats()) {
+            if (seat.getFirstPassenger() instanceof ServerPlayer other && other != pilot && wish > before
+                    && inOrbit(other) != null && time.wish(other.getUUID()) < wish) {
+                other.sendOverlayMessage(Component.translatable("hud.worldengine.wish", pilot.getDisplayName(),
+                        Math.round(wish), Component.keybind("key.worldengine.warp_up")));
+            }
+        }
+    }
+
+    /** The ship in orbit that {@code player} flies, or null. */
+    private static ShipRecord inOrbit(ServerPlayer player) {
+        SeatEntity seat = SeatEntity.of(player);
+        return seat != null && seat.ship() instanceof ShipRecord ship && ship.orbit() != null ? ship : null;
+    }
+
     private double warp() {
         return time == null ? 1 : time.warp();
     }
@@ -850,7 +889,7 @@ public final class ShipHost implements AutoCloseable {
     private boolean takeMotions() {
         boolean moved = false;
         PhysicsSnapshot latest = physics.latest();
-        taken = latest.clock();
+        taken = latest;
         for (ShipState state : latest.ships()) {
             ShipRecord ship = ships.get(state.id());
             if (ship == null) {
@@ -905,7 +944,7 @@ public final class ShipHost implements AutoCloseable {
         int id = ship.id();
         Long told = handedOver.get(id);
         if (told != null) {
-            if (physics.latest().tick() <= told) {
+            if (taken.tick() <= told) { // not what may have come since: the record isn't of that
                 return true;
             }
             handedOver.remove(id);
@@ -929,7 +968,7 @@ public final class ShipHost implements AutoCloseable {
     /** {@code ship} is in {@code orbit}, at its plot; if it wasn't before, everyone aboard goes there with it. */
     private void goUp(ShipRecord ship, ShipOrbit orbit, ShipMotion inOrbit) {
         if (ship.orbit() == null) {
-            sync.toOrbit(ship, orbit.body(), inOrbit, taken, warp());
+            sync.toOrbit(ship, orbit.body(), inOrbit, taken.clock(), warp());
             jump(ship, ship.berth());
             jumps.remove(ship.id());
             lastGood.remove(ship.id());

@@ -5,12 +5,14 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.gametest.RideGameTests.Deck;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.nativebridge.Body;
+import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
 import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainColumns;
+import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetLayout;
@@ -21,6 +23,7 @@ import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.SpaceTime;
+import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -28,6 +31,7 @@ import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import java.util.UUID;
+import java.util.function.Function;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -82,8 +86,12 @@ public class OrbitGameTests {
     }
 
     static Deck deck(GameTestHelper helper, Day day, boolean threaded) {
+        return deck(helper, day, threaded ? PhysicsThread::start : PhysicsThread::inline);
+    }
+
+    private static Deck deck(GameTestHelper helper, Day day, Function<NativeCore, PhysicsThread> physics) {
         return new Deck(helper, viewers -> ShipHost.forOrbitTest(helper.getLevel(),
-                Ships.startingAt(RideGameTests.PLOTS.getAndAdd(16)), () -> viewers, day, threaded));
+                Ships.startingAt(RideGameTests.PLOTS.getAndAdd(16)), () -> viewers, day, physics));
     }
 
     static void tick(Deck deck, Day day, int count, net.minecraft.world.entity.Entity... entities) {
@@ -288,6 +296,28 @@ public class OrbitGameTests {
         helper.succeed();
     }
 
+    /** Nor does it matter if physics gets on while the server is in the middle of a tick. */
+    @GameTest
+    public void aShipGoesUpAndDownOnceWhileATickGoesOn(GameTestHelper helper) {
+        Day day = new Day();
+        try (Deck deck = deck(helper, day, PhysicsThread::untimely)) {
+            tick(deck, day, 2);
+            put(deck, X, LevelShape.SEA_LEVEL + 1_480, Z, RideGameTests.roll(0), new Vec3(0, 40, 0), 0);
+            int changes = 0;
+            boolean up = false;
+            for (int t = 0; t < 400; t++) {
+                tick(deck, day, 1);
+                helper.assertTrue(deck.host.failure() == null, "physics runs: " + deck.host.failure() + ", tick " + t);
+                if (deck.ship.orbit() != null != up) {
+                    up = !up;
+                    changes++;
+                }
+            }
+            helper.assertTrue(!up && changes == 2, "up and down again: " + changes);
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void anOrbitIsKeptUnderWarpAndSaved(GameTestHelper helper) {
         Day day = new Day();
@@ -325,7 +355,7 @@ public class OrbitGameTests {
             helper.assertTrue(day.rate == 1, "without the ships, the day goes on as before");
             day.rate = 100;
         }
-        ShipHost again = ShipHost.forOrbitTest(helper.getLevel(), saved, java.util.List::of, day, false);
+        ShipHost again = ShipHost.forOrbitTest(helper.getLevel(), saved, java.util.List::of, day, PhysicsThread::inline);
         try {
             helper.assertTrue(day.rate == 1, "the warp is over: " + day.rate);
             ShipRecord loaded = again.ships().get(ship.id());
@@ -421,8 +451,7 @@ public class OrbitGameTests {
                 time.wish(player.getUUID(), 20);
                 tick(deck, day, 2);
                 helper.assertTrue(time.warp() == 20 && day.rate == 20, "again: " + time.warp());
-                seat.press(new io.github.chabelabela.worldengine.ship.fly.PilotKeys(
-                        io.github.chabelabela.worldengine.ship.fly.PilotKeys.MORE_THROTTLE));
+                seat.press(new PilotKeys(PilotKeys.MORE_THROTTLE));
                 tick(deck, day, 2);
                 helper.assertTrue(deck.ship.throttle() > 0 && time.warp() == 1 && time.wish(player.getUUID()) == 1,
                         "engines end it: " + time.warp());
@@ -431,6 +460,47 @@ public class OrbitGameTests {
                 tick(deck, day, 20);
                 helper.assertTrue(deck.ship.orbit().changes() != changes
                         && velocity(state(deck.ship.inOrbit())).length() != before, "and they push");
+            } finally {
+                FlightGameTests.leave(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    /** A client may ask for any warp, but it counts only from the seat of a ship in orbit. */
+    @GameTest
+    public void onlyWhoFliesAShipInOrbitWarpsTime(GameTestHelper helper) {
+        Day day = new Day();
+        try (Deck deck = deck(helper, day, false)) {
+            put(deck, X, 200, Z, RideGameTests.roll(0), Vec3.ZERO, 0);
+            FlightGameTests.rocket(deck);
+            deck.ship.parts();
+            deck.host.putInOrbit(deck.ship.id(), 0, CircularOrbit.of(deck.host, deck.ship, 0, 3_000));
+            tick(deck, day, 3);
+            SpaceTime time = deck.host.time();
+            ServerPlayer player = FlightGameTests.aboard(deck, 1.5, 0, -1.5);
+            try {
+                deck.host.wish(player, 50);
+                tick(deck, day, 2);
+                helper.assertTrue(time.warp() == 1, "not from the deck: " + time.warp());
+                SeatEntity seat = FlightGameTests.sit(deck, player);
+                deck.host.wish(player, 50);
+                tick(deck, day, 2);
+                helper.assertTrue(time.warp() == 50, "but from the seat: " + time.warp());
+                for (double odd : new double[] {Double.NaN, -3, 0, Double.NEGATIVE_INFINITY}) {
+                    deck.host.wish(player, 10);
+                    deck.host.wish(player, odd);
+                    tick(deck, day, 1);
+                    helper.assertTrue(time.warp() == 1, odd + " is no warp: " + time.warp());
+                }
+                deck.host.wish(player, Double.POSITIVE_INFINITY);
+                tick(deck, day, 1);
+                helper.assertTrue(time.warp() == SpaceTime.MAX_WARP, "no more than there is: " + time.warp());
+                seat.press(new PilotKeys(PilotKeys.MORE_THROTTLE));
+                tick(deck, day, 2);
+                deck.host.wish(player, 50);
+                helper.assertTrue(time.warp() == 1 && time.wish(player.getUUID()) == 1, "nor with engines burning: "
+                        + time.warp() + ", " + time.wish(player.getUUID()) + ", " + deck.ship.throttle());
             } finally {
                 FlightGameTests.leave(player);
             }
