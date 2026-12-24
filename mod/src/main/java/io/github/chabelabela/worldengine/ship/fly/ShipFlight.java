@@ -37,6 +37,15 @@ public final class ShipFlight {
         /** 1 or -1 while the throttle stays at zero because it came there that way and is still pushed on, or 0. */
         int stopped;
         final DepthHold depth = new DepthHold();
+        /**
+         * Whether it was made to dive, by its tanks or its rudders, and hasn't emptied its tanks since. One that floats
+         * may bob under for a moment, and isn't to be held there.
+         */
+        boolean dives;
+
+        Memory(ShipRecord ship) {
+            dives = ship.ballast() > 0;
+        }
     }
 
     private final PhysicsThread physics;
@@ -53,7 +62,7 @@ public final class ShipFlight {
 
     /** One server tick of {@code ship}, with everyone's {@code seats}; true if something changed that is saved. */
     public boolean tick(ShipRecord ship, Collection<SeatEntity> seats) {
-        Memory memory = memories.computeIfAbsent(ship.id(), id -> new Memory());
+        Memory memory = memories.computeIfAbsent(ship.id(), id -> new Memory(ship));
         ShipParts parts = ship.parts();
         boolean assist = ship.assist();
         boolean cut = false;
@@ -141,13 +150,16 @@ public final class ShipFlight {
         double now = Math.min(ship.ballast(), most);
         double rate = parts.pumps() * ShipParts.PUMPING * 1000 / 20;
         Afloat afloat = ship.afloat();
-        if (way == 0 && ship.assist() && ship.helm().lean() == 0 && ship.mass() != null && most > 0) {
+        memory.dives |= way > 0 || ship.helm().lean() < 0;
+        if (way == 0 && memory.dives && ship.assist() && ship.helm().lean() == 0 && ship.mass() != null && most > 0) {
             double wanted = memory.depth.ballast(ship.frame().toWorld(ship.box().getCenter()).y, ship.motion().vy(),
                     ship.mass().mass(), now, 20 * rate, afloat, ship.gravity());
             return Mth.clamp(now + Mth.clamp(wanted - now, -rate, rate), 0, most);
         }
         memory.depth.letGo();
         // There is nothing to fill them with out of the water.
-        return way > 0 && !afloat.inWater() ? now : Mth.clamp(now + way * rate, 0, most);
+        double then = way > 0 && !afloat.inWater() ? now : Mth.clamp(now + way * rate, 0, most);
+        memory.dives &= way >= 0 || then > 0;
+        return then;
     }
 }

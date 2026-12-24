@@ -48,7 +48,7 @@ public class SailClientGameTest extends AfloatClientGameTest {
         int aft = 13;
         fill(-2, -2, aft - 11, 2, 1, aft - 1, PLATING);
         fill(-1, -1, aft - 10, 1, 1, aft - 2, AIR);
-        fill(-2, -2, aft - 11, 2, -2, aft - 11, "worldengine:pump");
+        fill(0, -2, aft - 10, 0, -2, aft - 10, "worldengine:pump");
         fill(0, -1, aft - 6, 0, -1, aft - 6, "worldengine:control_seat[facing=north]");
         fill(-1, -2, aft, -1, -2, aft, "worldengine:propeller[facing=south]");
         fill(1, -2, aft, 1, -2, aft, "worldengine:propeller[facing=south]");

@@ -191,6 +191,75 @@ public class WaterPartsGameTests {
         helper.succeed();
     }
 
+    private static void fill(FloatGameTests.Pool pool, int x0, int y0, int z0, int x1, int y1, int z1, BlockState state) {
+        for (BlockPos pos : BlockPos.betweenClosed(pool.at(x0, y0, z0), pool.at(x1, y1, z1))) {
+            pool.level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        }
+    }
+
+    /** The boat and the submarine that M2f's design record tells players to build, their floors in the sea's surface. */
+    @GameTest
+    public void whatTheGuideTellsToBuildFloatsLevel(GameTestHelper helper) {
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState propeller = WorldEngineBlocks.propeller().defaultBlockState()
+                .setValue(PropellerBlock.FACING, Direction.SOUTH);
+        BlockState rudder = WorldEngineBlocks.rudder().defaultBlockState();
+        BlockState seat = WorldEngineBlocks.controlSeat().defaultBlockState();
+        BlockState pump = WorldEngineBlocks.pump().defaultBlockState();
+        BlockState core = WorldEngineBlocks.shipCore().defaultBlockState();
+        try (FloatGameTests.Pool pool = new FloatGameTests.Pool(helper, 9, 14)) {
+            fill(pool, -2, 0, -5, 2, 3, 5, plating());
+            fill(pool, -1, 1, -4, 1, 3, 4, air);
+            pool.set(0, 0, -4, pump);
+            fill(pool, -1, 0, 6, 1, 0, 6, propeller);
+            fill(pool, 0, 0, 6, 0, 1, 6, plating());
+            fill(pool, 0, 0, 7, 0, 1, 7, rudder.setValue(RudderBlock.AXIS, Direction.Axis.X));
+            pool.set(0, 1, 0, seat);
+            pool.set(0, 0, 1, core);
+            ShipRecord boat = pool.assemble(pool.at(0, 0, 1));
+            pool.tick(800);
+            pool.near(boat.frame().turnToWorld(new Vec3(0, 1, 0)).y, 1, 0.0005, "the boat floats level");
+            helper.assertTrue(boat.holds().isDry() && boat.afloat().displaced() < 0.7 * boat.afloat().capacity(),
+                    "high and dry: " + boat.afloat());
+            pool.host.remove(boat.id());
+
+            fill(pool, -2, 0, -3, 2, 4, 3, plating());
+            fill(pool, -1, 1, -2, 1, 3, 2, air);
+            fill(pool, -1, 1, -2, 1, 1, 2, WorldEngineBlocks.ballastTank().defaultBlockState());
+            fill(pool, -1, 0, 0, 1, 0, 0, Blocks.IRON_BLOCK.defaultBlockState());
+            fill(pool, 0, 0, -1, 0, 0, 1, Blocks.IRON_BLOCK.defaultBlockState());
+            fill(pool, -1, 2, -3, 1, 3, -3, Blocks.GLASS.defaultBlockState());
+            fill(pool, -1, 2, 2, 1, 2, 2, pump);
+            pool.set(0, 2, 0, seat);
+            pool.set(0, 2, 4, propeller);
+            pool.set(-3, 2, 3, rudder.setValue(RudderBlock.AXIS, Direction.Axis.Y));
+            pool.set(3, 2, 3, rudder.setValue(RudderBlock.AXIS, Direction.Axis.Y));
+            pool.set(2, 3, 0, core);
+            ShipRecord submarine = pool.assemble(pool.at(2, 3, 0));
+            pool.tick(1200);
+            pool.near(submarine.frame().turnToWorld(new Vec3(0, 1, 0)).y, 1, 0.005, "the submarine floats level");
+            double lifts = submarine.afloat().capacity() * 1000 - submarine.mass().mass();
+            helper.assertTrue(submarine.ballast() == 0 && submarine.holds().isDry() && lifts > 2000
+                    && lifts < 0.9 * 15 * ShipParts.TANK, "its tanks can take it down: " + lifts);
+            SeatEntity pilot = pilot(pool, submarine, 0, 2, 0);
+            pilot.press(new PilotKeys(PilotKeys.DIVE));
+            for (int i = 0; i < 40 && submarine.frame().toWorld(submarine.box().getCenter()).y > pool.surface() - 4;
+                    i++) {
+                pool.tick(20);
+            }
+            pilot.press(PilotKeys.NONE);
+            pool.tick(600);
+            helper.assertTrue(submarine.frame().toWorld(submarine.box().getCenter()).y < pool.surface() - 3.5
+                    && Math.abs(submarine.motion().vy()) < 0.05, "it holds its depth: " + submarine.motion());
+            pilot.press(new PilotKeys(PilotKeys.RISE));
+            pool.tick(600);
+            helper.assertTrue(submarine.afloat().displaced() < 0.97 * submarine.afloat().capacity(), "it comes up: "
+                    + submarine.afloat());
+            leave(pilot);
+        }
+        helper.succeed();
+    }
+
     /** 5x5x5, with a room of 3x3x3: 9 tanks and a pump on its floor, and 5 blocks of iron in its keel. */
     private static ShipRecord submarine(FloatGameTests.Pool pool, int y) {
         for (BlockPos pos : BlockPos.betweenClosed(pool.at(-2, y, -2), pool.at(2, y + 4, 2))) {
@@ -242,6 +311,17 @@ public class WaterPartsGameTests {
             pool.tick(1200);
             helper.assertTrue(ship.ballast() == 0, "the tanks are empty: " + ship.ballast());
             pool.near(ship.motion().y(), floats, 0.1, "it floats as it did");
+
+            // Pushed under without being made to dive, it comes up again by itself.
+            seat.press(PilotKeys.NONE);
+            ShipMotion m = ship.motion();
+            pool.host.setMotion(ship.id(), new ShipMotion(m.x(), m.y() - 3, m.z(), m.qx(), m.qy(), m.qz(),
+                    m.qw(), 0, -3, 0, 0, 0, 0));
+            for (int i = 0; i < 1200; i++) {
+                pool.tick(1);
+                helper.assertTrue(ship.ballast() == 0, "it takes on no water: " + ship.ballast());
+            }
+            pool.near(ship.motion().y(), m.y(), 0.15, "it is up again");
             leave(seat);
         }
         helper.succeed();

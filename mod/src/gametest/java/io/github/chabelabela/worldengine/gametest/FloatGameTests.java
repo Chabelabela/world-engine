@@ -44,6 +44,8 @@ public class FloatGameTests {
     private static final int DEEP = 7;
     /** The height each pool has for itself, if it isn't deeper. */
     private static final int LAYER = 16;
+    /** So many of them stay below the world's top; after that, they start again where pools have been emptied. */
+    private static final int MOST_LAYERS = 11;
     private static final BlockState WATER = Blocks.WATER.defaultBlockState();
     private static final BlockState PLANKS = Blocks.OAK_PLANKS.defaultBlockState();
 
@@ -69,7 +71,7 @@ public class FloatGameTests {
             level = helper.getLevel();
             int layers = (deep + 8) / LAYER + 1;
             middle = helper.absolutePos(new BlockPos(3, 0, 3)).atY(80 + deep - DEEP
-                    + LAYER * LAYERS.getAndAdd(layers));
+                    + LAYER * (LAYERS.getAndAdd(layers) % MOST_LAYERS));
             host = ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers);
             for (BlockPos pos : BlockPos.betweenClosed(at(-half - 1, -deep, -half - 1), at(half + 1, 0, half + 1))) {
                 BlockPos from = pos.subtract(middle);
