@@ -10,10 +10,12 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.chabelabela.worldengine.level.LocalSkies;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
-import io.github.chabelabela.worldengine.nativebridge.NativeCore;
+import io.github.chabelabela.worldengine.nativebridge.Body;
+import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipState;
+import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainColumns;
 import io.github.chabelabela.worldengine.planet.FaceCell;
 import io.github.chabelabela.worldengine.planet.LocalTime;
@@ -235,8 +237,7 @@ final class WorldEngineCommands {
         if (place == null) {
             return "";
         }
-        long ticks = LocalTime.localTicks(source.getLevel().getDefaultClockTime(), place.sky().longitude(),
-                place.planet().dayTicks());
+        long ticks = place.planet().localTicks(source.getLevel().getDefaultClockTime(), place.sky().longitude());
         double latitude = Math.toDegrees(place.sky().latitude());
         double longitude = Math.toDegrees(place.sky().longitude());
         return String.format(Locale.ROOT, ", local time %s at %.1f° %s %.1f° %s", LocalTime.format(ticks),
@@ -279,18 +280,18 @@ final class WorldEngineCommands {
     }
 
     private static int bodies(CommandSourceStack source) {
-        NativeCore.Universe universe = WorldEngineMod.universe();
-        if (universe == null) {
-            source.sendFailure(Component.literal(WorldEngineMod.core() == null
-                    ? "World Engine core failed to load (see the game log)"
-                    : "World Engine universe is not running"));
+        if (!coreLoaded(source)) {
             return 0;
         }
-        universe.setTime(source.getLevel().getGameTime() / 20.0);
-        for (int i = 0; i < universe.bodyCount(); i++) {
-            double[] p = universe.bodyPosition(i);
-            reply(source, String.format(Locale.ROOT, "%s: x=%.1f y=%.1f z=%.1f m, |r|=%.1f m",
-                    universe.bodyName(i), p[0], p[1], p[2], Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2])));
+        NativeOrbits orbits = WorldEngineMod.core().orbits();
+        double planets = source.getLevel().getDefaultClockTime() / 20.0;
+        for (Body body : orbits.bodies()) {
+            SpaceState at = orbits.bodyState(body.index(), planets);
+            reply(source, body.parent() < 0
+                    ? String.format(Locale.ROOT, "%s: radius %.0f m", body.name(), body.radius())
+                    : String.format(Locale.ROOT, "%s: radius %.0f m, %.0f m from %s at (%.0f, %.0f, %.0f), %.1f m/s",
+                            body.name(), body.radius(), at.distance(), orbits.body(body.parent()).name(), at.x(), at.y(),
+                            at.z(), at.speed()));
         }
         return Command.SINGLE_SUCCESS;
     }

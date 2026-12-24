@@ -304,12 +304,15 @@ The sizes below are **rough planning ranges for one experienced developer workin
 
 ### M3 — Planetary system · *"orbits are real"*
 **Goal:** Bodies on rails, ships in real orbits, and seamless handoff between surface and orbit.
-- `we-sim`: a server-authoritative universe clock with time warp (on rails only); the celestial system; ships switching between *integrated* and *on rails*; sphere-of-influence transitions.
+**Plans:**
+- [M3 overview](superpowers/plans/2026-12-24-m3-overview.md): phases M3a–M3e and their order, and the decisions a prototype measured.
+- [M3a the core](superpowers/plans/2026-12-24-m3a-orbits-in-the-core.md): a design record. Done.
+- `we-sim`: a server-authoritative universe clock with time warp (on rails only); the celestial system; ships switching between *integrated* and *on rails*; sphere-of-influence transitions. **Core done in M3a** ([record](superpowers/plans/2026-12-24-m3a-orbits-in-the-core.md)).
 - Ship-frame gameplay for the crew: zero-g movement and the artificial-gravity block.
 - Frame handoff as designed in the M1 design record, with hysteresis and round-trip conservation tests.
 - Map view and HUD: orbit lines, apoapsis and periapsis, sphere of influence, time to the next event.
 - Persistence: the simulation state is versioned and saved with the world. Ships survive reloads in orbit.
-- Energy conservation: coasting ships use a symplectic integrator, and a test bounds energy drift over 100 simulated orbits.
+- Energy conservation: ~~coasting ships use a symplectic integrator, and a test bounds energy drift over 100 simulated orbits~~. **Better than that since M3a:** coasting ships move on the exact conic, so there is nothing to drift. A test flies 100 orbits and finds the ship within 1 mm of where it should be.
 
 **Exit:** a crude rocket flown by hand reaches a stable orbit that survives save/reload and time warp. The apoapsis and periapsis readouts match `we-orbit` within 0.1%.
 

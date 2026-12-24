@@ -40,9 +40,8 @@ class LocalTimeTest {
 
     @Test
     void aMoonDayStraddlesWorldDays() {
-        int moonDay = Planets.MOON.dayTicks();
-        assertEquals(23_999, LocalTime.localTicks(8L * DAY - 8, 0.0, moonDay));
-        assertEquals(24_001, LocalTime.localTicks(8L * DAY + 8, 0.0, moonDay));
+        assertEquals(23_999, LocalTime.localTicks(8L * DAY - 8, 0.0, 8 * DAY));
+        assertEquals(24_001, LocalTime.localTicks(8L * DAY + 8, 0.0, 8 * DAY));
     }
 
     @Test
@@ -54,12 +53,17 @@ class LocalTimeTest {
 
     @Test
     void aSlowerPlanetKeepsItsOwnDay() {
-        // The moon's day is eight Minecraft days: eight world days make one moon day.
-        int moonDay = Planets.MOON.dayTicks();
-        assertEquals(8 * DAY, moonDay);
-        assertEquals(DAY, LocalTime.localTicks(8 * DAY, 0.0, moonDay));
-        assertEquals(750, LocalTime.localTicks(6_000, 0.0, moonDay));
-        assertEquals(750 + 6_000, LocalTime.localTicks(6_000, Math.PI / 2, moonDay));
+        // Eight world days make one of its days.
+        assertEquals(DAY, LocalTime.localTicks(8 * DAY, 0.0, 8 * DAY));
+        assertEquals(750, LocalTime.localTicks(6_000, 0.0, 8 * DAY));
+        assertEquals(750 + 6_000, LocalTime.localTicks(6_000, Math.PI / 2, 8 * DAY));
+    }
+
+    @Test
+    void theFirstMidnightHasAFullMoon() {
+        // The moon then stands opposite the sun, so where home is overhead on it, the sun is too.
+        assertEquals(6_000, Planets.MOON.localTicks(18_000, 0.0) % DAY);
+        assertEquals(18_000, Planets.HOME.localTicks(18_000, 0.0));
     }
 
     @Test
@@ -74,6 +78,8 @@ class LocalTimeTest {
     @Test
     void aDayMustLastSomeTicks() {
         assertThrows(IllegalArgumentException.class, () -> new PlanetSpec("x", 1L, PlanetKind.BARREN,
-                new PlanetLayout(0, 0, 4_096), 0, 9.81));
+                new PlanetLayout(0, 0, 4_096), 0, 0, 9.81));
+        assertThrows(IllegalArgumentException.class, () -> new PlanetSpec("x", 1L, PlanetKind.BARREN,
+                new PlanetLayout(0, 0, 4_096), 100, 100, 9.81));
     }
 }

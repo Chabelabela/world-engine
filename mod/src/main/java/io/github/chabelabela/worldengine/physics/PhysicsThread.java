@@ -62,13 +62,18 @@ public final class PhysicsThread implements AutoCloseable {
 
     /** Queues one server tick: {@link #STEPS_PER_TICK} steps, then publishes the ships' states. */
     public void tick() {
+        tick(1);
+    }
+
+    /** As {@link #tick()}, with the clocks and the ships in orbit {@code warp} times as fast. */
+    public void tick(double warp) {
         pendingTicks.incrementAndGet();
         queuedTicks++;
         queue(() -> {
             try {
-                world.step(STEPS_PER_TICK);
+                world.advance(STEPS_PER_TICK, warp);
                 ticks++;
-                latest = new PhysicsSnapshot(ticks, world.ships());
+                latest = new PhysicsSnapshot(ticks, world.clock(), world.ships());
             } finally {
                 pendingTicks.decrementAndGet();
             }

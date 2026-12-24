@@ -89,6 +89,26 @@ impl PlanetLayout {
         Some((face, rx - column * n, rz - row * n))
     }
 
+    /// As [`Self::from_level`], but for places up to `margin` blocks outside every face too: they are put on the face
+    /// they are nearest to, past its edge.
+    pub fn near_level(self, lx: f64, lz: f64, margin: f64) -> Option<(Face, f64, f64)> {
+        if let Some(on) = self.from_level(lx, lz) {
+            return Some(on);
+        }
+        let n = f64::from(self.cells);
+        Face::ALL
+            .into_iter()
+            .map(|face| {
+                let (ox, oz) = self.to_level(face, 0.0, 0.0);
+                let (x, z) = (lx - ox, lz - oz);
+                let out = |v: f64| (-v).max(v - n).max(0.0);
+                (out(x).max(out(z)), face, x, z)
+            })
+            .filter(|(out, ..)| *out <= margin)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, face, x, z)| (face, x, z))
+    }
+
     /// The face and grid cell of level block (`bx`, `bz`), or `None`.
     pub fn block_to_cell(self, bx: i64, bz: i64) -> Option<(Face, u32, u32)> {
         let (face, x, z) = self.from_level(bx as f64 + 0.5, bz as f64 + 0.5)?;
@@ -106,6 +126,21 @@ mod tests {
 
     fn layout() -> PlanetLayout {
         PlanetLayout::new(-40_000, 1_000_000, CubeSphere::new(N))
+    }
+
+    #[test]
+    fn just_outside_the_net_is_past_the_edge_of_the_nearest_face() {
+        let l = layout();
+        let n = f64::from(N);
+        let (x, z) = l.to_level(Face::E0, -5.0, 700.0);
+        assert_eq!(l.from_level(x, z), None);
+        assert_eq!(l.near_level(x, z, 16.0), Some((Face::E0, -5.0, 700.0)));
+        assert_eq!(l.near_level(x, z, 4.0), None);
+        let (x, z) = l.to_level(Face::South, 30.0, n + 7.0);
+        assert_eq!(l.near_level(x, z, 16.0), Some((Face::South, 30.0, n + 7.0)));
+        // Inside a face, however near another one, it is on that face.
+        let (x, z) = l.to_level(Face::E2, 1.0, 3.0);
+        assert_eq!(l.near_level(x, z, 16.0), Some((Face::E2, 1.0, 3.0)));
     }
 
     #[test]

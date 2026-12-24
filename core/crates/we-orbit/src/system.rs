@@ -1,6 +1,10 @@
 use crate::KeplerOrbit;
 use glam::DVec3;
+use std::f64::consts::{PI, TAU};
 use std::fmt;
+
+/// Seconds the reference system's moon takes around home, and to turn once: 2.4 of home's days.
+pub const MOON_MONTH: f64 = 2_880.0;
 
 /// Identifies a body inside one [`CelestialSystem`]. Ids follow insertion
 /// order, so a parent's id is always lower than its children's.
@@ -77,25 +81,33 @@ impl CelestialSystem {
         Self::default()
     }
 
-    /// The reference scale from docs/ROADMAP.md: a home planet whose cube-sphere
-    /// faces are 16,384 blocks wide (radius ~= 10,430 m, 1 g) and a 1.62 m/s^2
-    /// moon on a circular 60 km orbit.
-    pub fn demo() -> Self {
+    /// The reference scale from docs/ROADMAP.md: a home planet whose cube-sphere faces are 16,384 blocks wide (radius
+    /// 10,430 m, 1 g), and a moon of 4,096 blocks a face (2,608 m, 1.62 m/s²) that goes round it once in
+    /// [`MOON_MONTH`].
+    pub fn reference() -> Self {
+        // One block is one metre along the equator, so the four equatorial faces span 2πR.
+        let radius = |cells: f64| 2.0 * cells / PI;
         let mut system = Self::new();
-        let home_radius = 10_430.0;
+        let home_radius = radius(16_384.0);
+        let home_mu = 9.81 * home_radius * home_radius;
         let home = system
-            .add_root("home", 9.81 * home_radius * home_radius, home_radius)
-            .expect("demo home is valid");
-        let moon_radius = 2_600.0;
+            .add_root("home", home_mu, home_radius)
+            .expect("home is valid");
+        let moon_radius = radius(4_096.0);
+        let orbit = KeplerOrbit {
+            // The sun stands towards +X, so it is full (opposite the sun) at the first midnight.
+            mean_anomaly_at_epoch: PI - TAU * 900.0 / MOON_MONTH,
+            ..KeplerOrbit::circular((home_mu * (MOON_MONTH / TAU).powi(2)).cbrt())
+        };
         system
             .add_orbiting(
                 "moon",
                 1.62 * moon_radius * moon_radius,
                 moon_radius,
                 home,
-                KeplerOrbit::circular(60_000.0),
+                orbit,
             )
-            .expect("demo moon is valid");
+            .expect("moon is valid");
         system
     }
 
@@ -170,6 +182,33 @@ impl CelestialSystem {
         self.bodies.get(id.index())
     }
 
+    /// Position and velocity of `id` relative to its parent at time `t`: at rest at the origin for the root, `None` for
+    /// an unknown id.
+    pub fn state_about_parent(&self, id: BodyId, t: f64) -> Option<(DVec3, DVec3)> {
+        Some(match self.body(id)?.link {
+            Some(link) => link.orbit.state_at(self.bodies[link.parent.index()].mu, t),
+            None => (DVec3::ZERO, DVec3::ZERO),
+        })
+    }
+
+    /// How far from `id` its own pull counts for more than its parent's (Laplace): beyond, things orbit the parent.
+    /// Infinite for the root, `None` for an unknown id.
+    pub fn sphere_of_influence(&self, id: BodyId) -> Option<f64> {
+        let body = self.body(id)?;
+        Some(match body.link {
+            Some(link) => {
+                let parent = &self.bodies[link.parent.index()];
+                link.orbit.semi_major_axis * (body.mu / parent.mu).powf(0.4)
+            }
+            None => f64::INFINITY,
+        })
+    }
+
+    /// The ids of all bodies, parents before their children.
+    pub fn ids(&self) -> impl Iterator<Item = BodyId> + use<> {
+        (0..self.bodies.len() as u32).map(BodyId)
+    }
+
     /// Position of `id` relative to the root body at time `t`, or `None` for
     /// an unknown id.
     pub fn position_at(&self, id: BodyId, t: f64) -> Option<DVec3> {
@@ -192,8 +231,8 @@ mod tests {
     const MOON: BodyId = BodyId(1);
 
     #[test]
-    fn demo_has_home_and_moon() {
-        let system = CelestialSystem::demo();
+    fn there_is_home_and_a_moon() {
+        let system = CelestialSystem::reference();
         assert_eq!(system.len(), 2);
         assert_eq!(system.body(HOME).unwrap().name, "home");
         let moon = system.body(MOON).unwrap();
@@ -203,30 +242,36 @@ mod tests {
 
     #[test]
     fn root_stays_at_origin() {
-        let system = CelestialSystem::demo();
+        let system = CelestialSystem::reference();
         assert_eq!(system.position_at(HOME, 12_345.0), Some(DVec3::ZERO));
     }
 
     #[test]
-    fn moon_stays_60_km_from_home() {
-        let system = CelestialSystem::demo();
+    fn the_moon_goes_round_in_its_month_and_is_full_at_the_first_midnight() {
+        let system = CelestialSystem::reference();
+        let orbit = system.body(MOON).unwrap().link.unwrap().orbit;
+        let period = orbit.period(system.body(HOME).unwrap().mu);
+        assert!((period - MOON_MONTH).abs() < 1e-6, "period {period}");
         for i in 0..10 {
-            let d = system.position_at(MOON, i as f64 * 300.0).unwrap().length();
-            assert!((d - 60_000.0).abs() < 1e-6, "distance {d}");
+            let d = system.position_at(MOON, f64::from(i) * 300.0).unwrap();
+            assert!((d.length() - 60_752.0).abs() < 1.0, "distance {d}");
         }
+        let full = system.position_at(MOON, 900.0).unwrap().normalize();
+        assert!((full - DVec3::NEG_X).length() < 1e-9, "{full}");
     }
 
     #[test]
-    fn moon_period_is_about_47_minutes() {
-        let system = CelestialSystem::demo();
-        let orbit = system.body(MOON).unwrap().link.unwrap().orbit;
-        let period = orbit.period(system.body(HOME).unwrap().mu);
-        assert!((2_800.0..2_850.0).contains(&period), "period {period}");
+    fn the_moon_has_a_sphere_of_influence_of_its_own() {
+        let system = CelestialSystem::reference();
+        assert_eq!(system.sphere_of_influence(HOME), Some(f64::INFINITY));
+        let moon = system.sphere_of_influence(MOON).unwrap();
+        assert!((moon - 9_750.0).abs() < 10.0, "{moon}");
+        assert_eq!(system.sphere_of_influence(BodyId(7)), None);
     }
 
     #[test]
     fn unknown_ids_have_no_body_or_position() {
-        let system = CelestialSystem::demo();
+        let system = CelestialSystem::reference();
         assert!(system.body(BodyId(7)).is_none());
         assert!(system.position_at(BodyId(7), 0.0).is_none());
     }

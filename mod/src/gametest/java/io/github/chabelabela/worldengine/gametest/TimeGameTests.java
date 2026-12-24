@@ -95,14 +95,16 @@ public class TimeGameTests {
 
     @GameTest
     public void theMoonKeepsItsOwnSlowerDay(GameTestHelper helper) {
-        // A moon day lasts eight world days: at world noon its spawn meridian has had an eighth of a morning.
-        int eighth = (int) (NOON * Planets.HOME.dayTicks() / Planets.MOON.dayTicks());
+        // A moon day lasts 2.4 world days, and its noon is at the first world midnight: so at world noon the sun has
+        // only just risen there.
+        int early = (int) ((NOON + Planets.MOON.dayOffset()) % Planets.MOON.dayTicks() * Planets.HOME.dayTicks()
+                / Planets.MOON.dayTicks());
         float moon = sunAngle(dayAt(helper, NOON), centre(Planets.MOON, PlanetFace.E1));
-        float home = sunAngle(dayAt(helper, eighth), centre(Planets.HOME, PlanetFace.E1));
+        float home = sunAngle(dayAt(helper, early), centre(Planets.HOME, PlanetFace.E1));
         // Places are worked out at their block column's centre, half a block east of the moon's E1 centre: a tick
         // of the moon's slow day. So allow a few ticks (0.1 degrees); without the slower day it would be ~80 off.
         check(helper, Math.abs(Math.IEEEremainder(moon - home, 360)) < 0.1, String.format(Locale.ROOT,
-                "the moon at world noon is home at tick %d: sun angle %.3f, expected %.3f", eighth, moon, home));
+                "the moon at world noon is home at tick %d: sun angle %.3f, expected %.3f", early, moon, home));
         helper.succeed();
     }
 

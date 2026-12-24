@@ -1,13 +1,20 @@
-//! Physics worlds (M2a): terrain, water (M2f) and ships, behind an opaque handle.
+//! Physics worlds (M2a): terrain, water (M2f), ships and their orbits (M3), behind an opaque handle.
 //!
 //! Layouts shared with `NativeCore.java`, all little-endian native values:
 //! - **motion**, 13 doubles: position (x, y, z), rotation quaternion
 //!   (x, y, z, w), linear velocity (x, y, z), angular velocity (x, y, z).
-//! - **ship record**, 21 doubles: the id, the motion, 1 if asleep or 0, then
+//! - **clock**, 3 doubles: the ships' and the planets' clock in seconds, then
+//!   how fast the second runs against the first.
+//! - **orbit**: a body's index and a motion whose position is that of the
+//!   ship's centre of mass, all about that body along axes that don't turn.
+//! - **ship record**, 24 doubles: the id, the motion, 1 if asleep or 0, then
 //!   how it lies in the water (`we_physics::Afloat`): how high the water
 //!   around it stands (−∞ for none), what it displaces and could displace,
 //!   the water inside it, all in m³, what its pumps throw out in m³/s, and
-//!   the number of its hull, which changes with its spaces.
+//!   the number of its hull, which changes with its spaces; then the body it
+//!   orbits, or −1 on a surface; how often it left the path it coasted on; and
+//!   the seconds until it gets below `we_sim::LOW` if it coasts (infinite if
+//!   it won't, 0 if that isn't known yet). In orbit, its motion is an orbit's.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
@@ -26,25 +33,31 @@
 
 use crate::{WE_ERR_BAD_INDEX, WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use we_orbit::BodyId;
 use we_physics::{
     Ballast, BlockShape, Cuboid, Fittings, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, MAX_SHIP_FITTINGS,
     MAX_SHIP_FORCES, PhysicsError, Propeller, Pump, Rudder, SECTION_BLOCKS, SECTION_WORDS,
-    SectionPos, ShipBlock, ShipForce, ShipMotion, Steering, World,
+    SectionPos, ShipBlock, ShipForce, ShipMotion, Steering,
 };
+use we_sim::{Clock, Orbit, OrbitError, Sim};
 
 /// A block's shape code for a full cube.
 pub const WE_PHYSICS_SHAPE_FULL: i32 = -1;
 /// Ship `id` already exists.
 pub const WE_ERR_EXISTS: i32 = -4;
+/// The ship is in orbit and should be on a surface, or the other way round.
+pub const WE_ERR_FRAME: i32 = -5;
+/// There is no planet's surface where the ship is.
+pub const WE_ERR_NO_PLANET: i32 = -6;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 21;
+pub const WE_PHYSICS_SHIP_LEN: usize = 24;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
 /// Opaque handle owned by the Java side.
-pub struct WePhysics(World);
+pub struct WePhysics(Sim);
 
 fn status(result: Result<(), PhysicsError>) -> i32 {
     match result {
@@ -55,11 +68,20 @@ fn status(result: Result<(), PhysicsError>) -> i32 {
     }
 }
 
+fn orbit_status(result: Result<(), OrbitError>) -> i32 {
+    match result {
+        Ok(()) => WE_OK,
+        Err(OrbitError::Physics(error)) => status(Err(error)),
+        Err(OrbitError::WrongFrame(_)) => WE_ERR_FRAME,
+        Err(OrbitError::NoPlanet(_)) => WE_ERR_NO_PLANET,
+    }
+}
+
 /// Reads `n` values from `ptr`, which needn't be aligned.
 ///
 /// # Safety
 /// `ptr` must be valid for reading `n` values of `T` (it may be dangling if `n` is 0).
-unsafe fn read<T: Copy>(ptr: *const T, n: usize) -> Vec<T> {
+pub(crate) unsafe fn read<T: Copy>(ptr: *const T, n: usize) -> Vec<T> {
     (0..n)
         .map(|i| unsafe { ptr.add(i).read_unaligned() })
         .collect()
@@ -67,7 +89,7 @@ unsafe fn read<T: Copy>(ptr: *const T, n: usize) -> Vec<T> {
 
 /// # Safety
 /// `ptr` must be valid for writing `values.len()` doubles; it needn't be aligned.
-unsafe fn write(ptr: *mut f64, values: &[f64]) {
+pub(crate) unsafe fn write(ptr: *mut f64, values: &[f64]) {
     for (i, v) in values.iter().enumerate() {
         unsafe { ptr.add(i).write_unaligned(*v) };
     }
@@ -129,8 +151,7 @@ unsafe fn write_all<const N: usize>(out: *mut f64, capacity: u32, records: &[[f6
 /// A new, empty physics world, or null on failure. Free it with [`we_physics_free`].
 #[unsafe(no_mangle)]
 pub extern "C" fn we_physics_new() -> *mut WePhysics {
-    catch_unwind(|| Box::into_raw(Box::new(WePhysics(World::new()))))
-        .unwrap_or(std::ptr::null_mut())
+    catch_unwind(|| Box::into_raw(Box::new(WePhysics(Sim::new())))).unwrap_or(std::ptr::null_mut())
 }
 
 /// # Safety
@@ -176,7 +197,7 @@ pub unsafe extern "C" fn we_physics_set_section(
             .try_into()
             .expect("64 words");
         let partial = cuboids(&unsafe { read(boxes, 6 * box_count) });
-        status(world.0.set_section(
+        status(world.0.world_mut().set_section(
             SectionPos {
                 x: sx,
                 y: sy,
@@ -215,7 +236,7 @@ pub unsafe extern "C" fn we_physics_set_section_water(
             y: sy,
             z: sz,
         };
-        status(world.0.set_section_water(pos, water.as_ref()))
+        status(world.0.world_mut().set_section_water(pos, water.as_ref()))
     })
 }
 
@@ -234,7 +255,7 @@ pub unsafe extern "C" fn we_physics_clear_section(
         return WE_ERR_NULL;
     };
     guard(|| {
-        world.0.clear_section(SectionPos {
+        world.0.world_mut().clear_section(SectionPos {
             x: sx,
             y: sy,
             z: sz,
@@ -286,7 +307,7 @@ pub unsafe extern "C" fn we_physics_add_ship(
         let masses = unsafe { read(masses, block_count) };
         let boxes = unsafe { read(boxes, 6 * box_count) };
         match ship_blocks(&codes, &masses, &boxes) {
-            Some(ship) => status(world.0.add_ship(id, &motion, &ship)),
+            Some(ship) => status(world.0.world_mut().add_ship(id, &motion, &ship)),
             None => WE_ERR_INVALID,
         }
     })
@@ -341,8 +362,8 @@ pub unsafe extern "C" fn we_physics_remove_ship(world: *mut WePhysics, id: u32) 
     guard(|| status(world.0.remove_ship(id)))
 }
 
-/// Moves ship `id` to `motion` (13 doubles) at once, and wakes it if that changes its
-/// pose or velocities.
+/// Moves ship `id`, on a surface, to `motion` (13 doubles) at once, and wakes it if
+/// that changes its pose or velocities.
 ///
 /// # Safety
 /// `world` must be null or live; `motion` must be null or valid for reading 13 doubles.
@@ -360,11 +381,11 @@ pub unsafe extern "C" fn we_physics_set_ship_motion(
     }
     guard(|| {
         let motion = motion_from(&unsafe { read(motion, WE_PHYSICS_MOTION_LEN) });
-        status(world.0.set_ship_motion(id, &motion))
+        orbit_status(world.0.set_ship_motion(id, &motion))
     })
 }
 
-/// Ship `id`'s gravity in m/s² along −Y.
+/// Ship `id`'s gravity in m/s² along −Y, unless it is over a planet.
 ///
 /// # Safety
 /// `world` must be null or live.
@@ -377,7 +398,7 @@ pub unsafe extern "C" fn we_physics_set_ship_gravity(
     let Some(world) = (unsafe { world.as_mut() }) else {
         return WE_ERR_NULL;
     };
-    guard(|| status(world.0.set_ship_gravity(id, gravity)))
+    guard(|| status(world.0.world_mut().set_ship_gravity(id, gravity)))
 }
 
 /// The `force_count` forces (6 doubles each) and the torque (3 doubles, N·m)
@@ -414,7 +435,12 @@ pub unsafe extern "C" fn we_physics_set_ship_controls(
             })
             .collect();
         let t = unsafe { read(torque, 3) };
-        status(world.0.set_ship_controls(id, &forces, [t[0], t[1], t[2]]))
+        status(
+            world
+                .0
+                .world_mut()
+                .set_ship_controls(id, &forces, [t[0], t[1], t[2]]),
+        )
     })
 }
 
@@ -447,7 +473,7 @@ pub unsafe extern "C" fn we_physics_set_ship_steering(
             command: [c[0], c[1], c[2]],
             assist: assist != 0,
         };
-        status(world.0.set_ship_steering(id, &steering))
+        status(world.0.world_mut().set_ship_steering(id, &steering))
     })
 }
 
@@ -514,7 +540,7 @@ pub unsafe extern "C" fn we_physics_set_ship_fittings(
                 })
                 .collect(),
         };
-        status(world.0.set_ship_fittings(id, &fittings))
+        status(world.0.world_mut().set_ship_fittings(id, &fittings))
     })
 }
 
@@ -544,7 +570,7 @@ pub unsafe extern "C" fn we_physics_set_ship_water(
             .chunks_exact(4)
             .map(|w| ([w[0], w[1], w[2]], w[3]))
             .collect();
-        status(world.0.set_ship_water(id, &water))
+        status(world.0.world_mut().set_ship_water(id, &water))
     })
 }
 
@@ -566,7 +592,7 @@ pub unsafe extern "C" fn we_physics_read_ship_water(
     if out.is_null() && capacity > 0 {
         return WE_ERR_NULL;
     }
-    guard(|| match world.0.ship_water(id) {
+    guard(|| match world.0.world().ship_water(id) {
         Some(water) => {
             let records: Vec<_> = water.iter().map(|(p, w)| [p[0], p[1], p[2], *w]).collect();
             unsafe { write_all(out, capacity, &records) }
@@ -593,7 +619,7 @@ pub unsafe extern "C" fn we_physics_read_ship_spaces(
     if out.is_null() && capacity > 0 {
         return WE_ERR_NULL;
     }
-    guard(|| match world.0.ship_spaces(id) {
+    guard(|| match world.0.world().ship_spaces(id) {
         Some(spaces) => {
             let records: Vec<_> = spaces
                 .iter()
@@ -627,7 +653,7 @@ pub unsafe extern "C" fn we_physics_read_ship_levels(
     if out.is_null() && capacity > 0 {
         return WE_ERR_NULL;
     }
-    guard(|| match world.0.ship_levels(id) {
+    guard(|| match world.0.world().ship_levels(id) {
         Some(levels) => {
             let records: Vec<_> = levels.iter().map(|&v| [v]).collect();
             unsafe { write_all(out, capacity, &records) }
@@ -636,16 +662,146 @@ pub unsafe extern "C" fn we_physics_read_ship_levels(
     })
 }
 
-/// Advances `steps` steps of 1/60 s (at most `we_physics::MAX_STEPS`).
+/// Whether ship `id` falls as the planet under it has it: with its gravity, and with what comes of the planet's
+/// turning and the bent grid. 0 for no.
 ///
 /// # Safety
 /// `world` must be null or live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn we_physics_step(world: *mut WePhysics, steps: u32) -> i32 {
+pub unsafe extern "C" fn we_physics_set_ship_over_planet(
+    world: *mut WePhysics,
+    id: u32,
+    over: i32,
+) -> i32 {
     let Some(world) = (unsafe { world.as_mut() }) else {
         return WE_ERR_NULL;
     };
-    guard(|| status(world.0.step(steps)))
+    guard(|| status(world.0.set_over_planet(id, over != 0)))
+}
+
+/// Takes ship `id` from the surface into orbit about the planet under it, as it is and as it moves.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_enter_orbit(world: *mut WePhysics, id: u32) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| orbit_status(world.0.enter_orbit(id)))
+}
+
+/// Takes ship `id` from its orbit to the surface of the body it is at. From then on it falls as over a planet.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_leave_orbit(world: *mut WePhysics, id: u32) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| orbit_status(world.0.leave_orbit(id)))
+}
+
+/// Puts ship `id`, wherever it is, on the orbit about `body` that `motion` (13 doubles) says.
+///
+/// # Safety
+/// `world` must be null or live; `motion` must be null or valid for reading 13 doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_put_in_orbit(
+    world: *mut WePhysics,
+    id: u32,
+    body: u32,
+    motion: *const f64,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if motion.is_null() {
+        return WE_ERR_NULL;
+    }
+    guard(|| {
+        let motion = motion_from(&unsafe { read(motion, WE_PHYSICS_MOTION_LEN) });
+        let orbit = Orbit {
+            body: BodyId(body),
+            place: motion.position,
+            velocity: motion.linvel,
+        };
+        orbit_status(
+            world
+                .0
+                .put_in_orbit(id, &orbit, motion.rotation, motion.angvel),
+        )
+    })
+}
+
+/// Sets both clocks. Ships in orbit stay where they are.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_clock(
+    world: *mut WePhysics,
+    ships: f64,
+    planets: f64,
+    pace: f64,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| {
+        status(world.0.set_clock(Clock {
+            ships,
+            planets,
+            pace,
+        }))
+    })
+}
+
+/// Sets the planets' clock alone, and how fast it runs against the ships'.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_planets(
+    world: *mut WePhysics,
+    planets: f64,
+    pace: f64,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| status(world.0.set_planets(planets, pace)))
+}
+
+/// Writes the clock (3 doubles) to `out`.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be null or valid for writing 3 doubles. It needn't be aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_read_clock(world: *const WePhysics, out: *mut f64) -> i32 {
+    let Some(world) = (unsafe { world.as_ref() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() {
+        return WE_ERR_NULL;
+    }
+    let clock = world.0.clock();
+    unsafe { write(out, &[clock.ships, clock.planets, clock.pace]) };
+    WE_OK
+}
+
+/// Advances `steps` steps of 1/60 s (at most `we_physics::MAX_STEPS`). The clocks and the ships in orbit go on `warp`
+/// times as fast (1 to `we_sim::MAX_WARP`); above 1, those don't turn.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_advance(world: *mut WePhysics, steps: u32, warp: f64) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| status(world.0.advance(steps, warp)))
 }
 
 /// The number of ships, or `WE_ERR_NULL`.
@@ -657,15 +813,15 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
     let Some(world) = (unsafe { world.as_ref() }) else {
         return WE_ERR_NULL;
     };
-    i32::try_from(world.0.ship_count()).unwrap_or(i32::MAX)
+    i32::try_from(world.0.world().ship_count()).unwrap_or(i32::MAX)
 }
 
-/// Writes the records (21 doubles each) of up to `capacity` ships, by id, to
+/// Writes the records (24 doubles each) of up to `capacity` ships, by id, to
 /// `out`, and returns the number of ships there are.
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `21 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `24 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -679,7 +835,7 @@ pub unsafe extern "C" fn we_physics_read_ships(
         return WE_ERR_NULL;
     }
     guard(|| {
-        let ships = world.0.ships();
+        let ships = world.0.world().ships();
         let records: Vec<_> = ships
             .iter()
             .map(|s| {
@@ -691,8 +847,20 @@ pub unsafe extern "C" fn we_physics_read_ships(
                 record[8..11].copy_from_slice(&m.linvel);
                 record[11..14].copy_from_slice(&m.angvel);
                 record[14] = if s.sleeping { 1.0 } else { 0.0 };
-                if let Some(a) = world.0.ship_afloat(s.id) {
-                    record[15..].copy_from_slice(&[
+                record[21] = -1.0;
+                record[23] = f64::INFINITY;
+                if let Some(o) = world.0.orbiting(s.id) {
+                    record[1..4].copy_from_slice(&o.orbit.place);
+                    record[4..8].copy_from_slice(&o.rotation);
+                    record[8..11].copy_from_slice(&o.orbit.velocity);
+                    record[11..14].copy_from_slice(&o.spin);
+                    record[14] = 0.0;
+                    record[21] = f64::from(o.orbit.body.0);
+                    record[22] = f64::from(o.changes);
+                    record[23] = o.until_low;
+                }
+                if let Some(a) = world.0.world().ship_afloat(s.id) {
+                    record[15..21].copy_from_slice(&[
                         a.surface,
                         a.displaced,
                         a.capacity,
@@ -725,7 +893,7 @@ pub unsafe extern "C" fn we_physics_ship_mass(
         return WE_ERR_NULL;
     }
     guard(|| {
-        let Some(m) = world.0.ship_mass(id) else {
+        let Some(m) = world.0.world().ship_mass(id) else {
             return WE_ERR_BAD_INDEX;
         };
         let mut record = [0.0; WE_PHYSICS_MASS_LEN];
@@ -776,14 +944,14 @@ mod tests {
         }
     }
 
-    fn records(w: &Handle) -> Vec<[f64; 21]> {
+    fn records(w: &Handle) -> Vec<[f64; 24]> {
         let n = unsafe { we_physics_ship_count(w.0) } as usize;
-        let mut out = vec![0.0; n * 21];
+        let mut out = vec![0.0; n * 24];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, out.as_mut_ptr(), n as u32) },
             n as i32
         );
-        out.chunks_exact(21)
+        out.chunks_exact(24)
             .map(|r| r.try_into().unwrap())
             .collect()
     }
@@ -803,7 +971,7 @@ mod tests {
         motion[2] = 4.0;
         assert_eq!(add_cube(&w, 3, &motion), WE_OK);
         for _ in 0..4 {
-            assert_eq!(unsafe { we_physics_step(w.0, 300) }, WE_OK);
+            assert_eq!(unsafe { we_physics_advance(w.0, 300, 1.0) }, WE_OK);
         }
         let r = records(&w)[0];
         assert_eq!(r[0], 3.0);
@@ -872,7 +1040,7 @@ mod tests {
                 we_physics_set_ship_controls(w.0, 1, force.as_ptr(), 1, [0.0; 3].as_ptr()),
                 WE_OK
             );
-            assert_eq!(we_physics_step(w.0, 60), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 60, 1.0), WE_OK);
         }
         let r = records(&w)[0];
         assert!((r[10] - 1.0).abs() < 1e-9, "1 m/s² for 1 s along z: {r:?}");
@@ -898,7 +1066,7 @@ mod tests {
                 we_physics_set_ship_steering(w.0, 1, 1.0e6, command.as_ptr(), 1),
                 WE_OK
             );
-            assert_eq!(we_physics_step(w.0, 120), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 120, 1.0), WE_OK);
         }
         let r = records(&w)[0];
         assert!((r[12] - we_physics::TURN_RATE).abs() < 1e-3, "{r:?}");
@@ -961,7 +1129,7 @@ mod tests {
             assert_eq!(add, WE_OK);
             let water = [1.5, 1.5, 1.5, 0.25];
             assert_eq!(we_physics_set_ship_water(w.0, 1, water.as_ptr(), 1), WE_OK);
-            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 1, 1.0), WE_OK);
         }
         let r = records(&w)[0];
         assert_eq!(r[15], 8.0 / 9.0);
@@ -982,7 +1150,7 @@ mod tests {
             let fittings = [1.5, 0.5, 1.5, 1000.0, 1.5, 0.5, 1.5, 6.0];
             let set = we_physics_set_ship_fittings(w.0, 1, fittings.as_ptr(), 0, 0, 1, 1);
             assert_eq!(set, WE_OK);
-            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 1, 1.0), WE_OK);
         }
         let pumped = records(&w)[0];
         assert!((pumped[18] - 0.15).abs() < 1e-9 && (pumped[19] - 6.0).abs() < 1e-9);
@@ -1005,7 +1173,7 @@ mod tests {
                     );
                 }
             }
-            assert_eq!(we_physics_step(w.0, 1), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 1, 1.0), WE_OK);
         }
         let dry = records(&w)[0];
         assert!(dry[20] != r[20]);
@@ -1018,7 +1186,7 @@ mod tests {
         for id in [4, 2] {
             assert_eq!(add_cube(&w, id, &AT_REST), WE_OK);
         }
-        let mut one = [f64::NAN; 21];
+        let mut one = [f64::NAN; 24];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, one.as_mut_ptr(), 1) },
             2
@@ -1045,8 +1213,11 @@ mod tests {
                 we_physics_ship_mass(w.0, 9, out.as_mut_ptr()),
                 WE_ERR_BAD_INDEX
             );
-            assert_eq!(we_physics_step(w.0, 601), WE_ERR_INVALID);
-            assert_eq!(we_physics_step(std::ptr::null_mut(), 1), WE_ERR_NULL);
+            assert_eq!(we_physics_advance(w.0, 601, 1.0), WE_ERR_INVALID);
+            assert_eq!(
+                we_physics_advance(std::ptr::null_mut(), 1, 1.0),
+                WE_ERR_NULL
+            );
             assert_eq!(we_physics_ship_count(std::ptr::null()), WE_ERR_NULL);
             assert_eq!(
                 we_physics_set_section(w.0, 0, 0, 0, std::ptr::null(), std::ptr::null(), 0),
@@ -1104,6 +1275,59 @@ mod tests {
                 WE_ERR_INVALID
             );
             we_physics_free(std::ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn a_ship_goes_to_orbit_and_comes_back() {
+        let w = world();
+        let start = [
+            300.0, 1_563.0, -700.0, 0.0, 0.0, 0.0, 1.0, 100.0, 20.0, 50.0, 0.0, 0.1, 0.0,
+        ];
+        unsafe {
+            add_cube(&w, 3, &start);
+            assert_eq!(we_physics_set_ship_over_planet(w.0, 3, 1), WE_OK);
+            assert_eq!(we_physics_set_clock(w.0, 7.0, 500.0, 1.0), WE_OK);
+            assert_eq!(we_physics_leave_orbit(w.0, 3), WE_ERR_FRAME);
+            assert_eq!(we_physics_enter_orbit(w.0, 3), WE_OK);
+            assert_eq!(we_physics_enter_orbit(w.0, 3), WE_ERR_FRAME);
+            assert_eq!(
+                we_physics_set_ship_motion(w.0, 3, start.as_ptr()),
+                WE_ERR_FRAME
+            );
+            let up = records(&w)[0];
+            assert_eq!((up[0], up[21], up[23]), (3.0, 0.0, 0.0));
+            let radius = up[1..4].iter().map(|v| v * v).sum::<f64>().sqrt();
+            assert!((radius - 10_430.4 - 1_500.0).abs() < 2.0, "{radius}");
+            assert_eq!(we_physics_leave_orbit(w.0, 3), WE_OK);
+            let down = records(&w)[0];
+            assert_eq!((down[21], down[23]), (-1.0, f64::INFINITY));
+            for i in 0..13 {
+                assert!((down[1 + i] - start[i]).abs() < 1e-5, "{down:?}");
+            }
+            // The orbit it was on, put there by hand, in warp.
+            assert_eq!(
+                we_physics_put_in_orbit(w.0, 3, 0, up[1..14].as_ptr()),
+                WE_OK
+            );
+            assert_eq!(we_physics_advance(w.0, 3, 2.0), WE_OK);
+            let mut clock = [0.0; 3];
+            assert_eq!(we_physics_read_clock(w.0, clock.as_mut_ptr()), WE_OK);
+            assert!((clock[0] - 7.1).abs() < 1e-12 && (clock[1] - 500.1).abs() < 1e-9);
+            assert_eq!(we_physics_set_planets(w.0, 0.0, 0.0), WE_OK);
+            assert_eq!(we_physics_set_planets(w.0, f64::NAN, 0.0), WE_ERR_INVALID);
+            assert_eq!(
+                we_physics_put_in_orbit(w.0, 3, 9, up[1..14].as_ptr()),
+                WE_ERR_INVALID
+            );
+            assert_eq!(we_physics_advance(w.0, 3, 0.0), WE_ERR_INVALID);
+            // Between the planets there is none.
+            let nowhere = [
+                70_000.0, 1_563.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            ];
+            add_cube(&w, 4, &nowhere);
+            assert_eq!(we_physics_enter_orbit(w.0, 4), WE_ERR_NO_PLANET);
+            assert_eq!(we_physics_enter_orbit(w.0, 5), WE_ERR_BAD_INDEX);
         }
     }
 }

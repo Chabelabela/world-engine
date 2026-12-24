@@ -5,7 +5,8 @@ import java.util.List;
 
 /**
  * The planets in the universe level. Their nets are far apart, so a column belongs to at most one planet.
- * The home planet's face E1 is centred on the level's origin.
+ * The home planet's face E1 is centred on the level's origin. The core has the same ones ({@code we_sim::Reference}):
+ * the index of a planet in {@link #ALL} is its body's there.
  */
 public final class Planets {
     /**
@@ -13,13 +14,14 @@ public final class Planets {
      * minutes.
      */
     public static final PlanetSpec HOME = new PlanetSpec("home", 0x9E3779B97F4A7C15L, PlanetKind.TERRESTRIAL,
-            new PlanetLayout(-24_576, -8_192, 16_384), LocalTime.MINECRAFT_DAY, 9.81);
+            new PlanetLayout(-24_576, -8_192, 16_384), LocalTime.MINECRAFT_DAY, 0, 9.81);
     /**
-     * 4,096 blocks per face edge, radius 2,608 m, the Moon's 1.62 m/s². It turns once per orbit, as tidally locked
-     * moons do; a lunar month is Minecraft's eight days, so a day on the moon lasts 160 minutes.
+     * 4,096 blocks per face edge, radius 2,608 m, the Moon's 1.62 m/s². It goes round home in 48 minutes, and turns once
+     * in that time, as tidally locked moons do: so home always stands over the middle of its face E1. The first
+     * midnight has a full moon.
      */
     public static final PlanetSpec MOON = new PlanetSpec("moon", 0xD1B54A32D192ED03L, PlanetKind.BARREN,
-            new PlanetLayout(100_000, -2_048, 4_096), 8 * LocalTime.MINECRAFT_DAY, 1.62);
+            new PlanetLayout(100_000, -2_048, 4_096), 57_600, 54_000, 1.62);
     public static final List<PlanetSpec> ALL = List.of(HOME, MOON);
 
     private Planets() {

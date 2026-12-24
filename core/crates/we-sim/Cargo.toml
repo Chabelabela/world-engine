@@ -1,0 +1,12 @@
+[package]
+name = "we-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The simulated universe of World Engine: planets that move, and ships on them and in orbit"
+
+[dependencies]
+glam.workspace = true
+we-frames.workspace = true
+we-orbit.workspace = true
+we-physics.workspace = true

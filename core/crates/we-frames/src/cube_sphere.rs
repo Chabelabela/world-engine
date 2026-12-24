@@ -189,6 +189,17 @@ impl CubeSphere {
         DMat3::from_cols(jx, jy, jz).inverse() * body_velocity
     }
 
+    /// The rotation that turns the surface frame's axes at `p` (east, up, south) into the body frame's. The grid's lines
+    /// aren't square to each other away from the middle of a face, so this is the rotation nearest to them: it turns
+    /// both by the same angle.
+    pub fn axes(self, p: SurfacePoint) -> DMat3 {
+        let [east, up, south] = self.jacobian(p).map(DVec3::normalize);
+        let between = (east + south).normalize();
+        let across = (east - south).normalize();
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        DMat3::from_cols((between + across) * half, up, (between - across) * half)
+    }
+
     /// If `p` lies beyond exactly one edge of its face (by less than one face
     /// width), the same spot on the neighbouring face, as if the cube's
     /// surface were unfolded flat across that edge. Whole cells map to whole
@@ -247,6 +258,38 @@ impl CubeSphere {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axes_are_a_rotation_near_the_grids_lines() {
+        let sphere = CubeSphere::new(16_384);
+        for face in Face::ALL {
+            for (x, z) in [
+                (8_192.0, 8_192.0),
+                (10.0, 16_000.0),
+                (3_000.0, 5.0),
+                (0.0, 0.0),
+            ] {
+                let p = SurfacePoint {
+                    face,
+                    x,
+                    y: 500.0,
+                    z,
+                };
+                let axes = sphere.axes(p);
+                assert!((axes.determinant() - 1.0).abs() < 1e-12);
+                assert!(
+                    (axes * axes.transpose() - DMat3::IDENTITY).abs_diff_eq(DMat3::ZERO, 1e-12)
+                );
+                let [east, up, south] = sphere.jacobian(p).map(DVec3::normalize);
+                assert!((axes.y_axis - up).length() < 1e-12);
+                let (a, b) = (axes.x_axis.dot(east), axes.z_axis.dot(south));
+                assert!(
+                    (a - b).abs() < 1e-12 && a > 0.96,
+                    "{face:?} {x} {z}: {a} {b}"
+                );
+            }
+        }
+    }
     use crate::face::Edge;
     use proptest::prelude::*;
     use std::f64::consts::SQRT_2;

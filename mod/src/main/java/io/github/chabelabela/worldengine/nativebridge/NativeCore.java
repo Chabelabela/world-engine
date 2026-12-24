@@ -13,7 +13,6 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 8;
+    public static final int EXPECTED_ABI_VERSION = 9;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -38,15 +37,9 @@ public final class NativeCore {
      * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, then how it lies in
      * the water and its hull's number.
      */
-    private static final int SHIP_RECORD = 21;
+    private static final int SHIP_RECORD = 24;
 
     private final MethodHandle abiVersionFn;
-    private final MethodHandle newDemoFn;
-    private final MethodHandle freeFn;
-    private final MethodHandle setTimeFn;
-    private final MethodHandle bodyCountFn;
-    private final MethodHandle bodyPositionFn;
-    private final MethodHandle bodyNameFn;
     private final MethodHandle terrainColumnsFn;
     private final MethodHandle terrainVersionFn;
     private final MethodHandle seamCrossFn;
@@ -61,7 +54,14 @@ public final class NativeCore {
     private final MethodHandle setShipGravityFn;
     private final MethodHandle setShipControlsFn;
     private final MethodHandle setShipSteeringFn;
-    private final MethodHandle stepFn;
+    private final MethodHandle setShipOverPlanetFn;
+    private final MethodHandle enterOrbitFn;
+    private final MethodHandle leaveOrbitFn;
+    private final MethodHandle putInOrbitFn;
+    private final MethodHandle setClockFn;
+    private final MethodHandle setPlanetsFn;
+    private final MethodHandle readClockFn;
+    private final MethodHandle advanceFn;
     private final MethodHandle shipCountFn;
     private final MethodHandle readShipsFn;
     private final MethodHandle shipMassFn;
@@ -72,82 +72,53 @@ public final class NativeCore {
     private final MethodHandle readShipWaterFn;
     private final MethodHandle readShipSpacesFn;
     private final MethodHandle readShipLevelsFn;
+    private final NativeOrbits orbits;
 
     private NativeCore(SymbolLookup lib) {
-        Linker linker = Linker.nativeLinker();
-        abiVersionFn = linker.downcallHandle(find(lib, "we_abi_version"), FunctionDescriptor.of(JAVA_INT));
-        newDemoFn = linker.downcallHandle(find(lib, "we_universe_new_demo"), FunctionDescriptor.of(ADDRESS));
-        freeFn = linker.downcallHandle(find(lib, "we_universe_free"), FunctionDescriptor.ofVoid(ADDRESS));
-        setTimeFn = linker.downcallHandle(
-                find(lib, "we_universe_set_time"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE));
-        bodyCountFn = linker.downcallHandle(
-                find(lib, "we_universe_body_count"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-        bodyPositionFn = linker.downcallHandle(
-                find(lib, "we_universe_body_position"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-        bodyNameFn = linker.downcallHandle(
-                find(lib, "we_universe_body_name"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
-        terrainColumnsFn = linker.downcallHandle(
-                find(lib, "we_terrain_columns"),
-                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT,
+        abiVersionFn = handle(lib, "we_abi_version", FunctionDescriptor.of(JAVA_INT));
+        terrainColumnsFn = handle(lib, "we_terrain_columns", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT,
                         JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-        terrainVersionFn = linker.downcallHandle(find(lib, "we_terrain_version"), FunctionDescriptor.of(JAVA_INT));
-        seamCrossFn = linker.downcallHandle(
-                find(lib, "we_seam_cross"),
-                FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE,
+        terrainVersionFn = handle(lib, "we_terrain_version", FunctionDescriptor.of(JAVA_INT));
+        seamCrossFn = handle(lib, "we_seam_cross", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE,
                         JAVA_FLOAT, ADDRESS));
-        localSkyFn = linker.downcallHandle(
-                find(lib, "we_local_sky"),
-                FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS));
-        physicsNewFn = linker.downcallHandle(find(lib, "we_physics_new"), FunctionDescriptor.of(ADDRESS));
-        physicsFreeFn = linker.downcallHandle(find(lib, "we_physics_free"), FunctionDescriptor.ofVoid(ADDRESS));
-        setSectionFn = linker.downcallHandle(
-                find(lib, "we_physics_set_section"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
-        clearSectionFn = linker.downcallHandle(
-                find(lib, "we_physics_clear_section"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT));
-        addShipFn = linker.downcallHandle(
-                find(lib, "we_physics_add_ship"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS,
+        localSkyFn = handle(lib, "we_local_sky", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS));
+        physicsNewFn = handle(lib, "we_physics_new", FunctionDescriptor.of(ADDRESS));
+        physicsFreeFn = handle(lib, "we_physics_free", FunctionDescriptor.ofVoid(ADDRESS));
+        setSectionFn = handle(lib, "we_physics_set_section", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+        clearSectionFn = handle(lib, "we_physics_clear_section", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT));
+        addShipFn = handle(lib, "we_physics_add_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS,
                         JAVA_INT));
-        removeShipFn = linker.downcallHandle(
-                find(lib, "we_physics_remove_ship"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-        setShipMotionFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_motion"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-        setShipGravityFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_gravity"),
+        removeShipFn = handle(lib, "we_physics_remove_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
+        setShipMotionFn = handle(lib, "we_physics_set_ship_motion", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        setShipGravityFn = handle(lib, "we_physics_set_ship_gravity", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE));
+        setShipControlsFn = handle(lib, "we_physics_set_ship_controls", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        setShipSteeringFn = handle(lib, "we_physics_set_ship_steering", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS, JAVA_INT));
+        FunctionDescriptor ofShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
+        setShipOverPlanetFn = handle(lib, "we_physics_set_ship_over_planet",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT));
+        enterOrbitFn = handle(lib, "we_physics_enter_orbit", ofShip);
+        leaveOrbitFn = handle(lib, "we_physics_leave_orbit", ofShip);
+        putInOrbitFn = handle(lib, "we_physics_put_in_orbit",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS));
+        setClockFn = handle(lib, "we_physics_set_clock",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE));
+        setPlanetsFn = handle(lib, "we_physics_set_planets",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE));
+        readClockFn = handle(lib, "we_physics_read_clock", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+        advanceFn = handle(lib, "we_physics_advance",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE));
-        setShipControlsFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_controls"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-        setShipSteeringFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_steering"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS, JAVA_INT));
-        stepFn = linker.downcallHandle(
-                find(lib, "we_physics_step"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
-        shipCountFn = linker.downcallHandle(
-                find(lib, "we_physics_ship_count"), FunctionDescriptor.of(JAVA_INT, ADDRESS));
-        readShipsFn = linker.downcallHandle(
-                find(lib, "we_physics_read_ships"), FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
-        shipMassFn = linker.downcallHandle(
-                find(lib, "we_physics_ship_mass"), FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
-        setSectionWaterFn = linker.downcallHandle(
-                find(lib, "we_physics_set_section_water"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
-        rebuildShipFn = linker.downcallHandle(
-                find(lib, "we_physics_rebuild_ship"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
-        setShipFittingsFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_fittings"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
-        setShipWaterFn = linker.downcallHandle(
-                find(lib, "we_physics_set_ship_water"),
-                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        shipCountFn = handle(lib, "we_physics_ship_count", FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        readShipsFn = handle(lib, "we_physics_read_ships", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT));
+        shipMassFn = handle(lib, "we_physics_ship_mass", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
+        setSectionWaterFn = handle(lib, "we_physics_set_section_water", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS));
+        rebuildShipFn = handle(lib, "we_physics_rebuild_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        setShipFittingsFn = handle(lib, "we_physics_set_ship_fittings", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+        setShipWaterFn = handle(lib, "we_physics_set_ship_water", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
         FunctionDescriptor readOfShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
-        readShipWaterFn = linker.downcallHandle(find(lib, "we_physics_read_ship_water"), readOfShip);
-        readShipSpacesFn = linker.downcallHandle(find(lib, "we_physics_read_ship_spaces"), readOfShip);
-        readShipLevelsFn = linker.downcallHandle(find(lib, "we_physics_read_ship_levels"), readOfShip);
+        readShipWaterFn = handle(lib, "we_physics_read_ship_water", readOfShip);
+        readShipSpacesFn = handle(lib, "we_physics_read_ship_spaces", readOfShip);
+        readShipLevelsFn = handle(lib, "we_physics_read_ship_levels", readOfShip);
+        orbits = new NativeOrbits(lib);
     }
 
     /** Load the library at {@code library} for the lifetime of the JVM and check its ABI version. */
@@ -169,8 +140,7 @@ public final class NativeCore {
     }
 
     private static int readAbiVersion(SymbolLookup lib) {
-        MethodHandle abiVersion = Linker.nativeLinker()
-                .downcallHandle(find(lib, "we_abi_version"), FunctionDescriptor.of(JAVA_INT));
+        MethodHandle abiVersion = handle(lib, "we_abi_version", FunctionDescriptor.of(JAVA_INT));
         try {
             return (int) abiVersion.invokeExact();
         } catch (Throwable t) {
@@ -178,18 +148,20 @@ public final class NativeCore {
         }
     }
 
-    private static MemorySegment find(SymbolLookup lib, String name) {
-        return lib.find(name).orElseThrow(() -> new NativeCoreException("Missing native symbol " + name));
+    static MethodHandle handle(SymbolLookup lib, String name, FunctionDescriptor signature) {
+        MemorySegment function = lib.find(name)
+                .orElseThrow(() -> new NativeCoreException("Missing native symbol " + name));
+        return Linker.nativeLinker().downcallHandle(function, signature);
     }
 
-    private static NativeCoreException wrap(Throwable t) {
+    static NativeCoreException wrap(Throwable t) {
         if (t instanceof Error e) {
             throw e; // OutOfMemoryError, StackOverflowError etc. must not be disguised
         }
         return t instanceof NativeCoreException e ? e : new NativeCoreException("Native call failed", t);
     }
 
-    private static void check(int status, String call) {
+    static void check(int status, String call) {
         if (status < 0) {
             throw new NativeCoreException(call + " failed with status " + status);
         }
@@ -201,6 +173,8 @@ public final class NativeCore {
             case -2 -> throw new NativeCoreException(call + ": no ship " + id);
             case -3 -> throw new NativeCoreException(call + ": invalid arguments for ship " + id);
             case -4 -> throw new NativeCoreException(call + ": ship " + id + " already exists");
+            case -5 -> throw new NativeCoreException(call + ": ship " + id + " is in the other frame");
+            case -6 -> throw new NativeCoreException(call + ": no planet's surface at ship " + id);
             default -> check(status, call);
         }
     }
@@ -232,7 +206,7 @@ public final class NativeCore {
      * ({@code x0}, {@code z0}) on {@code face} (0-5, {@code we_frames::Face}) of a planet with
      * {@code cells} blocks per face edge, generated from {@code seed}.
      *
-     * <p>Unlike {@link Universe}, this is stateless and thread-safe: world-generation threads may
+     * <p>Unlike {@link PhysicsWorld}, this is stateless and thread-safe: world-generation threads may
      * call it concurrently.
      */
     public TerrainColumns terrainColumns(
@@ -299,102 +273,12 @@ public final class NativeCore {
         }
     }
 
-    /** A home planet with a moon; see {@code CelestialSystem::demo} in we-orbit. */
-    public Universe newDemoUniverse() {
-        MemorySegment handle;
-        try {
-            handle = (MemorySegment) newDemoFn.invokeExact();
-        } catch (Throwable t) {
-            throw wrap(t);
-        }
-        if (handle.equals(MemorySegment.NULL)) {
-            throw new NativeCoreException("we_universe_new_demo returned null");
-        }
-        return new Universe(handle);
+    /** The celestial bodies and orbits about them. */
+    public NativeOrbits orbits() {
+        return orbits;
     }
 
-    /**
-     * Owns one native universe. Not thread-safe: create, use and close it on one
-     * thread (the server thread). It holds native memory, so always {@link #close()}
-     * it (the mod does this on server stop); there is no cleaner.
-     */
-    public final class Universe implements AutoCloseable {
-        private MemorySegment handle;
-
-        private Universe(MemorySegment handle) {
-            this.handle = handle;
-        }
-
-        private MemorySegment live() {
-            if (handle == null) {
-                throw new IllegalStateException("Universe already closed");
-            }
-            return handle;
-        }
-
-        public void setTime(double seconds) {
-            MemorySegment h = live();
-            try {
-                check((int) setTimeFn.invokeExact(h, seconds), "we_universe_set_time");
-            } catch (Throwable t) {
-                throw wrap(t);
-            }
-        }
-
-        public int bodyCount() {
-            MemorySegment h = live();
-            try {
-                return (int) bodyCountFn.invokeExact(h);
-            } catch (Throwable t) {
-                throw wrap(t);
-            }
-        }
-
-        /** Position in metres (Y-up, relative to the root body) at the current time. */
-        public double[] bodyPosition(int index) {
-            MemorySegment h = live();
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment out = arena.allocate(JAVA_DOUBLE, 3);
-                check((int) bodyPositionFn.invokeExact(h, index, out), "we_universe_body_position(" + index + ")");
-                return out.toArray(JAVA_DOUBLE);
-            } catch (Throwable t) {
-                throw wrap(t);
-            }
-        }
-
-        public String bodyName(int index) {
-            MemorySegment h = live();
-            try (Arena arena = Arena.ofConfined()) {
-                MemorySegment buf = arena.allocate(64);
-                int len = (int) bodyNameFn.invokeExact(h, index, buf, (int) buf.byteSize());
-                check(len, "we_universe_body_name(" + index + ")");
-                if (len > buf.byteSize()) {
-                    buf = arena.allocate(len);
-                    len = (int) bodyNameFn.invokeExact(h, index, buf, (int) buf.byteSize());
-                    check(len, "we_universe_body_name(" + index + ")");
-                }
-                return new String(buf.asSlice(0, len).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
-            } catch (Throwable t) {
-                throw wrap(t);
-            }
-        }
-
-        @Override
-        public void close() {
-            if (handle == null) {
-                return;
-            }
-            MemorySegment h = handle;
-            handle = null;
-            try {
-                freeFn.invokeExact(h);
-            } catch (Throwable t) {
-                throw wrap(t);
-            }
-        }
-    }
-
-    /** A new, empty physics world (we-physics): terrain sections and ships, stepped at 60 Hz. */
+    /** A new, empty physics world (we-sim): terrain sections and ships, on planets and in orbit, stepped at 60 Hz. */
     public PhysicsWorld newPhysicsWorld() {
         MemorySegment handle;
         try {
@@ -625,11 +509,98 @@ public final class NativeCore {
             }
         }
 
-        /** Advances {@code steps} steps of 1/60 s each (at most 600). */
-        public void step(int steps) {
+        /**
+         * Whether ship {@code id} falls as the planet under it has it, instead of by {@link #setShipGravity}: with its
+         * gravity, and with what comes of the planet's turning and the bent grid.
+         */
+        public void setShipOverPlanet(int id, boolean over) {
             MemorySegment h = live();
             try {
-                check((int) stepFn.invokeExact(h, steps), "we_physics_step(" + steps + ")");
+                checkShip((int) setShipOverPlanetFn.invokeExact(h, id, over ? 1 : 0),
+                        "we_physics_set_ship_over_planet", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Takes ship {@code id} into orbit about the planet under it, as it is and as it moves. */
+        public void enterOrbit(int id) {
+            MemorySegment h = live();
+            try {
+                checkShip((int) enterOrbitFn.invokeExact(h, id), "we_physics_enter_orbit", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Takes ship {@code id} from its orbit to the surface of the body it is at. */
+        public void leaveOrbit(int id) {
+            MemorySegment h = live();
+            try {
+                checkShip((int) leaveOrbitFn.invokeExact(h, id), "we_physics_leave_orbit", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Puts ship {@code id}, wherever it is, in orbit about {@code body}; {@code motion} as {@link ShipOrbit} has it. */
+        public void putInOrbit(int id, int body, ShipMotion motion) {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment m = arena.allocateFrom(JAVA_DOUBLE, motion.toArray());
+                checkShip((int) putInOrbitFn.invokeExact(h, id, body, m), "we_physics_put_in_orbit", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Sets both clocks. Ships in orbit stay where they are. */
+        public void setClock(SpaceClock clock) {
+            MemorySegment h = live();
+            try {
+                check((int) setClockFn.invokeExact(h, clock.ships(), clock.planets(), clock.pace()),
+                        "we_physics_set_clock");
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Sets the planets' clock alone, in seconds, and how fast it runs against the ships'. */
+        public void setPlanets(double planets, double pace) {
+            MemorySegment h = live();
+            try {
+                check((int) setPlanetsFn.invokeExact(h, planets, pace), "we_physics_set_planets");
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** The clocks as they are. */
+        public SpaceClock clock() {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(JAVA_DOUBLE, 3);
+                check((int) readClockFn.invokeExact(h, out), "we_physics_read_clock");
+                double[] r = out.toArray(JAVA_DOUBLE);
+                return new SpaceClock(r[0], r[1], r[2]);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Advances {@code steps} steps of 1/60 s each (at most 600). */
+        public void step(int steps) {
+            advance(steps, 1);
+        }
+
+        /**
+         * As {@link #step}, with the clocks and the ships in orbit {@code warp} times as fast (1 to 1,000). Above 1,
+         * those don't turn.
+         */
+        public void advance(int steps, double warp) {
+            MemorySegment h = live();
+            try {
+                check((int) advanceFn.invokeExact(h, steps, warp), "we_physics_advance(" + steps + ", " + warp + ")");
             } catch (Throwable t) {
                 throw wrap(t);
             }
@@ -660,7 +631,9 @@ public final class NativeCore {
                         holds = holds(id, hull, r[o + 18] <= 0, holds);
                     }
                     ships.add(new ShipState(id, ShipMotion.fromArray(r, o + 1), asleep,
-                            new Afloat(r[o + 15], r[o + 16], r[o + 17], r[o + 18], r[o + 19]), holds));
+                            new Afloat(r[o + 15], r[o + 16], r[o + 17], r[o + 18], r[o + 19]), holds,
+                            r[o + 21] < 0 ? null
+                                    : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23])));
                 }
                 last.clear();
                 ships.forEach(ship -> last.put(ship.id(), ship));

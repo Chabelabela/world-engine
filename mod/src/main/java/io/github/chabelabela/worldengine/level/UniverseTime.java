@@ -105,8 +105,8 @@ public final class UniverseTime {
             if (place == null) {
                 return instance;
             }
-            return new LocalClock(LocalTime.localTicks(instance.totalTicks(), place.sky().longitude(),
-                    place.planet().dayTicks()), instance);
+            return new LocalClock(place.planet().localTicks(instance.totalTicks(), place.sky().longitude()),
+                    instance);
         }
     }
 

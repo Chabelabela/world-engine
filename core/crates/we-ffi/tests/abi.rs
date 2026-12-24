@@ -29,29 +29,16 @@ fn java_call_sequence() {
         WE_OK
     );
     assert_eq!(sky[0], 0.0, "spawn is longitude 0");
-    let universe = we_universe_new_demo();
-    assert!(!universe.is_null());
     unsafe {
-        assert_eq!(we_universe_body_count(universe), 2);
-
-        let len = we_universe_body_name(universe, 1, std::ptr::null_mut(), 0);
+        assert_eq!(we_body_count(), 2);
+        let len = we_body_name(1, std::ptr::null_mut(), 0);
         let mut name = vec![0u8; len as usize];
-        assert_eq!(
-            we_universe_body_name(universe, 1, name.as_mut_ptr(), len as u32),
-            len
-        );
+        assert_eq!(we_body_name(1, name.as_mut_ptr(), len as u32), len);
         assert_eq!(name, b"moon");
-
-        assert_eq!(we_universe_set_time(universe, 120.0), WE_OK);
-        let mut xyz = [0.0f64; 3];
-        assert_eq!(
-            we_universe_body_position(universe, 1, xyz.as_mut_ptr()),
-            WE_OK
-        );
-        let distance = xyz.iter().map(|v| v * v).sum::<f64>().sqrt();
-        assert!((distance - 60_000.0).abs() < 1e-6, "distance {distance}");
-
-        we_universe_free(universe);
+        let mut state = [0.0f64; 6];
+        assert_eq!(we_body_state(1, 120.0, state.as_mut_ptr()), WE_OK);
+        let distance = state[..3].iter().map(|v| v * v).sum::<f64>().sqrt();
+        assert!((distance - 60_752.0).abs() < 1.0, "distance {distance}");
     }
 }
 
@@ -122,7 +109,7 @@ fn physics_call_sequence() {
             WE_OK
         );
         for _ in 0..200 {
-            assert_eq!(we_physics_step(world, 3), WE_OK);
+            assert_eq!(we_physics_advance(world, 3, 1.0), WE_OK);
         }
         assert_eq!(we_physics_ship_count(world), 1);
         let mut records = [0.0f64; WE_PHYSICS_SHIP_LEN];

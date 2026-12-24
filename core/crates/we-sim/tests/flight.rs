@@ -1,0 +1,465 @@
+//! Ships on their way to orbit, in it and back: what the handoff keeps, and that both frames agree.
+
+use we_orbit::{BodyId, Conic, propagate};
+use we_physics::*;
+use we_sim::*;
+
+const HOME: BodyId = BodyId(0);
+const MOON: BodyId = BodyId(1);
+const ID: u32 = 7;
+
+fn cube(n: i32) -> Vec<ShipBlock> {
+    let mut blocks = Vec::new();
+    for x in 0..n {
+        for y in 0..n {
+            for z in 0..n {
+                blocks.push(ShipBlock::full([x, y, z], 1_000.0));
+            }
+        }
+    }
+    blocks
+}
+
+fn quat(axis: [f64; 3], angle: f64) -> [f64; 4] {
+    let l = axis.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let s = (angle / 2.0).sin() / l;
+    [axis[0] * s, axis[1] * s, axis[2] * s, (angle / 2.0).cos()]
+}
+
+fn off(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// The angle between two attitudes.
+fn turned(a: [f64; 4], b: [f64; 4]) -> f64 {
+    let dot: f64 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+    2.0 * dot.abs().min(1.0).acos()
+}
+
+/// A sim with one ship of 3³ blocks over a planet.
+fn sim(motion: ShipMotion) -> Sim {
+    let mut sim = Sim::new();
+    sim.world_mut().add_ship(ID, &motion, &cube(3)).unwrap();
+    sim.set_over_planet(ID, true).unwrap();
+    sim
+}
+
+fn motion(sim: &Sim) -> ShipMotion {
+    sim.world().ship(ID).unwrap().motion
+}
+
+/// A ship in a circular orbit `altitude` m over home's equator.
+fn in_orbit(altitude: f64) -> (Sim, f64) {
+    let mut sim = sim(ShipMotion::at([0.0, 1_000.0, 0.0]));
+    let home = sim.reference().system.body(HOME).unwrap().clone();
+    let r = home.radius + altitude;
+    let orbit = Orbit {
+        body: HOME,
+        place: [r, 0.0, 0.0],
+        velocity: [0.0, 0.0, -(home.mu / r).sqrt()],
+    };
+    sim.put_in_orbit(ID, &orbit, [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+        .unwrap();
+    (sim, home.mu)
+}
+
+#[test]
+fn up_and_down_again_nothing_changes() {
+    for (x, z, pace) in [
+        (300.0, -700.0, 1.0),
+        (300.0, -700.0, 0.0),
+        (20_000.0, 5_000.0, 1.0),
+        (-3.0, -20_000.0, 1.0),
+        (100_500.0, 1_900.0, 1.0),
+    ] {
+        let before = ShipMotion {
+            position: [x, 1_500.0, z],
+            rotation: quat([1.0, 2.0, -0.5], 1.2),
+            linvel: [140.0, 60.0, -80.0],
+            angvel: [0.3, -0.2, 0.1],
+        };
+        let mut sim = sim(before);
+        sim.set_clock(Clock {
+            ships: 100.0,
+            planets: 5_555.0,
+            pace,
+        })
+        .unwrap();
+        sim.enter_orbit(ID).unwrap();
+        assert!(sim.is_orbiting(ID));
+        assert_eq!(
+            sim.orbiting(ID).unwrap().orbit.body,
+            if x > 90_000.0 { MOON } else { HOME }
+        );
+        assert_eq!(sim.enter_orbit(ID), Err(OrbitError::WrongFrame(ID)));
+        sim.leave_orbit(ID).unwrap();
+        assert_eq!(sim.leave_orbit(ID), Err(OrbitError::WrongFrame(ID)));
+        let after = motion(&sim);
+        assert!(off(&after.position, &before.position) < 1e-5, "{after:?}");
+        assert!(off(&after.linvel, &before.linvel) < 1e-6, "{after:?}");
+        assert!(off(&after.angvel, &before.angvel) < 1e-9, "{after:?}");
+        assert!(turned(after.rotation, before.rotation) < 1e-7, "{after:?}");
+    }
+}
+
+#[test]
+fn a_ship_flies_the_same_in_both_frames() {
+    // At all speeds: thrown up at 1.4 km, or in orbit there.
+    for linvel in [[60.0, 50.0, 30.0], [240.0, 20.0, -60.0], [-330.0, 0.0, 0.0]] {
+        let start = ShipMotion {
+            linvel,
+            ..ShipMotion::at([2_000.0, 1_463.0, 1_000.0])
+        };
+        let mut low = sim(start);
+        let mut high = sim(start);
+        high.enter_orbit(ID).unwrap();
+        for _ in 0..200 {
+            low.advance(3, 1.0).unwrap();
+            high.advance(3, 1.0).unwrap();
+        }
+        high.leave_orbit(ID).unwrap();
+        let (a, b) = (motion(&low), motion(&high));
+        let (place, speed) = (off(&a.position, &b.position), off(&a.linvel, &b.linvel));
+        // In 10 s. Rapier's steps of 1/60 s alone make 0.6 m of that (half of g·h·t).
+        assert!(
+            place < 0.8 && speed < 0.02,
+            "{linvel:?}: {place} m, {speed} m/s"
+        );
+    }
+}
+
+#[test]
+fn a_ship_in_orbit_stays_on_it_for_good() {
+    let (mut sim, mu) = in_orbit(2_000.0);
+    let start = sim.orbiting(ID).unwrap();
+    let period = Conic::of(mu, start.orbit.place.into(), start.orbit.velocity.into()).period();
+    for _ in 0..10_000 {
+        sim.advance(3, 1.0).unwrap();
+    }
+    let now = sim.orbiting(ID).unwrap();
+    assert_eq!(now.changes, start.changes, "it only coasted");
+    let (place, _) = propagate(
+        mu,
+        start.orbit.place.into(),
+        start.orbit.velocity.into(),
+        500.0,
+    );
+    assert!(off(&now.orbit.place, &place.to_array()) < 1e-3);
+    // A hundred turns in warp, and to the start of the next one.
+    let rest = 101.0 * period - 500.0;
+    let ticks = (rest / 5.0) as u32;
+    for _ in 0..ticks {
+        sim.advance(3, 100.0).unwrap();
+    }
+    let last = ((rest - f64::from(ticks) * 5.0) / STEP_SECONDS).round();
+    sim.advance(last as u32, 1.0).unwrap();
+    let now = sim.orbiting(ID).unwrap();
+    let since = 500.0 + f64::from(ticks) * 5.0 + last * STEP_SECONDS;
+    let (place, _) = propagate(
+        mu,
+        start.orbit.place.into(),
+        start.orbit.velocity.into(),
+        since - 101.0 * period,
+    );
+    let error = off(&now.orbit.place, &place.to_array());
+    assert!(error < 1e-3, "{error}");
+    assert!(off(&now.orbit.place, &start.orbit.place) < 5.0);
+    assert_eq!(now.changes, start.changes);
+}
+
+#[test]
+fn engines_change_the_orbit_as_they_should() {
+    let (mut sim, mu) = in_orbit(2_000.0);
+    // 27 t, pushed through its centre of mass along the way it goes (−z) with 10 m/s² for 2 s.
+    sim.world_mut()
+        .set_ship_controls(
+            ID,
+            &[ShipForce {
+                force: [0.0, 0.0, -270_000.0],
+                point: [1.5, 1.5, 1.5],
+            }],
+            [0.0; 3],
+        )
+        .unwrap();
+    let start = sim.orbiting(ID).unwrap().orbit;
+    for _ in 0..40 {
+        sim.advance(3, 1.0).unwrap();
+    }
+    sim.world_mut()
+        .set_ship_controls(ID, &[], [0.0; 3])
+        .unwrap();
+    sim.advance(3, 1.0).unwrap();
+    let burnt = sim.orbiting(ID).unwrap();
+    let conic = Conic::of(mu, burnt.orbit.place.into(), burnt.orbit.velocity.into());
+    let speed = -start.velocity[2] + 20.0;
+    let expected = 2.0 / (2.0 / start.place[0] - speed * speed / mu) - start.place[0];
+    assert!(
+        (conic.apoapsis / expected - 1.0).abs() < 1e-3,
+        "{} {expected}",
+        conic.apoapsis
+    );
+    let changes = burnt.changes;
+    sim.advance(60, 1.0).unwrap();
+    assert_eq!(
+        sim.orbiting(ID).unwrap().changes,
+        changes,
+        "it coasts again"
+    );
+}
+
+#[test]
+fn it_spins_on_after_a_warp_but_not_in_it() {
+    let (mut sim, _) = in_orbit(2_000.0);
+    let orbit = sim.orbiting(ID).unwrap().orbit;
+    sim.put_in_orbit(ID, &orbit, [0.0, 0.0, 0.0, 1.0], [0.0, 0.1, 0.0])
+        .unwrap();
+    sim.advance(60, 1.0).unwrap();
+    let turn = turned(sim.orbiting(ID).unwrap().rotation, [0.0, 0.0, 0.0, 1.0]);
+    assert!((turn - 0.1).abs() < 1e-6, "{turn}");
+    sim.advance(60, 50.0).unwrap();
+    let now = sim.orbiting(ID).unwrap();
+    assert!((turned(now.rotation, [0.0, 0.0, 0.0, 1.0]) - turn).abs() < 1e-12);
+    assert!(off(&now.spin, &[0.0, 0.1, 0.0]) < 1e-12);
+    sim.advance(60, 1.0).unwrap();
+    let after = turned(sim.orbiting(ID).unwrap().rotation, [0.0, 0.0, 0.0, 1.0]);
+    assert!((after - 0.2).abs() < 1e-6, "{after}");
+    assert!((sim.clock().ships - 52.0).abs() < 1e-9 && (sim.clock().planets - 52.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_change_of_blocks_leaves_the_rest_where_it_was() {
+    let (mut sim, _) = in_orbit(2_000.0);
+    let orbit = sim.orbiting(ID).unwrap().orbit;
+    sim.put_in_orbit(ID, &orbit, quat([0.0, 0.0, 1.0], 0.5), [0.0, 0.0, 0.2])
+        .unwrap();
+    // Three more layers on top: the centre of mass goes up by 1.5 along the ship.
+    let mut blocks = cube(3);
+    blocks.extend(cube(3).into_iter().map(|mut b| {
+        b.pos[1] += 3;
+        b
+    }));
+    sim.rebuild_ship(ID, &blocks).unwrap();
+    let now = sim.orbiting(ID).unwrap().orbit;
+    let (sin, cos) = 0.5f64.sin_cos();
+    let way = [-1.5 * sin, 1.5 * cos, 0.0];
+    let expected: Vec<f64> = (0..3).map(|i| orbit.place[i] + way[i]).collect();
+    assert!(off(&now.place, &expected) < 1e-6, "{now:?}");
+    let gain = [-0.2 * way[1], 0.2 * way[0], 0.0];
+    let expected: Vec<f64> = (0..3).map(|i| orbit.velocity[i] + gain[i]).collect();
+    assert!(off(&now.velocity, &expected) < 1e-6, "{now:?}");
+}
+
+#[test]
+fn to_the_moon_and_round_it_in_warp_as_without() {
+    let launch = |warp: f64| {
+        let (mut sim, _) = in_orbit(1_500.0);
+        // Where the moon is when it gets there, give or take: found by trying.
+        let angle: f64 = 0.375 * std::f64::consts::PI - 1.725;
+        let r = sim.orbiting(ID).unwrap().orbit.place[0];
+        let speed = 392.0;
+        let orbit = Orbit {
+            body: HOME,
+            place: [r * angle.cos(), 0.0, -r * angle.sin()],
+            velocity: [-speed * angle.sin(), 0.0, -speed * angle.cos()],
+        };
+        sim.put_in_orbit(ID, &orbit, [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .unwrap();
+        let mut seen = vec![HOME];
+        while sim.clock().ships < 1_499.99 {
+            sim.advance(3, warp).unwrap();
+            let body = sim.orbiting(ID).unwrap().orbit.body;
+            if *seen.last().unwrap() != body {
+                seen.push(body);
+            }
+        }
+        (sim.orbiting(ID).unwrap().orbit, seen, sim.clock().ships)
+    };
+    let (slow, seen, _) = launch(1.0);
+    assert_eq!(seen, [HOME, MOON, HOME], "past the moon and back");
+    let (fast, seen, _) = launch(100.0);
+    assert_eq!(seen, [HOME, MOON, HOME]);
+    assert_eq!(slow.body, fast.body);
+    assert!(off(&slow.place, &fast.place) < 0.001, "{slow:?} {fast:?}");
+}
+
+#[test]
+fn ships_on_the_ground_go_on_as_ever_while_others_warp() {
+    let mut sim = Sim::new();
+    let full = [u64::MAX; SECTION_WORDS];
+    let pos = SectionPos { x: 0, y: 3, z: 0 };
+    sim.world_mut().set_section(pos, &full, &[]).unwrap();
+    let start = ShipMotion::at([6.0, 65.0, 6.0]);
+    sim.world_mut().add_ship(1, &start, &cube(3)).unwrap();
+    sim.set_over_planet(1, true).unwrap();
+    for _ in 0..200 {
+        sim.advance(3, 100.0).unwrap();
+    }
+    let state = sim.world().ship(1).unwrap();
+    assert!(
+        (state.motion.position[1] - 64.0).abs() < 1e-3 && state.sleeping,
+        "{state:?}"
+    );
+    assert!(sim.leave_orbit(1).is_err() && sim.orbiting(1).is_none());
+}
+
+#[test]
+fn water_aboard_and_wheels_dont_move_a_ship_in_orbit() {
+    let (mut sim, _) = in_orbit(2_000.0);
+    sim.rebuild_ship(ID, &{
+        let mut hull = cube(5);
+        hull.retain(|b| b.pos.iter().any(|&v| v == 0 || v == 4));
+        hull
+    })
+    .unwrap();
+    sim.advance(3, 1.0).unwrap();
+    sim.world_mut()
+        .set_ship_water(ID, &[([2.5, 2.5, 2.5], 10.0)])
+        .unwrap();
+    let steering = Steering {
+        torque: 2.0e6,
+        ..Steering::NONE
+    };
+    sim.world_mut().set_ship_steering(ID, &steering).unwrap();
+    let before = sim.orbiting(ID).unwrap();
+    sim.advance(600, 1.0).unwrap();
+    let after = sim.orbiting(ID).unwrap();
+    assert_eq!(after.changes, before.changes, "{after:?}");
+    assert!(turned(after.rotation, before.rotation) < 1e-6);
+}
+
+#[test]
+fn it_says_when_a_ship_comes_down() {
+    let (mut sim, mu) = in_orbit(3_000.0);
+    let orbit = sim.orbiting(ID).unwrap().orbit;
+    let one = [0.0, 0.0, 0.0, 1.0];
+    sim.advance(3, 1.0).unwrap();
+    assert_eq!(sim.orbiting(ID).unwrap().until_low, f64::INFINITY);
+    // Slower, it comes down on the other side.
+    let slow = Orbit {
+        velocity: [0.0, 0.0, 0.8 * orbit.velocity[2]],
+        ..orbit
+    };
+    sim.put_in_orbit(ID, &slow, one, [0.0; 3]).unwrap();
+    assert_eq!(sim.orbiting(ID).unwrap().until_low, 0.0, "not known yet");
+    sim.advance(3, 1.0).unwrap();
+    let left = sim.orbiting(ID).unwrap().until_low;
+    let (place, _) = propagate(mu, slow.place.into(), slow.velocity.into(), left + 0.05);
+    let radius = sim.reference().planets[0].sphere.radius();
+    assert!((place.length() - radius - LOW).abs() < 0.01, "{place}");
+    // In warp and later too.
+    sim.advance(60, 10.0).unwrap();
+    assert!((sim.orbiting(ID).unwrap().until_low - (left - 10.0)).abs() < 1e-6);
+    // Straight at the moon, it is the moon it comes down on, though that is another sphere.
+    let moon = sim
+        .reference()
+        .system
+        .position_at(MOON, 0.0)
+        .unwrap()
+        .normalize();
+    sim.set_planets(0.0, 0.0).unwrap();
+    let away = Orbit {
+        place: (moon * 45_000.0).to_array(),
+        velocity: (moon * 200.0).to_array(),
+        ..orbit
+    };
+    sim.put_in_orbit(ID, &away, one, [0.0; 3]).unwrap();
+    sim.advance(3, 1.0).unwrap();
+    let mut now = sim.orbiting(ID).unwrap();
+    assert!(now.orbit.body == HOME && now.until_low < 100.0, "{now:?}");
+    let left = now.until_low;
+    while now.until_low > 0.0 {
+        sim.advance(3, 1.0).unwrap();
+        now = sim.orbiting(ID).unwrap();
+    }
+    assert_eq!(now.orbit.body, MOON);
+    assert!(
+        (sim.clock().ships - 10.1 - left).abs() < 0.1 + 0.05,
+        "{left}"
+    );
+    let height = off(&now.orbit.place, &[0.0; 3]) - sim.reference().planets[1].sphere.radius();
+    assert!((height - LOW).abs() < 20.0, "{height}");
+}
+
+#[test]
+fn setting_the_day_leaves_ships_where_they_are() {
+    let (mut sim, _) = in_orbit(3_000.0);
+    sim.advance(600, 100.0).unwrap();
+    let before = sim.orbiting(ID).unwrap();
+    sim.set_planets(5_000.0, 1.0).unwrap();
+    let after = sim.orbiting(ID).unwrap();
+    assert!(off(&after.orbit.place, &before.orbit.place) < 1e-6);
+    assert_eq!(after.changes, before.changes);
+    assert!((sim.clock().ships - 1_000.0).abs() < 1e-6);
+    // And on the way it would have been without.
+    sim.advance(3, 1.0).unwrap();
+    assert!(sim.orbiting(ID).unwrap().until_low == f64::INFINITY);
+    assert!(sim.set_planets(f64::NAN, 1.0).is_err());
+}
+
+#[test]
+fn bad_orbits_are_refused() {
+    let (mut sim, _) = in_orbit(2_000.0);
+    let good = sim.orbiting(ID).unwrap().orbit;
+    let one = [0.0, 0.0, 0.0, 1.0];
+    for bad in [
+        Orbit {
+            place: [0.0; 3],
+            ..good
+        },
+        Orbit {
+            velocity: [f64::NAN, 0.0, 0.0],
+            ..good
+        },
+        Orbit {
+            body: BodyId(9),
+            ..good
+        },
+    ] {
+        assert!(sim.put_in_orbit(ID, &bad, one, [0.0; 3]).is_err());
+    }
+    assert!(sim.put_in_orbit(99, &good, one, [0.0; 3]).is_err());
+    assert_eq!(sim.orbiting(ID).unwrap().orbit, good);
+    assert!(sim.advance(3, 0.5).is_err() && sim.advance(3, f64::NAN).is_err());
+}
+
+/// Not a check: prints what orbits cost. Run it with `cargo test --release -p we-sim --test flight -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn cost() {
+    for (kind, push) in [("coasting", 0.0), ("under thrust", 1.0e5)] {
+        let mut sim = Sim::new();
+        let r = 12_500.0;
+        let speed = (sim.reference().planets[0].mu / r).sqrt();
+        for id in 0..20 {
+            sim.world_mut()
+                .add_ship(id, &ShipMotion::at([0.0, 1_000.0, 0.0]), &cube(10))
+                .unwrap();
+            let orbit = Orbit {
+                body: HOME,
+                place: [r, 0.0, 0.0],
+                velocity: [0.0, 0.0, -speed * (1.0 + 0.3 * f64::from(id) / 20.0)],
+            };
+            sim.put_in_orbit(id, &orbit, [0.0, 0.0, 0.0, 1.0], [0.0, 0.1, 0.0])
+                .unwrap();
+            let force = ShipForce {
+                force: [push, 0.0, 0.0],
+                point: [5.0; 3],
+            };
+            sim.world_mut()
+                .set_ship_controls(id, &vec![force; usize::from(push > 0.0)], [0.0; 3])
+                .unwrap();
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..1_000 {
+            sim.advance(3, 1.0).unwrap();
+        }
+        println!(
+            "20 ships {kind}: {:.4} ms per tick",
+            start.elapsed().as_secs_f64()
+        );
+    }
+}

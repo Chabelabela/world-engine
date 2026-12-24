@@ -61,7 +61,7 @@ class PlanetsTest {
         assertTrue(Planets.HOME.gravityAt(1_500) < 7.6);
         assertEquals(Planets.HOME.gravityAt(-Planets.HOME.radius() / 2), Planets.HOME.gravityAt(-1e9), 1e-12);
         assertThrows(IllegalArgumentException.class, () -> new PlanetSpec("x", 1L, PlanetKind.BARREN,
-                new PlanetLayout(0, 0, 4_096), 1, 0.0));
+                new PlanetLayout(0, 0, 4_096), 1, 0, 0.0));
     }
 
     @Test

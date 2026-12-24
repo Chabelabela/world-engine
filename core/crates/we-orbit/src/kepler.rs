@@ -124,7 +124,7 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
-    const MU: f64 = 1.0672e9; // home planet, see CelestialSystem::demo
+    const MU: f64 = 1.0672e9; // home planet, see CelestialSystem::reference
 
     fn rel_err(a: f64, b: f64) -> f64 {
         ((a - b) / b).abs()

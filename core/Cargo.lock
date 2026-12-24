@@ -851,10 +851,12 @@ dependencies = [
 name = "we-ffi"
 version = "0.1.0"
 dependencies = [
+ "glam 0.34.3",
  "we-frames",
  "we-orbit",
  "we-physics",
  "we-planet",
+ "we-sim",
 ]
 
 [[package]]
@@ -886,6 +888,16 @@ version = "0.1.0"
 dependencies = [
  "glam 0.34.3",
  "we-frames",
+]
+
+[[package]]
+name = "we-sim"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.3",
+ "we-frames",
+ "we-orbit",
+ "we-physics",
 ]
 
 [[package]]

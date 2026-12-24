@@ -30,16 +30,10 @@ public final class WorldEngineMod implements ModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
     private static volatile NativeCore core; // set once in onInitialize; null if the core is unavailable
-    private static NativeCore.Universe universe; // server thread only
 
     /** The native core, or null if it failed to load. */
     public static NativeCore core() {
         return core;
-    }
-
-    /** The running demo universe, or null. Server thread only. */
-    static NativeCore.Universe universe() {
-        return universe;
     }
 
     public static Identifier id(String path) {
@@ -63,24 +57,7 @@ public final class WorldEngineMod implements ModInitializer {
         if (loaded != null) {
             SeamCrossingHandler.register();
             ShipHost.register(loaded);
-            ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-                checkWorldStamp(server, loaded);
-                if (universe != null) {
-                    universe.close(); // only if a stop event was ever missed
-                    universe = null;
-                }
-                try {
-                    universe = loaded.newDemoUniverse();
-                } catch (NativeCoreException e) {
-                    LOGGER.error("World Engine could not create its universe; the mod stays idle this session", e);
-                }
-            });
-            ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-                if (universe != null) {
-                    universe.close();
-                    universe = null;
-                }
-            });
+            ServerLifecycleEvents.SERVER_STARTED.register(server -> checkWorldStamp(server, loaded));
         }
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 WorldEngineCommands.register(dispatcher));
