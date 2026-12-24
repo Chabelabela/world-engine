@@ -47,6 +47,8 @@ public final class Riding {
     /** The world direction it stands along, eased from tick to tick, and the one of the tick before. */
     Vec3 lean = UPRIGHT;
     Vec3 leanBefore = UPRIGHT;
+    /** What is up for it changed at once: until its lean has followed, it is seen to turn about its middle. */
+    boolean turnsOver;
     /**
      * Where it is in the ship, for one whose place is told rather than worked out here: a player, on the server, and
      * whatever a client is shown. Null otherwise.
@@ -132,6 +134,18 @@ public final class Riding {
     /** The world direction it stands along, {@code partialTick} of the way through this tick; not quite unit length. */
     public Vec3 lean(float partialTick) {
         return partialTick >= 1 ? lean : leanBefore.lerp(lean, partialTick);
+    }
+
+    /**
+     * How far from {@code entity}'s feet what leans from there is seen, {@code partialTick} of the way through this
+     * tick: while it turns over, its middle stays where it is rather than its feet.
+     */
+    public Vec3 aside(Entity entity, float partialTick) {
+        if (!turnsOver) {
+            return Vec3.ZERO;
+        }
+        Vec3 towards = frame == null ? UPRIGHT : frame.axis(up); // who has left the ship meanwhile goes on turning
+        return towards.subtract(lean(partialTick)).scale(entity.getBbHeight() / 2);
     }
 
     /** True if it stands upright, now and the tick before. */

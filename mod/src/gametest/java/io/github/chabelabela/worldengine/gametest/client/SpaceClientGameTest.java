@@ -11,6 +11,7 @@ import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.CircularOrbit;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -20,9 +21,11 @@ import java.util.List;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaterniond;
 import org.joml.Vector3d;
 import org.joml.Vector3f;
 
@@ -60,6 +63,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
             goUp();
             sights();
             warp();
+            overTheTop();
         }
     }
 
@@ -198,6 +202,68 @@ public class SpaceClientGameTest extends AboardClientGameTest {
         });
         if (client.distance(real) > 60) { // up to 3 ticks at 270 m/s, and the player isn't in the middle of the ship
             throw new AssertionError("the client has its ship " + client.distance(real) + " m from where it is");
+        }
+    }
+
+    /**
+     * The ship comes down upside down: who stands on its deck turns over where they are, so that they look past the deck
+     * as before, not through it, and nothing jumps; and they fall away from the deck, being on their side of it.
+     */
+    private void overTheTop() {
+        Vec3 deck = server.computeOnServer(s -> ship(s).toPlot(new Vec3(0.5, 2, -1.5)));
+        command("gamemode survival @a");
+        command("tp @a %.1f %.1f %.1f 180 10", deck.x, deck.y, deck.z);
+        context.waitTicks(20);
+        check(context.computeOnClient(minecraft -> minecraft.player.onGround()), "stands on the deck");
+        server.runOnServer(s -> {
+            ShipHost host = ShipHost.of(s.overworld());
+            ShipMotion m = ship(s).inOrbit();
+            Vector3d out = new Vector3d(m.x(), m.y(), m.z()).normalize();
+            Quaterniond over = new Quaterniond().rotationTo(new Vector3d(0, 1, 0), out.negate(new Vector3d()));
+            double from = Planets.HOME.radius() + ShipHost.GROUND_FROM + 60;
+            host.putInOrbit(id, HOME, new ShipMotion(out.x * from, out.y * from, out.z * from, over.x, over.y, over.z,
+                    over.w, -20 * out.x, -20 * out.y, -20 * out.z, 0, 0, 0));
+        });
+        context.waitTicks(4);
+        Eyes last = eyes();
+        int down = 0;
+        for (int t = 0; down < 20; t++) {
+            check(t < 200, "the ship comes down");
+            context.waitTick();
+            Eyes now = eyes();
+            String when = "tick " + t + ", " + down + " after it came down";
+            near(now.at, last.at, 0.15 + 0.08 * down, when + ": the eyes"); // they fall as fast as anyone does
+            near(now.ahead, last.ahead, 0.02, when + ": the way they look");
+            near(now.up, last.up, 0.4, when + ": what is up for the camera");
+            check(now.at.y > 2.05, when + ": the eyes are over the deck: " + now.at);
+            if (!now.berthed && (down == 0 || down == 8)) {
+                context.takeScreenshot("worldengine-space-16-over-" + down);
+                now = eyes();
+            }
+            down += now.berthed ? 0 : 1;
+            last = now;
+        }
+        near(last.up, new Vec3(0, -1, 0), 0.3, "upright in the world");
+    }
+
+    /** Where the camera is, the way it looks and what is up for it, in the ship's frame; and whether that is in orbit. */
+    private record Eyes(Vec3 at, Vec3 ahead, Vec3 up, boolean berthed) {
+    }
+
+    private Eyes eyes() {
+        return context.computeOnClient(minecraft -> {
+            Camera camera = minecraft.gameRenderer.mainCamera();
+            camera.update(DeltaTracker.ONE);
+            ShipFrame frame = frame(minecraft);
+            return new Eyes(frame.toShip(camera.position()), frame.turnToShip(new Vec3(camera.forwardVector())),
+                    frame.turnToShip(new Vec3(camera.upVector())),
+                    ClientShips.inSpace(minecraft.player.position(), 1) != null);
+        });
+    }
+
+    private static void check(boolean is, String what) {
+        if (!is) {
+            throw new AssertionError(what);
         }
     }
 

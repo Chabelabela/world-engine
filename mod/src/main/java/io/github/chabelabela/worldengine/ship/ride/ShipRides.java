@@ -392,6 +392,11 @@ public final class ShipRides {
                     carry(entity, riding, ship);
                     if (!inReach(ship, ship.frame().toShip(entity.position()))
                             || !riding.standing && entity.isInWater() && !HoldWater.inHold(entity)) {
+                        if (entity.level().isClientSide()) {
+                            // Here it moves only after this, in this tick already with the speed the ship has.
+                            entity.setPos(entity.position().subtract(riding.carried));
+                            riding.carried = Vec3.ZERO;
+                        }
                         leave(entity);
                     }
                 }
@@ -432,10 +437,41 @@ public final class ShipRides {
         Direction up = to.up(riding.up);
         if (riding.stuck) {
             riding.up = up;
+        } else if (up == riding.up.getOpposite()) {
+            turnOver(entity, riding, up);
+            riding.boarded = false;
+            getOut(entity, riding, ship);
         } else if (boarded || up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
             riding.up = up;
             getOut(entity, riding, ship);
         }
+    }
+
+    /** How far, in a ship, one's feet are moved when they turn about their middle to stand along {@code to}. */
+    private static Vec3 turnedOver(Entity entity, Direction from, Direction to) {
+        return up(from).subtract(up(to)).scale(entity.getBbHeight() / 2);
+    }
+
+    /**
+     * What is up aboard has changed for {@code entity} at once, and not as a ship slowly rolls over: it turns to stand
+     * along {@code up}, about its middle, as then it needs the least room. If its feet stayed where they are instead, all
+     * of it would be in the deck of a ship that is upside down now, and come out on the other side.
+     */
+    private static void turnOver(Entity entity, Riding riding, Direction up) {
+        Vec3 feet = turnedOver(entity, riding.up, up);
+        Vec3 way = riding.frame.turnToWorld(feet);
+        entity.setPos(entity.position().add(way));
+        entity.xo += way.x;
+        entity.yo += way.y;
+        entity.zo += way.z;
+        entity.xOld += way.x;
+        entity.yOld += way.y;
+        entity.zOld += way.z;
+        riding.told = riding.told == null ? null : riding.told.add(feet);
+        riding.asked = riding.asked == null ? null : riding.asked.add(feet);
+        riding.up = up;
+        riding.boarded = true;
+        riding.turnsOver = true;
     }
 
     /** Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep. */
@@ -517,8 +553,20 @@ public final class ShipRides {
         Vec3 towards = ship == null ? Riding.UPRIGHT : ship.frame().axis(riding.up);
         riding.leanBefore = riding.lean;
         double angle = Math.acos(Mth.clamp(riding.lean.dot(towards), -1, 1));
-        riding.lean = angle <= LEAN_STEP ? towards
-                : riding.lean.lerp(towards, LEAN_STEP / angle).normalize();
+        riding.turnsOver &= angle > LEAN_STEP / 2;
+        riding.lean = angle <= LEAN_STEP ? towards : lean(riding.lean, towards, entity.getLookAngle());
+    }
+
+    /** {@code from} a step nearer to {@code towards}; if that is just the opposite, to the side of who {@code looks}. */
+    private static Vec3 lean(Vec3 from, Vec3 towards, Vec3 looks) {
+        Vec3 way = towards.subtract(from.scale(from.dot(towards)));
+        if (way.lengthSqr() < 1.0E-6) {
+            way = looks.cross(from);
+        }
+        if (way.lengthSqr() < 1.0E-6) {
+            way = from.cross(Math.abs(from.x) < 0.5 ? new Vec3(1, 0, 0) : new Vec3(0, 0, 1));
+        }
+        return from.scale(Math.cos(LEAN_STEP)).add(way.normalize().scale(Math.sin(LEAN_STEP))).normalize();
     }
 
     // ------------------------------------------------------------------------------------------------ jumping
@@ -578,8 +626,9 @@ public final class ShipRides {
             if (riding.ship != 0 && riding.frame != null && !riding.seated && !riding.stuck) {
                 // On its side on the ground, a ship is upright in orbit, or the other way round.
                 Direction up = riding.frame.up(riding.up);
-                riding.boarded |= up != riding.up;
-                riding.up = up;
+                if (up != riding.up) {
+                    turnOver(entity, riding, up);
+                }
             }
         }
     }
@@ -651,6 +700,14 @@ public final class ShipRides {
      * it was) a tick ago, each where the ship was then.
      */
     public static void show(Entity entity, RideShip ship, Vec3 before, Vec3 place, Direction up, boolean standing) {
+        Riding riding = Riding.of(entity);
+        if (before != null && riding != null && riding.ship == ship.id() && riding.up != up) {
+            Vec3 turned = before.add(turnedOver(entity, riding.up, up));
+            if (turned.distanceToSqr(place) < before.distanceToSqr(place)) {
+                before = turned; // it turned over there
+                riding.turnsOver = true;
+            }
+        }
         tell(entity, ship, place, up, standing);
         if (!entity.isPassenger()) {
             Vec3 now = ship.frame().toWorld(place);
@@ -682,6 +739,10 @@ public final class ShipRides {
         riding.frame = ship.frame();
         riding.up = up;
         entity.setPos(ship.frame().toWorld(place));
+        Direction now = ship.frame().up(up);
+        if (now != up) { // since they were there last, the ship has come to lie another way
+            turnOver(entity, riding, now);
+        }
         entity.setOldPosAndRot();
         entity.setDeltaMovement(Vec3.ZERO);
     }

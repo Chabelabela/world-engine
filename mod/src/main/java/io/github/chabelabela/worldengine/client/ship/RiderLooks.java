@@ -19,6 +19,7 @@ import org.joml.Quaternionf;
 /** How entities aboard a ship are drawn: leaning with it, and in its light. */
 public final class RiderLooks {
     private static final RenderStateDataKey<Quaternionf> LEAN = RenderStateDataKey.create(() -> "worldengine:lean");
+    private static final RenderStateDataKey<Vec3> ASIDE = RenderStateDataKey.create(() -> "worldengine:aside");
 
     private RiderLooks() {
     }
@@ -27,6 +28,7 @@ public final class RiderLooks {
     public static void saveLean(Entity entity, EntityRenderState state, float partialTick) {
         Riding riding = Riding.of(entity);
         Quaternionf lean = null;
+        Vec3 aside = Vec3.ZERO;
         SeatEntity seat = SeatEntity.of(entity);
         if (seat != null && state instanceof LivingEntityRenderState living
                 && ShipRides.shipOf(entity) instanceof ClientShip ship && ship.placed()) {
@@ -34,8 +36,10 @@ public final class RiderLooks {
         } else if (riding != null && !riding.upright()) {
             Vec3 up = riding.lean(partialTick);
             lean = new Quaternionf().rotationTo(0, 1, 0, (float) up.x, (float) up.y, (float) up.z);
+            aside = riding.aside(entity, partialTick);
         }
         ((FabricRenderState) state).setData(LEAN, lean);
+        ((FabricRenderState) state).setData(ASIDE, aside);
     }
 
     /** Whoever sits in a ship faces the way their seat does and turns their head, all as the ship is turned. */
@@ -61,6 +65,8 @@ public final class RiderLooks {
     public static void lean(EntityRenderState state, PoseStack poses) {
         Quaternionf lean = ((FabricRenderState) state).getData(LEAN);
         if (lean != null) {
+            Vec3 aside = ((FabricRenderState) state).getDataOrDefault(ASIDE, Vec3.ZERO);
+            poses.translate(aside.x, aside.y, aside.z);
             poses.rotate(lean);
         }
     }

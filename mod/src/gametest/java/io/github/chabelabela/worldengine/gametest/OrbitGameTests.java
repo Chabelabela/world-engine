@@ -40,11 +40,14 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
 
 /** Ships that go into orbit and come back on a real server (M3b), over the planets as the universe has them. */
 public class OrbitGameTests {
@@ -264,6 +267,58 @@ public class OrbitGameTests {
                 if (floating != null) {
                     floating.discard();
                 }
+                FlightGameTests.leave(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    /** Whoever stands in a ship that comes down upside down turns over where they are, not into its deck or through it. */
+    @GameTest
+    public void whoeverIsInAShipThatComesDownTurnedOverStaysOnTheirSideOfTheDeck(GameTestHelper helper) {
+        Day day = new Day();
+        try (ShipSeamGameTests.Ground loaded = ShipSeamGameTests.Ground.at(helper.getLevel(), X, Z);
+                Deck deck = deck(helper, day, false)) {
+            int id = deck.ship.id();
+            put(deck, X, LevelShape.SEA_LEVEL + 1_490, Z, RideGameTests.roll(0), Vec3.ZERO, 0);
+            ServerPlayer player = RideGameTests.player(helper, deck.at(-2, 0, 2));
+            Pig pig = deck.pig(deck.at(-1, 0, -2));
+            try {
+                Vec3 place = new Vec3(-2, 0, 2);
+                RideGameTests.send(player, id, place, deck.at(-2, 0, 2));
+                viewer(deck, player);
+                tick(deck, day, 3, pig);
+                put(deck, X, LevelShape.SEA_LEVEL + 1_490, Z, RideGameTests.roll(0), new Vec3(0, 60, 0), 0);
+                for (int t = 0; deck.ship.orbit() == null; t++) {
+                    helper.assertTrue(t < 60, "it goes into orbit: " + deck.ship.motion());
+                    tick(deck, day, 1, pig);
+                }
+                Vec3 standing = deck.place(pig);
+                Vec3 out = place(state(deck.ship.inOrbit())).normalize();
+                Vec3 at = out.scale(orbits().body(0).radius() + 1_210);
+                Vec3 v = out.scale(-60);
+                Quaterniond over = new Quaterniond().rotationTo(new Vector3d(0, 1, 0),
+                        new Vector3d(-out.x, -out.y, -out.z));
+                deck.host.putInOrbit(id, 0, new ShipMotion(at.x, at.y, at.z, over.x, over.y, over.z, over.w, v.x, v.y,
+                        v.z, 0, 0, 0));
+                for (int t = 0; deck.ship.orbit() != null; t++) {
+                    helper.assertTrue(t < 60, "it comes down: " + deck.ship.inOrbit());
+                    tick(deck, day, 1, pig);
+                }
+                deck.near(deck.ship.frame().axis(Direction.UP), new Vec3(0, -1, 0), 0.05, "it is upside down");
+                deck.near(deck.place(player), place.add(0, player.getBbHeight(), 0), 1e-6,
+                        "the player's feet are where their head was");
+                deck.near(deck.place(pig), standing.add(0, pig.getBbHeight(), 0), 0.1, "the pig's too");
+                for (Entity entity : new Entity[] {player, pig}) {
+                    Vec3 eyes = entity.getEyePosition(1);
+                    deck.near(entity.getEyePosition(), eyes, 1e-6, "the eyes are in one place, however one asks");
+                    deck.near(new Vec3(eyes.x, entity.getEyeY(), eyes.z), eyes, 1e-6, "and at one height");
+                }
+                tick(deck, day, 5, pig);
+                helper.assertTrue(deck.place(player).y > 1 && deck.place(pig).y > 0.8,
+                        "both on their side of the deck: " + deck.place(player) + " and " + deck.place(pig));
+            } finally {
+                pig.discard();
                 FlightGameTests.leave(player);
             }
         }

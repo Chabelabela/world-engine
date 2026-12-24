@@ -123,7 +123,7 @@ public final class HoldWater {
             }
         }
         double height = Math.max(0, in.surface(feet) - entity.getY());
-        Vec3 eyes = new Vec3(entity.getX(), entity.getEyeY(), entity.getZ());
+        Vec3 eyes = entity.getEyePosition();
         Place seen = find(in.ship, in.frame, eyes);
         double above = seen != null ? seen.surface(eyes) : sea(entity.level(), eyes);
         return new Felt(height, eyes.y <= above);

@@ -15,6 +15,7 @@ import io.github.chabelabela.worldengine.ship.ride.ShipUse;
 import io.github.chabelabela.worldengine.ship.ride.Weight;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityFluidInteraction;
 import net.minecraft.world.entity.LivingEntity;
@@ -202,7 +203,8 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest, HoldWater.Fe
 
     @ModifyReturnValue(method = "getEyePosition()Lnet/minecraft/world/phys/Vec3;", at = @At("RETURN"))
     private Vec3 worldengine$lean(Vec3 eyes) {
-        return RideEyes.lean((Entity) (Object) this, eyes, 1);
+        // Vanilla takes their height from getEyeY, which has them lean already.
+        return RideEyes.lean((Entity) (Object) this, eyes, 1).with(Direction.Axis.Y, eyes.y);
     }
 
     @ModifyReturnValue(method = "getEyePosition(F)Lnet/minecraft/world/phys/Vec3;", at = @At("RETURN"))
