@@ -1,7 +1,10 @@
 package io.github.chabelabela.worldengine.level;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.planet.LocalTime;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
+import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import java.util.function.Supplier;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -21,7 +24,8 @@ import net.minecraft.world.timeline.Timeline;
  * Local time of day in the universe level (M1f). Minecraft drives the day through timelines (sky colour, sky light,
  * sun and moon angles, monsters burning, villager schedules, ...) sampled from the world's day clock. In the
  * universe level each timeline instead reads the clock as it stands where it is sampled: {@link LocalTime} for the
- * planet and longitude there ({@link LocalSkies}).
+ * planet and longitude there ({@link LocalSkies}). Aboard a ship in orbit it is noon in sunlight and midnight in the
+ * planet's shadow (M3c, {@link Daylight}).
  *
  * <p>How: the level's timeline layers get {@link LocalClocks}, and each timeline attribute also gets a positional
  * layer that changes nothing, so Minecraft samples it per position. While a value is sampled at a position (through
@@ -69,10 +73,13 @@ public final class UniverseTime {
         return SAMPLED.get() != null;
     }
 
-    /** Adds {@code timelines} to {@code builder} as the universe level's: on local time, sampled per position. */
+    /**
+     * Adds {@code timelines} to {@code builder} as those of the universe level {@code level} (null for none, and so no
+     * ships): on local time, sampled per position.
+     */
     public static void addTimelineLayers(EnvironmentAttributeSystem.Builder builder, HolderSet<Timeline> timelines,
-            ClockManager worldClocks) {
-        ClockManager local = new LocalClocks(worldClocks);
+            ClockManager worldClocks, Level level) {
+        ClockManager local = new LocalClocks(worldClocks, level);
         for (Holder<Timeline> timeline : timelines) {
             builder.addTimelineLayer(timeline, local);
             for (EnvironmentAttribute<?> attribute : timeline.value().attributes()) {
@@ -89,9 +96,11 @@ public final class UniverseTime {
     /** Clocks that read the local time where an attribute is being sampled, or the world's time elsewhere. */
     public static final class LocalClocks implements ClockManager {
         private final ClockManager world;
+        private final Level level;
 
-        LocalClocks(ClockManager world) {
+        LocalClocks(ClockManager world, Level level) {
             this.world = world;
+            this.level = level;
         }
 
         @Override
@@ -100,6 +109,10 @@ public final class UniverseTime {
             Vec3 position = SAMPLED.get();
             if (position == null) {
                 return instance;
+            }
+            RideShip ship = Plots.at(level, position.x, position.z);
+            if (ship != null && ship.berthed()) {
+                return new LocalClock(Daylight.ticks(ship.daylight()), instance);
             }
             LocalSkies.Place place = LocalSkies.at(position.x, position.z);
             if (place == null) {

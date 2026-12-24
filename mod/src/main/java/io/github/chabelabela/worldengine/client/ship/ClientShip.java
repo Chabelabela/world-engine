@@ -1,17 +1,22 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.space.SpacePlace;
+import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipCopy;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -96,6 +101,7 @@ final class ClientShip implements RideShip, AutoCloseable {
     private double turnedBefore;
     private double turned;
     private boolean closed;
+    private OrbitTrack orbit;
     private ShipFrame frame;
     private ShipFrame before;
     private int expectedSections;
@@ -128,6 +134,9 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     /** One client tick begins: the ship goes on to its next pose, and whoever is aboard with it. */
     void advance() {
+        if (orbit != null) {
+            orbit.tick();
+        }
         track.tick();
         PoseTrack.Pose pose = track.at(1.0F);
         if (pose == null) {
@@ -170,6 +179,41 @@ final class ClientShip implements RideShip, AutoCloseable {
         frame = new ShipFrame(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
         before = frame;
         velocity = new Vec3(to.vx(), to.vy(), to.vz());
+        if (!berthed()) {
+            orbit = null;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ orbit
+
+    /** The server tells where in space the ship is. */
+    void tell(SpacePayloads.Orbit word) {
+        if (orbit != null) {
+            orbit.tell(word);
+        } else if (WorldEngineMod.core() != null) {
+            orbit = new OrbitTrack(WorldEngineMod.core().orbits(), word);
+        }
+    }
+
+    /** Where in space the ship is, or null unless it is in orbit. */
+    OrbitTrack orbit() {
+        return orbit;
+    }
+
+    @Override
+    public Pull pull() {
+        return orbit == null ? Pull.NONE : orbit.pull();
+    }
+
+    @Override
+    public double daylight() {
+        if (orbit == null) {
+            return 1;
+        }
+        SpacePlace at = orbit.at(1);
+        NativeOrbits orbits = WorldEngineMod.core().orbits();
+        Vector3d from = at.place().sub(SpacePlace.centre(orbits, at.body(), at.clock().planets()), new Vector3d());
+        return Daylight.at(from.x, from.y, from.z, orbits.body(at.body()).radius());
     }
 
     // ------------------------------------------------------------------------------------------------ flight
@@ -525,11 +569,18 @@ final class ClientShip implements RideShip, AutoCloseable {
     /**
      * The world's sky light just above the ship's box, and its block light around it, as the ship's light outside. Only
      * chunks whose light the client has count (it gets a chunk's light just after the chunk); with none, the last light
-     * stays.
+     * stays. In orbit, all light of the sky and none of blocks.
      */
     private void sampleLight(ClientLevel level) {
         PoseTrack.Pose pose = track.at(1.0F);
         if (pose == null || min == null) {
+            return;
+        }
+        if (berthed()) { // there is nothing around it, and what is at its plot is the ship itself
+            lightSampled = true;
+            lightChanged |= skyMax != 15 || outsideBlock != 0;
+            skyMax = 15;
+            outsideBlock = 0;
             return;
         }
         double[] box = worldBox(pose);

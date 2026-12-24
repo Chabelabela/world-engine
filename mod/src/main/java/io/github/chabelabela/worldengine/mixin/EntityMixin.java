@@ -12,6 +12,7 @@ import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.ride.ShipUse;
+import io.github.chabelabela.worldengine.ship.ride.Weight;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
@@ -66,6 +67,9 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest, HoldWater.Fe
 
     @Shadow
     public abstract void setPos(Vec3 position);
+
+    @Shadow
+    protected abstract double getDefaultGravity();
 
     @Unique
     private Riding worldengine$riding;
@@ -209,6 +213,21 @@ abstract class EntityMixin implements Riding.Holder, ShipUse.Guest, HoldWater.Fe
     @ModifyReturnValue(method = "getEyeY", at = @At("RETURN"))
     private double worldengine$lean(double y) {
         return RideEyes.lean((Entity) (Object) this, y);
+    }
+
+    /** Who falls round a planet with their ship has no weight, or what the ship gives them (M3c). */
+    @ModifyReturnValue(method = "getGravity", at = @At("RETURN"))
+    private double worldengine$weight(double usual) {
+        return Weight.of((Entity) (Object) this, usual);
+    }
+
+    @Inject(method = "applyGravity", at = @At("TAIL"))
+    private void worldengine$stayBehind(CallbackInfo ci) {
+        Entity self = (Entity) (Object) this;
+        Vec3 aside = Weight.aside(self, getDefaultGravity());
+        if (aside.lengthSqr() > 0) {
+            self.setDeltaMovement(self.getDeltaMovement().add(aside));
+        }
     }
 
     /** Whoever is aboard a ship is there even where no chunk is ({@link EntityKeeper}). */

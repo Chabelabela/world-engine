@@ -51,7 +51,7 @@ public class OrbitGameTests {
     private static final double TICK = 0.05;
 
     /** A day clock that goes on when the test says so. */
-    private static final class Day implements SpaceTime.DayClock {
+    static final class Day implements SpaceTime.DayClock {
         double seconds = 300;
         boolean runs = true;
         float rate = 1;
@@ -81,12 +81,12 @@ public class OrbitGameTests {
         return WorldEngineMod.core().orbits();
     }
 
-    private static Deck deck(GameTestHelper helper, Day day, boolean threaded) {
+    static Deck deck(GameTestHelper helper, Day day, boolean threaded) {
         return new Deck(helper, viewers -> ShipHost.forOrbitTest(helper.getLevel(),
                 Ships.startingAt(RideGameTests.PLOTS.getAndAdd(16)), () -> viewers, day, threaded));
     }
 
-    private static void tick(Deck deck, Day day, int count, net.minecraft.world.entity.Entity... entities) {
+    static void tick(Deck deck, Day day, int count, net.minecraft.world.entity.Entity... entities) {
         for (int t = 0; t < count; t++) {
             if (day.runs) {
                 day.seconds += day.rate * TICK;
@@ -205,7 +205,6 @@ public class OrbitGameTests {
                 deck.near(deck.ship.frame().origin(), Vec3.atLowerCornerOf(deck.ship.anchor()), 0, "its plot stays");
                 deck.near(deck.place(player), place, 1e-6, "the player stays");
                 deck.near(deck.place(pig), standing, 0.02, "the mob stays");
-                helper.assertTrue(pig.onGround(), "on the deck");
                 helper.assertTrue(!below.copies.containsKey(id), "out of sight from below");
                 SpaceState later = state(deck.ship.inOrbit());
                 SpaceState coasted = orbits().propagate(0, is, 40 * TICK);

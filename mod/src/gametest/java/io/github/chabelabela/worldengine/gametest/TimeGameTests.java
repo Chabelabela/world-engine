@@ -113,7 +113,7 @@ public class TimeGameTests {
         Holder<Timeline> day = helper.getLevel().registryAccess().lookupOrThrow(Registries.TIMELINE)
                 .getOrThrow(Timelines.OVERWORLD_DAY);
         EnvironmentAttributeSystem.Builder builder = EnvironmentAttributeSystem.builder();
-        UniverseTime.addTimelineLayers(builder, HolderSet.direct(day), clock -> new Stopped(clockTicks));
+        UniverseTime.addTimelineLayers(builder, HolderSet.direct(day), clock -> new Stopped(clockTicks), null);
         return builder.build();
     }
 

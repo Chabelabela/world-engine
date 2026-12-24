@@ -1,6 +1,6 @@
 package io.github.chabelabela.worldengine.gametest.client;
 
-import io.github.chabelabela.worldengine.client.UniverseSky;
+import io.github.chabelabela.worldengine.client.space.SpaceView;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -10,7 +10,6 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.resources.Identifier;
-import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 /**
@@ -58,8 +57,8 @@ public class SkyClientGameTest implements FabricClientGameTest {
     /** Where the camera's sky puts the sun at local noon (Minecraft's zenith, tilted), within 0.02. */
     private static void expectNoonSun(ClientGameTestContext context, float x, float y, float z, String where) {
         Vector3f noon = context.computeOnClient(minecraft -> {
-            Matrix4f tilt = UniverseSky.tiltAt(minecraft.level, minecraft.gameRenderer.mainCamera().position());
-            return tilt == null ? null : tilt.transformDirection(new Vector3f(0.0F, 1.0F, 0.0F));
+            SpaceView view = SpaceView.at(minecraft.level, minecraft.gameRenderer.mainCamera().position(), 1);
+            return view == null ? null : view.tilt().transformDirection(new Vector3f(0.0F, 1.0F, 0.0F));
         });
         if (noon == null || Math.abs(noon.x - x) > 0.02F || Math.abs(noon.y - y) > 0.02F
                 || Math.abs(noon.z - z) > 0.02F) {

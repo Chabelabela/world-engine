@@ -30,7 +30,8 @@ import net.minecraft.world.phys.Vec3;
  * ship: each tick, before it moves itself, it is carried along with the ship and turned with its heading, and its own
  * velocity is what it does relative to the ship. It stays aboard while it jumps, falls or flies about near the ship,
  * and leaves when it stands on something else, gets into the world's water, or gets {@link #REACH} blocks away from
- * the ship's blocks; it then flies on with the speed the ship had there. The ship pushes whatever else it runs into.
+ * the ship's blocks ({@link #ORBIT_REACH} in orbit); it then flies on with the speed the ship had there. The ship pushes
+ * whatever else it runs into.
  *
  * <p>Collision is done in the ship's frame ({@link ShipCollider}), with a box that stands along the ship's axis that
  * is nearest to up. Walking runs along the deck as if it were level, so nobody slides about on a tilted ship; falling

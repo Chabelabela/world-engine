@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.mixin.client;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import io.github.chabelabela.worldengine.client.ship.CameraRoll;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.client.ship.HoldView;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
@@ -102,6 +103,14 @@ abstract class CameraMixin implements HoldView.Eyes {
         PilotSeat.View view = PilotSeat.view(entity, partialTick, Mth.lerp(partialTick, eyeHeightOld, eyeHeight),
                 detached, minecraft.options.getCameraType().isMirrored());
         if (view == null) {
+            double roll = CameraRoll.at(partialTick);
+            if (roll != 0) {
+                double side = detached && minecraft.options.getCameraType().isMirrored() ? -roll : roll;
+                new Quaternionf().rotationAxis((float) side, forwards).mul(rotation, rotation);
+                rotation.transform(up.set(0, 1, 0));
+                rotation.transform(left.set(-1, 0, 0));
+                matrixPropertiesDirty |= 3;
+            }
             return;
         }
         rotation.set(view.rotation());

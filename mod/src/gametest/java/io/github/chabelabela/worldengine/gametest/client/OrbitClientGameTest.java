@@ -35,6 +35,8 @@ public class OrbitClientGameTest extends AboardClientGameTest {
             context.runOnClient(minecraft -> minecraft.options.renderDistance().set(8));
             buildShip(OVER_X, 260, OVER_Z, () -> {
                 command("setblock %d %d %d worldengine:control_seat[facing=west]", OVER_X + 1, 260, OVER_Z + 2);
+                command("setblock %d %d %d worldengine:artificial_gravity", OVER_X + 1, 258, OVER_Z);
+                command("setblock %d %d %d minecraft:redstone_block", OVER_X + 2, 258, OVER_Z);
                 pig = server.computeOnServer(s -> {
                     Pig animal = EntityTypes.PIG.create(s.overworld(), EntitySpawnReason.COMMAND);
                     animal.snapTo(OVER_X + 0.5, 260, OVER_Z - 3.5, 90, 0);
@@ -127,7 +129,7 @@ public class OrbitClientGameTest extends AboardClientGameTest {
         context.takeScreenshot("worldengine-orbit-" + name + "-later");
     }
 
-    /** In orbit, a player walks about the deck as ever; away from the pig, or they would push each other. */
+    /** In orbit, with artificial gravity, a player walks about the deck as ever; away from the pig, or they would push each other. */
     private void walk() {
         Vec3 from = place("before a walk");
         context.getInput().holdKeyFor(options -> options.keyDown, 8);

@@ -1,8 +1,10 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
+import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
 import io.github.chabelabela.worldengine.ship.ShipGeometry;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
@@ -58,7 +60,8 @@ import net.minecraft.world.phys.Vec3;
  *       those aboard who moved in it, in {@link ShipPayloads.Riders}, and how the water in its hull stands, in
  *       {@link ShipPayloads.Holds} and {@link ShipPayloads.Levels}.
  * </ul>
- * A ship in orbit is in its plot, and seen by those who are there with it.
+ * A ship in orbit is in its plot, and seen by those who are there with it. Where it is in space goes out as
+ * {@link SpacePayloads.Orbit} only when it isn't where they work out by themselves that it is.
  *
  * <p>A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
  * this sync last knew.
@@ -88,6 +91,16 @@ public final class ShipSync {
     /** Those who sit in a ship are told how it lies in the water this often if that changed, and this often anyway. */
     private static final int GAUGE_TICKS = 4;
     private static final int GAUGE_AGAIN_TICKS = 40;
+    /**
+     * Where a ship in orbit is goes out again at most every 2 ticks, if it is this far off from where the last word of it
+     * leads (metres, radians, times home's gravity, seconds), and every 40 ticks anyway.
+     */
+    static final int ORBIT_TICKS = 2;
+    static final int ORBIT_AGAIN_TICKS = 40;
+    private static final double ORBIT_PLACE = 0.5;
+    private static final double ORBIT_TURN = 0.002;
+    private static final double ORBIT_PULL = 0.01;
+    private static final double ORBIT_SECONDS = 0.2;
     /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
     static final int TICKET_REFRESH_TICKS = 20;
 
@@ -154,6 +167,9 @@ public final class ShipSync {
         ShipPayloads.Controls controls;
         /** The spaces inside it and their levels, as the viewers were last told. */
         ShipPayloads.Holds holds;
+        /** Where it is in space, as the viewers were last told, and in which tick; null while it isn't in orbit. */
+        SpacePayloads.Orbit orbit;
+        long orbitTold;
 
         Watched(ShipRecord ship, ShipCopy copy) {
             this.ship = ship;
@@ -175,6 +191,8 @@ public final class ShipSync {
     private final Map<UUID, Viewer> known = new HashMap<>();
     private long ticks;
     private boolean trackNext;
+    private SpaceClock clock = SpaceClock.START;
+    private double warp = 1;
 
     /**
      * Syncs {@code ships}, whose plots are in {@code level}, to {@code viewers} (asked every {@link #TRACK_TICKS}
@@ -252,11 +270,25 @@ public final class ShipSync {
             return;
         }
         w.sent = to;
+        if (to.x() < Shipyard.ORIGIN_X) {
+            w.orbit = null;
+        }
         for (UUID viewer : w.viewers) {
             Viewer v = known.get(viewer);
             if (v != null) {
                 v.send(new ShipPayloads.Handoff(ship.id(), to));
             }
+        }
+    }
+
+    /**
+     * {@code ship} goes into orbit about {@code body}, moving so in space at {@code clock}: everyone who sees it is told
+     * before it is handed off, so that they never see it in orbit without knowing where.
+     */
+    public void toOrbit(ShipRecord ship, int body, ShipMotion motion, SpaceClock clock, double warp) {
+        Watched w = watched.get(ship.id());
+        if (w != null) {
+            tellOrbit(w, orbitOf(ship, body, motion, clock, warp));
         }
     }
 
@@ -303,6 +335,8 @@ public final class ShipSync {
         fresh.sent = w.sent;
         fresh.controls = w.controls;
         fresh.holds = w.holds;
+        fresh.orbit = w.orbit;
+        fresh.orbitTold = w.orbitTold;
         fresh.riders.putAll(w.riders);
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
@@ -315,9 +349,14 @@ public final class ShipSync {
         }
     }
 
-    /** One server tick, after the ships and those aboard ({@code riders}) have moved. */
-    public void tick(HostRiders riders) {
+    /**
+     * One server tick, after the ships and those aboard ({@code riders}) have moved. {@code clock} is what the clocks
+     * said when the ships were as they are now, and {@code warp} how much faster than usual time goes in orbit.
+     */
+    public void tick(HostRiders riders, SpaceClock clock, double warp) {
         ticks++;
+        this.clock = clock;
+        this.warp = warp;
         if (trackNext || ticks % TRACK_TICKS == 1) {
             trackNext = false;
             track();
@@ -328,6 +367,7 @@ public final class ShipSync {
             sendRiders(w, riders.aboard(w.ship.id()));
             sendControls(w);
             sendHolds(w);
+            sendOrbit(w);
         }
         sendGauges(riders.seats());
         if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
@@ -467,6 +507,9 @@ public final class ShipSync {
         }
         v.send(posesOf(List.of(w), true));
         v.send(w.controls);
+        if (ship.orbit() != null) {
+            v.send(orbitOf(ship, ship.orbit().body(), ship.inOrbit(), clock, warp));
+        }
         if (w.holds.boxes().length > 0) {
             v.send(w.holds);
         }
@@ -648,6 +691,56 @@ public final class ShipSync {
                 v.send(now);
             }
         }
+    }
+
+    private static SpacePayloads.Orbit orbitOf(ShipRecord ship, int body, ShipMotion motion, SpaceClock clock,
+            double warp) {
+        ShipMass mass = ship.mass();
+        Vec3 centre = mass == null ? Vec3.ZERO : new Vec3(mass.cx(), mass.cy(), mass.cz());
+        return new SpacePayloads.Orbit(ship.id(), body, clock, warp, motion, centre, ship.pull());
+    }
+
+    private void tellOrbit(Watched w, SpacePayloads.Orbit orbit) {
+        w.orbit = orbit;
+        w.orbitTold = ticks;
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(orbit);
+            }
+        }
+    }
+
+    /**
+     * Tells everyone who sees {@code w} where it is in space, if it is in orbit: when it isn't where they would work out
+     * that it is, and now and then in any case.
+     */
+    private void sendOrbit(Watched w) {
+        if (w.ship.orbit() == null) {
+            return;
+        }
+        SpacePayloads.Orbit now = orbitOf(w.ship, w.ship.orbit().body(), w.ship.inOrbit(), clock, warp);
+        SpacePayloads.Orbit told = w.orbit;
+        if (told == null || told.body() != now.body() || told.warp() != warp || told.clock().pace() != clock.pace()
+                || told.pull().gravity() != now.pull().gravity() || ticks - w.orbitTold >= ORBIT_AGAIN_TICKS
+                || ticks - w.orbitTold >= ORBIT_TICKS && differs(told, now)) {
+            tellOrbit(w, now);
+        }
+    }
+
+    /** Whether something of {@code now} can be seen to be off from where {@code told} leads. */
+    private static boolean differs(SpacePayloads.Orbit told, SpacePayloads.Orbit now) {
+        double seconds = now.clock().ships() - told.clock().ships();
+        ShipMotion a = told.after(WorldEngineMod.core().orbits(), seconds);
+        ShipMotion b = now.motion();
+        double cos = Math.abs(a.qx() * b.qx() + a.qy() * b.qy() + a.qz() * b.qz() + a.qw() * b.qw());
+        double dx = a.x() - b.x();
+        double dy = a.y() - b.y();
+        double dz = a.z() - b.z();
+        return dx * dx + dy * dy + dz * dz > ORBIT_PLACE * ORBIT_PLACE || cos < Math.cos(ORBIT_TURN / 2)
+                || told.pull().aft().distanceToSqr(now.pull().aft()) > ORBIT_PULL * ORBIT_PULL
+                || Math.abs(now.clock().planets() - told.clock().planets() - told.clock().pace() * seconds)
+                        > ORBIT_SECONDS * now.warp();
     }
 
     /** Tells those who sit in a ship how it lies in the water, as it changes. */

@@ -8,6 +8,7 @@
     "worldengine:propeller",
     "worldengine:rudder",
     "worldengine:ballast_tank",
-    "worldengine:pump"
+    "worldengine:pump",
+    "worldengine:artificial_gravity"
   ]
 }

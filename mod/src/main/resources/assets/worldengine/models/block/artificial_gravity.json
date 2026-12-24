@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "top": "worldengine:block/artificial_gravity_top",
+    "bottom": "worldengine:block/thruster_top",
+    "side": "worldengine:block/artificial_gravity_side"
+  }
+}

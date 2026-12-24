@@ -8,6 +8,7 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
+import io.github.chabelabela.worldengine.nativebridge.ShipForce;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
@@ -28,6 +29,7 @@ import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -164,6 +166,8 @@ public final class ShipHost implements AutoCloseable {
     private final SeamBands seams;
     /** Time in orbit, or null where ships stay in the level, with {@link #gravity}. */
     private final SpaceTime time;
+    /** The clocks when the ships were as their records say. */
+    private SpaceClock taken = SpaceClock.START;
     /** Physics ticks that had been queued when a ship was told to go into orbit or come down: its answer is newer. */
     private final Map<Integer, Long> handedOver = new HashMap<>();
     private final Map<Integer, SeamJumps> jumps = new HashMap<>();
@@ -776,7 +780,7 @@ public final class ShipHost implements AutoCloseable {
                 }
             }
         }
-        sync.tick(riders);
+        sync.tick(riders, taken, warp());
         if (stopped) {
             return;
         }
@@ -784,6 +788,7 @@ public final class ShipHost implements AutoCloseable {
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
             if (ship.orbit() != null) {
+                ship.setPull(pullOf(ship));
                 if (ticks % GRAVITY_TICKS == 0) {
                     updateGravity(ship);
                 }
@@ -837,10 +842,15 @@ public final class ShipHost implements AutoCloseable {
         }
     }
 
+    private double warp() {
+        return time == null ? 1 : time.warp();
+    }
+
     /** Copies the physics world's latest states into the ship records; true if any ship moved, or its water did. */
     private boolean takeMotions() {
         boolean moved = false;
         PhysicsSnapshot latest = physics.latest();
+        taken = latest.clock();
         for (ShipState state : latest.ships()) {
             ShipRecord ship = ships.get(state.id());
             if (ship == null) {
@@ -919,6 +929,7 @@ public final class ShipHost implements AutoCloseable {
     /** {@code ship} is in {@code orbit}, at its plot; if it wasn't before, everyone aboard goes there with it. */
     private void goUp(ShipRecord ship, ShipOrbit orbit, ShipMotion inOrbit) {
         if (ship.orbit() == null) {
+            sync.toOrbit(ship, orbit.body(), inOrbit, taken, warp());
             jump(ship, ship.berth());
             jumps.remove(ship.id());
             lastGood.remove(ship.id());
@@ -942,6 +953,19 @@ public final class ShipHost implements AutoCloseable {
         sync.handOff(ship, to); // first, as in crossSeam
         riders.jump(ship, jump, player -> sync.sees(player.getUUID(), ship.id()));
         return jump;
+    }
+
+    /** What pulls on those aboard {@code ship}, which is in orbit. */
+    private static Pull pullOf(ShipRecord ship) {
+        ShipMass mass = ship.mass();
+        Vec3 aft = Vec3.ZERO;
+        if (mass != null && !ship.parts().thrusters().isEmpty()) {
+            for (ShipForce push : ship.parts().forces(Math.max(ship.throttle(), 0))) {
+                aft = aft.subtract(push.fx(), push.fy(), push.fz());
+            }
+            aft = aft.scale(1 / (mass.mass() * Planets.HOME.surfaceGravity()));
+        }
+        return new Pull(ship.parts().gravity(), aft);
     }
 
     /** Has the ground loaded where {@code ship}, in orbit, is about to come down. */

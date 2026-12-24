@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.ship.fly;
 
+import io.github.chabelabela.worldengine.content.ArtificialGravityBlock;
 import io.github.chabelabela.worldengine.content.PropellerBlock;
 import io.github.chabelabela.worldengine.content.RudderBlock;
 import io.github.chabelabela.worldengine.content.ThrusterBlock;
@@ -22,8 +23,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * The blocks of a ship that move and steer it, kept up to date block by block: thrusters and reaction wheels, and in the
- * water propellers, rudders, ballast tanks and pumps. The server moves the ship by them; clients draw what burns and
- * turns.
+ * water propellers, rudders, ballast tanks and pumps; and what gives those aboard their weight in orbit. The server
+ * moves the ship by them; clients draw what burns and turns.
  */
 public final class ShipParts {
     /** A thruster's push at full power, in newtons: it lifts 100 t on the home planet. */
@@ -93,6 +94,8 @@ public final class ShipParts {
     private final LongSet wheels = new LongOpenHashSet();
     private final LongSet tanks = new LongOpenHashSet();
     private final LongSet pumps = new LongOpenHashSet();
+    /** Artificial-gravity blocks that have a signal. */
+    private final LongSet gravity = new LongOpenHashSet();
     private int version;
 
     /** Block (x, y, z) of the ship is {@code state} now. */
@@ -107,6 +110,8 @@ public final class ShipParts {
         changed |= put(wheels, key, state.is(WorldEngineBlocks.reactionWheel()));
         changed |= put(tanks, key, state.is(WorldEngineBlocks.ballastTank()));
         changed |= put(pumps, key, state.is(WorldEngineBlocks.pump()));
+        changed |= put(gravity, key, state.is(WorldEngineBlocks.artificialGravity())
+                && state.getValue(ArtificialGravityBlock.POWERED));
         if (changed) {
             version++;
         }
@@ -127,6 +132,7 @@ public final class ShipParts {
         wheels.clear();
         tanks.clear();
         pumps.clear();
+        gravity.clear();
         version++;
     }
 
@@ -153,6 +159,11 @@ public final class ShipParts {
 
     public int pumps() {
         return pumps.size();
+    }
+
+    /** Whether everything aboard has its weight in orbit too. */
+    public boolean gravity() {
+        return !gravity.isEmpty();
     }
 
     public int wheels() {

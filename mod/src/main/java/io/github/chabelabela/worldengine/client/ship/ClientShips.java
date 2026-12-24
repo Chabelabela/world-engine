@@ -1,13 +1,16 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.chabelabela.worldengine.client.space.SpacePlace;
 import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
@@ -109,6 +112,13 @@ public final class ClientShips {
                 ship.setLevels(payload);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(SpacePayloads.Orbit.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientShip ship = SHIPS.get(payload.ship());
+            if (ship != null) {
+                ship.tell(payload);
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Jump.TYPE, (payload, context) -> jump(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Handoff.TYPE, (payload, context) -> handOff(payload));
         PilotSeat.register();
@@ -159,6 +169,21 @@ public final class ClientShips {
             return java.util.OptionalLong.empty();
         }
         return java.util.OptionalLong.of(ship.copy.hash());
+    }
+
+    /**
+     * Where in space the place {@code at} of the client's level is, {@code partialTick} of the way through the tick, if
+     * it is at a ship in orbit; otherwise null.
+     */
+    public static SpacePlace inSpace(Vec3 at, float partialTick) {
+        if (SHIPS.isEmpty() || !(at.x >= Shipyard.ORIGIN_X) || !(Plots.at(level, at.x, at.z) instanceof ClientShip ship)
+                || !ship.berthed() || ship.orbit() == null) {
+            return null;
+        }
+        SpacePlace centre = ship.orbit().at(partialTick);
+        Vec3 from = ship.frame().toShip(at).subtract(ship.orbit().centre());
+        return new SpacePlace(centre.body(), centre.turn().transform(new Vector3d(from.x, from.y, from.z))
+                .add(centre.place()), centre.turn(), centre.clock());
     }
 
     /** For tests: how many of ship {@code id}'s blocks here aren't as the server has them. */

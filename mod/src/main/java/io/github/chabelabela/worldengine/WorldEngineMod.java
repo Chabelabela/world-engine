@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine;
 
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.level.Globes;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseBiomeSource;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
@@ -12,6 +13,7 @@ import io.github.chabelabela.worldengine.planet.TerrainStamp;
 import io.github.chabelabela.worldengine.ship.BlockMasses;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import java.nio.file.Path;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -51,12 +53,14 @@ public final class WorldEngineMod implements ModInitializer {
         BlockMasses.register();
         // Ship payloads too, so clients and servers agree on them whether or not either has the core.
         ShipPayloads.register();
+        SpacePayloads.register();
 
         NativeCore loaded = loadCore();
         core = loaded;
         if (loaded != null) {
             SeamCrossingHandler.register();
             ShipHost.register(loaded);
+            Globes.register();
             ServerLifecycleEvents.SERVER_STARTED.register(server -> checkWorldStamp(server, loaded));
         }
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->

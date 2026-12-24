@@ -100,10 +100,11 @@ public final class ClientRiders {
                 along.add(entity);
             }
         }
+        LocalPlayer player = Minecraft.getInstance().player;
+        float yaw = player == null ? 0 : player.getYRot();
         for (Entity entity : along) {
             ShipRides.jump(entity, jump, before);
         }
-        LocalPlayer player = Minecraft.getInstance().player;
         if (player != null && along.contains(player.getRootVehicle())) {
             ShipJump.Look hands = jump.turn(new ShipJump.Look(player.yBob, player.xBob));
             ShipJump.Look handsBefore = before.turn(new ShipJump.Look(player.yBobO, player.xBobO));
@@ -112,6 +113,7 @@ public final class ClientRiders {
             player.yBobO = player.yBob + Mth.wrapDegrees(handsBefore.yaw() - player.yBob);
             player.xBobO = handsBefore.pitch();
             PilotSeat.jump(jump);
+            CameraRoll.jump(player, yaw, jump);
             SeamView.crossed();
         }
     }

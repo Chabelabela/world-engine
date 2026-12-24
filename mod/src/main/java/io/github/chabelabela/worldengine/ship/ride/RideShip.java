@@ -31,6 +31,16 @@ public interface RideShip {
         return frame != null && frame.origin().x >= Shipyard.ORIGIN_X;
     }
 
+    /** What pulls on those aboard while the ship is in orbit. */
+    default Pull pull() {
+        return Pull.NONE;
+    }
+
+    /** How much of the sun the ship sees while it is in orbit: 1 in full sunlight, 0 in its planet's shadow. */
+    default double daylight() {
+        return 1;
+    }
+
     /** Where the ship is for whoever looks at it now: on a client, where it is drawn. */
     default ShipFrame aimFrame() {
         return frame();

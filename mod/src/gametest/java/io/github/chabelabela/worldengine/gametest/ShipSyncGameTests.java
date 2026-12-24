@@ -8,6 +8,7 @@ import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipCopy;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.List;
@@ -86,6 +87,7 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Handoff p -> roundTrip(ShipPayloads.Handoff.CODEC, p);
                 case ShipPayloads.Holds p -> roundTrip(ShipPayloads.Holds.CODEC, p);
                 case ShipPayloads.Levels p -> roundTrip(ShipPayloads.Levels.CODEC, p);
+                case SpacePayloads.Orbit p -> roundTrip(SpacePayloads.Orbit.CODEC, p);
                 default -> throw new AssertionError("unexpected payload " + payload);
             };
             received.add(copy);

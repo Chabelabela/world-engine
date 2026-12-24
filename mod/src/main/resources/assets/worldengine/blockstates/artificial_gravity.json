@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "worldengine:block/artificial_gravity"
+    },
+    "powered=true": {
+      "model": "worldengine:block/artificial_gravity_on"
+    }
+  }
+}

@@ -31,6 +31,7 @@
   "block.worldengine.rudder": "Rudder",
   "block.worldengine.ballast_tank": "Ballast Tank",
   "block.worldengine.pump": "Pump",
+  "block.worldengine.artificial_gravity": "Artificial Gravity Block",
   "key.worldengine.rise": "Empty Ballast Tanks (Rise)",
   "key.worldengine.dive": "Fill Ballast Tanks (Dive)",
   "hud.worldengine.draught": "Draught",

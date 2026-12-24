@@ -32,6 +32,7 @@ public final class WorldEngineBlocks {
     private static Block rudder;
     private static Block ballastTank;
     private static Block pump;
+    private static Block artificialGravity;
     private static EntityType<SeatEntity> seat;
 
     private WorldEngineBlocks() {
@@ -74,6 +75,10 @@ public final class WorldEngineBlocks {
         return pump;
     }
 
+    public static Block artificialGravity() {
+        return artificialGravity;
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
@@ -93,6 +98,8 @@ public final class WorldEngineBlocks {
         rudder = register("rudder", RudderBlock::new, metal().noOcclusion());
         ballastTank = register("ballast_tank", Block::new, metal());
         pump = register("pump", Block::new, metal());
+        artificialGravity = register("artificial_gravity", ArtificialGravityBlock::new,
+                metal().lightLevel(state -> state.getValue(ArtificialGravityBlock.POWERED) ? 7 : 0));
         CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
                 .register(output -> ALL.forEach(output::accept));
 

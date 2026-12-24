@@ -10,6 +10,7 @@
     {"blocks": "worldengine:rudder", "density": 2500},
     {"blocks": "worldengine:ballast_tank", "density": 500},
     {"blocks": "worldengine:pump", "density": 2500},
+    {"blocks": "worldengine:artificial_gravity", "density": 5000},
     {"blocks": "minecraft:gold_block", "density": 19300},
     {"blocks": "minecraft:raw_gold_block", "density": 9000},
     {"blocks": "minecraft:netherite_block", "density": 12000},

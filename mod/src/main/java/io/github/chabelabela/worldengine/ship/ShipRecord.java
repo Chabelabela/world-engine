@@ -8,8 +8,11 @@ import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
+import io.github.chabelabela.worldengine.planet.Daylight;
+import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipJump;
@@ -71,6 +74,7 @@ public final class ShipRecord implements RideShip {
     private ShipMotion inOrbit;
     private ShipFrame frame;
     private ShipFrame before;
+    private Pull pull = Pull.NONE;
     private final ShipParts parts = new ShipParts();
     private float throttle;
     private boolean assist = true;
@@ -169,6 +173,12 @@ public final class ShipRecord implements RideShip {
         return inOrbit;
     }
 
+    @Override
+    public double daylight() {
+        return inOrbit == null ? 1 : Daylight.at(inOrbit.x(), inOrbit.y(), inOrbit.z(),
+                Planets.ALL.get(orbit.body()).radius());
+    }
+
     /** The ship is in orbit, and moves so in space. */
     void setOrbit(ShipOrbit orbit, ShipMotion inOrbit) {
         if (this.orbit == null) {
@@ -196,6 +206,15 @@ public final class ShipRecord implements RideShip {
     @Override
     public boolean berthed() {
         return orbit != null;
+    }
+
+    @Override
+    public Pull pull() {
+        return pull;
+    }
+
+    void setPull(Pull pull) {
+        this.pull = pull;
     }
 
     /** The ship crosses a seam: it is where it was, and was a tick ago, on the other side. */
