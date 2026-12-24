@@ -1,22 +1,19 @@
 package io.github.chabelabela.worldengine.gametest.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipHost;
-import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
-import java.util.Comparator;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -25,8 +22,6 @@ import org.joml.Vector3f;
  * faces north and is at (0, 3, 0) of the ship; the rocket's core is at (0, 0, 0).
  */
 public class FlightClientGameTest extends AboardClientGameTest {
-    private BlockPos core;
-
     @Override
     public void runTest(ClientGameTestContext context) {
         this.context = context;
@@ -47,42 +42,11 @@ public class FlightClientGameTest extends AboardClientGameTest {
         }
     }
 
-    /** A five-wide rocket with ballast, a thruster under each corner. */
     private void buildRocket() {
-        command("gamerule log_admin_commands false");
-        command("weather clear");
-        command("time set 4000");
-        command("gamerule send_command_feedback false");
-        command("gamemode creative @a");
-        context.waitTicks(20);
-        core = server.computeOnServer(s -> {
-            BlockPos at = player(s).blockPosition();
-            return s.overworld().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, at).above(6);
-        });
+        BlockPos core = rocket();
         int x = core.getX();
         int y = core.getY();
         int z = core.getZ();
-        command("fill %d %d %d %d %d %d minecraft:stone", x - 7, y - 1, z - 7, x + 7, y - 1, z + 7);
-        command("setblock %d %d %d worldengine:ship_core", x, y, z);
-        for (int[] at : new int[][] {{-2, -2}, {2, -2}, {-2, 2}, {2, 2}}) {
-            command("setblock %d %d %d worldengine:thruster[facing=down]", x + at[0], y, z + at[1]);
-        }
-        command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x - 1, y, z, x - 1, y, z);
-        command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x + 1, y, z, x + 1, y, z);
-        command("fill %d %d %d %d %d %d minecraft:gold_block", x - 1, y + 1, z, x + 1, y + 1, z);
-        command("fill %d %d %d %d %d %d minecraft:white_concrete replace air", x - 2, y + 1, z - 2, x + 2, y + 1,
-                z + 2);
-        command("fill %d %d %d %d %d %d minecraft:white_concrete", x - 2, y + 2, z - 2, x + 2, y + 2, z + 2);
-        command("fill %d %d %d %d %d %d minecraft:orange_concrete", x - 2, y + 3, z + 2, x + 2, y + 5, z + 2);
-        command("fill %d %d %d %d %d %d minecraft:glass", x - 2, y + 3, z - 2, x + 2, y + 3, z - 2);
-        command("setblock %d %d %d worldengine:control_seat[facing=north]", x, y + 3, z);
-        command("tp @a %.1f %d %.1f 90 40", x + 1.5, y + 3, z + 0.5);
-        context.waitTicks(10);
-        command("worldengine ship assemble %d %d %d", x, y, z);
-        id = server.computeOnServer(s -> ShipHost.of(s.overworld()).ships().all().stream()
-                .max(Comparator.comparingInt(ShipRecord::id)).orElseThrow().id());
-        context.waitFor(minecraft -> ClientShips.drawnHash(id).isPresent(), TIMEOUT);
-        waitAboard();
         context.waitTicks(20);
         command("tp @a %.1f %d %.1f", x + 7.5, y, z - 5.5);
         context.runOnClient(minecraft -> {
@@ -168,8 +132,9 @@ public class FlightClientGameTest extends AboardClientGameTest {
             context.runOnClient(minecraft -> {
                 ShipFrame frame = RideShips.get(minecraft.level, id).frame();
                 var camera = minecraft.gameRenderer.mainCamera();
-                near(new Vec3(camera.forwardVector()), frame.turnToWorld(new Vec3(0, 0, -1)), 0.12, "ahead");
-                near(new Vec3(camera.upVector()), frame.turnToWorld(new Vec3(0, 1, 0)), 0.12, "up");
+                camera.update(DeltaTracker.ONE); // as the next frame sets it, not as the last one did
+                near(new Vec3(camera.forwardVector()), frame.turnToWorld(new Vec3(0, 0, -1)), 1.0E-3, "ahead");
+                near(new Vec3(camera.upVector()), frame.turnToWorld(new Vec3(0, 1, 0)), 1.0E-3, "up");
                 near(minecraft.player.getLookAngle(), frame.turnToWorld(new Vec3(0, 0, -1)), 1.0E-3,
                         "the player's look");
             });

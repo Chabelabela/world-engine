@@ -23,6 +23,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
 /** What the client tests of a player aboard a ship share: a universe, a ship far from every planet, and who is on it. */
@@ -89,6 +90,48 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
         context.waitFor(minecraft -> ClientShips.drawnHash(id).isPresent(), TIMEOUT);
         waitAboard();
         near(place("once assembled"), new Vec3(0.5, 2, 0.5), 0.01, "the player still stands there");
+    }
+
+    /**
+     * A five-wide rocket with ballast, a thruster under each corner, on a pad near where the player is, who stands on it
+     * when it becomes a ship. Its control seat faces north and is at (0, 3, 0) of the ship. Returns where its core was.
+     */
+    BlockPos rocket() {
+        command("gamerule log_admin_commands false");
+        command("weather clear");
+        command("time set 4000");
+        command("gamerule send_command_feedback false");
+        command("gamemode creative @a");
+        context.waitTicks(20);
+        BlockPos core = server.computeOnServer(s -> {
+            BlockPos at = player(s).blockPosition();
+            return s.overworld().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, at).above(6);
+        });
+        int x = core.getX();
+        int y = core.getY();
+        int z = core.getZ();
+        command("fill %d %d %d %d %d %d minecraft:stone", x - 7, y - 1, z - 7, x + 7, y - 1, z + 7);
+        command("setblock %d %d %d worldengine:ship_core", x, y, z);
+        for (int[] at : new int[][] {{-2, -2}, {2, -2}, {-2, 2}, {2, 2}}) {
+            command("setblock %d %d %d worldengine:thruster[facing=down]", x + at[0], y, z + at[1]);
+        }
+        command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x - 1, y, z, x - 1, y, z);
+        command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x + 1, y, z, x + 1, y, z);
+        command("fill %d %d %d %d %d %d minecraft:gold_block", x - 1, y + 1, z, x + 1, y + 1, z);
+        command("fill %d %d %d %d %d %d minecraft:white_concrete replace air", x - 2, y + 1, z - 2, x + 2, y + 1,
+                z + 2);
+        command("fill %d %d %d %d %d %d minecraft:white_concrete", x - 2, y + 2, z - 2, x + 2, y + 2, z + 2);
+        command("fill %d %d %d %d %d %d minecraft:orange_concrete", x - 2, y + 3, z + 2, x + 2, y + 5, z + 2);
+        command("fill %d %d %d %d %d %d minecraft:glass", x - 2, y + 3, z - 2, x + 2, y + 3, z - 2);
+        command("setblock %d %d %d worldengine:control_seat[facing=north]", x, y + 3, z);
+        command("tp @a %.1f %d %.1f 90 40", x + 1.5, y + 3, z + 0.5);
+        context.waitTicks(10);
+        command("worldengine ship assemble %d %d %d", x, y, z);
+        id = server.computeOnServer(s -> ShipHost.of(s.overworld()).ships().all().stream()
+                .max(Comparator.comparingInt(ShipRecord::id)).orElseThrow().id());
+        context.waitFor(minecraft -> ClientShips.drawnHash(id).isPresent(), TIMEOUT);
+        waitAboard();
+        return core;
     }
 
     void command(String format, Object... args) {
