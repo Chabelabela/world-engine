@@ -11,6 +11,7 @@ import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
+import io.github.chabelabela.worldengine.ship.ride.Weight;
 import java.util.Comparator;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -140,15 +141,24 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
 
     /** Teleports the player onto the deck, (x, y, z) from its middle, and waits until they are aboard. */
     void board(double x, double y, double z) {
-        Vec3 at = server.computeOnServer(s -> ship(s).frame().toWorld(new Vec3(0.5 + x, y + 2, 0.5 + z)));
-        command("tp @a %.3f %.3f %.3f -90 10", at.x, at.y, at.z);
+        put(new Vec3(0.5 + x, y + 2, 0.5 + z), "-90 10");
         waitAboard();
         context.waitTicks(10);
     }
 
+    /** Teleports the player to {@code place} of the ship, wherever that is in this very tick, to {@code look} there. */
+    void put(Vec3 place, String look) {
+        server.runOnServer(s -> {
+            Vec3 at = ship(s).frame().toWorld(place);
+            s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), String.format(Locale.ROOT,
+                    "tp %s %.3f %.3f %.3f %s", player(s).getScoreboardName(), at.x, at.y, at.z, look));
+        });
+    }
+
+    /** Waits until the player stands on the ship, or floats in it if it falls. */
     void waitAboard() {
         context.waitFor(minecraft -> minecraft.player != null && Riding.ship(minecraft.player) == id
-                && minecraft.player.onGround(), TIMEOUT);
+                && (minecraft.player.onGround() || Weight.floats(minecraft.player)), TIMEOUT);
         server.waitFor(s -> Riding.ship(player(s)) == id, TIMEOUT);
     }
 
@@ -213,13 +223,7 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
 
     /** The player sits down in the seat one block east of the deck's middle and two south, as they would by hand. */
     void sitDown() {
-        server.runOnServer(s -> {
-            ShipFrame frame = ship(s).frame();
-            Entity player = player(s);
-            Vec3 at = frame.toWorld(new Vec3(1.5, 2, 1.4));
-            s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), String.format(Locale.ROOT,
-                    "tp %s %.3f %.3f %.3f", player.getScoreboardName(), at.x, at.y, at.z));
-        });
+        put(new Vec3(1.5, 2, 1.4), "0 0");
         waitAboard();
         for (int t = 0; t < 4; t++) {
             context.runOnClient(minecraft -> {

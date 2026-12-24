@@ -61,7 +61,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
                 command("setblock %d %d %d minecraft:redstone_block", OVER_X + 2, 258, OVER_Z);
             });
             context.waitFor(minecraft -> GlobeRenderer.knows(HOME) && GlobeRenderer.knows(MOON), TIMEOUT);
-            command("tp @a %.1f %d %.1f -160 25", OVER_X + 0.5, 260, OVER_Z - 4.3);
+            put(new Vec3(0.5, 2, -4.3), "-160 25");
             command("time set 11000"); // both the sun and the moon are up then
             command("weather rain");
             climb();

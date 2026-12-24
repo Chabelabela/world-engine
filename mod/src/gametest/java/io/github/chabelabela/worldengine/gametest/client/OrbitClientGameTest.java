@@ -45,8 +45,8 @@ public class OrbitClientGameTest extends AboardClientGameTest {
                     return animal.getId();
                 });
             });
-            command("tp @a %.1f %d %.1f 150 18", OVER_X + 2.5, 260, OVER_Z - 2.5);
             hold(400);
+            put(new Vec3(2.5, 2, -2.5), "150 18");
             waitAboard();
             context.waitTicks(20);
             up("deck");
