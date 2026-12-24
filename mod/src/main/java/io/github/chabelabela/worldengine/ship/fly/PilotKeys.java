@@ -19,8 +19,12 @@ public record PilotKeys(int bits) {
     public static final int ASSIST = 1 << 9;
     /** Pressed: the pilot gets up. */
     public static final int GET_UP = 1 << 10;
+    /** The pumps empty the ballast tanks. */
+    public static final int RISE = 1 << 11;
+    /** The pumps fill the ballast tanks. */
+    public static final int DIVE = 1 << 12;
     /** The keys that are held rather than pressed. */
-    public static final int HELD = CUT - 1;
+    public static final int HELD = CUT - 1 | RISE | DIVE;
 
     public static final PilotKeys NONE = new PilotKeys(0);
 
@@ -34,6 +38,21 @@ public record PilotKeys(int bits) {
         return (bits & MORE_THROTTLE) != 0 ? 1 : (bits & LESS_THROTTLE) != 0 ? -1 : 0;
     }
 
+    /** 1 while the ballast tanks are filled, -1 while they are emptied. */
+    public int tanks() {
+        return between(bits, DIVE, RISE);
+    }
+
+    /** 1 while the pilot turns left, -1 while they turn right. */
+    public int turn() {
+        return between(bits, TURN_LEFT, TURN_RIGHT);
+    }
+
+    /** 1 while the pilot lifts the ship's nose, -1 while they lower it. */
+    public int lean() {
+        return between(bits, LEAN_BACK, LEAN_FORWARD);
+    }
+
     /**
      * How hard a pilot whose seat faces {@code facing} turns the ship about each of its axes, -1 to 1: leaning is about
      * the axis to their right, turning about the ship's up, rolling about the way they face.
@@ -42,8 +61,8 @@ public record PilotKeys(int bits) {
         Vec3 forward = new Vec3(facing.getStepX(), facing.getStepY(), facing.getStepZ());
         Vec3 up = new Vec3(0, 1, 0);
         Vec3 right = forward.cross(up);
-        return right.scale(between(bits, LEAN_BACK, LEAN_FORWARD))
-                .add(up.scale(between(bits, TURN_LEFT, TURN_RIGHT)))
+        return right.scale(lean())
+                .add(up.scale(turn()))
                 .add(forward.scale(between(bits, ROLL_RIGHT, ROLL_LEFT)));
     }
 }

@@ -1,0 +1,104 @@
+package io.github.chabelabela.worldengine.content;
+
+import java.util.Map;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.ScheduledTickAccess;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.SimpleWaterloggedBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * A plate that steers the ship it is part of by the water that flows past it ({@code ShipParts}): upright it turns the
+ * ship left and right, lying flat it makes it dive and climb. Whoever uses it with an empty hand turns it over.
+ */
+public final class RudderBlock extends Block implements SimpleWaterloggedBlock {
+    /** The way across the plate: it is upright along the other two, or flat if this is up. */
+    public static final EnumProperty<Direction.Axis> AXIS = BlockStateProperties.AXIS;
+    public static final BooleanProperty WATERLOGGED = BlockStateProperties.WATERLOGGED;
+
+    private static final Map<Direction.Axis, VoxelShape> SHAPES = Map.of(
+            Direction.Axis.X, Block.box(6.5, 0, 0, 9.5, 16, 16),
+            Direction.Axis.Y, Block.box(0, 6.5, 0, 16, 9.5, 16),
+            Direction.Axis.Z, Block.box(0, 0, 6.5, 16, 16, 9.5));
+
+    public RudderBlock(Properties properties) {
+        super(properties);
+        registerDefaultState(defaultBlockState().setValue(AXIS, Direction.Axis.X).setValue(WATERLOGGED, false)
+                .setValue(PartShown.SHOWN, PartShown.WHOLE));
+    }
+
+    /** It is put down upright, sticking out of the wall it is put on, or along the player's look on a floor. */
+    @Override
+    public BlockState getStateForPlacement(BlockPlaceContext context) {
+        Direction.Axis along = context.getClickedFace().getAxis().isHorizontal() ? context.getClickedFace().getAxis()
+                : context.getHorizontalDirection().getAxis();
+        return defaultBlockState()
+                .setValue(AXIS, along == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X)
+                .setValue(WATERLOGGED, context.getLevel().getFluidState(context.getClickedPos()).is(Fluids.WATER));
+    }
+
+    @Override
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
+            BlockHitResult hit) {
+        if (!player.getAbilities().mayBuild) {
+            return InteractionResult.PASS;
+        }
+        if (!level.isClientSide()) {
+            level.setBlock(pos, state.cycle(AXIS), Block.UPDATE_ALL);
+            level.playSound(null, pos, SoundEvents.IRON_TRAPDOOR_OPEN, SoundSource.BLOCKS, 0.5F, 1.4F);
+        }
+        return InteractionResult.SUCCESS;
+    }
+
+    @Override
+    protected BlockState updateShape(BlockState state, LevelReader level, ScheduledTickAccess ticks, BlockPos pos,
+            Direction side, BlockPos neighborPos, BlockState neighbor, RandomSource random) {
+        if (state.getValue(WATERLOGGED)) {
+            ticks.scheduleTick(pos, Fluids.WATER, Fluids.WATER.getTickDelay(level));
+        }
+        return super.updateShape(state, level, ticks, pos, side, neighborPos, neighbor, random);
+    }
+
+    @Override
+    protected FluidState getFluidState(BlockState state) {
+        return state.getValue(WATERLOGGED) ? Fluids.WATER.getSource(false) : super.getFluidState(state);
+    }
+
+    @Override
+    protected VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
+        return SHAPES.get(state.getValue(AXIS));
+    }
+
+    @Override
+    protected BlockState rotate(BlockState state, Rotation rotation) {
+        Direction.Axis axis = state.getValue(AXIS);
+        boolean quarter = rotation == Rotation.CLOCKWISE_90 || rotation == Rotation.COUNTERCLOCKWISE_90;
+        return !quarter || axis == Direction.Axis.Y ? state
+                : state.setValue(AXIS, axis == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X);
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        builder.add(AXIS, WATERLOGGED, PartShown.SHOWN);
+    }
+}

@@ -37,7 +37,7 @@ public class ShipSyncGameTests {
 
     /** A stand-in player: where it is, what it was sent, and the copies it keeps, as a client would. */
     static class Viewer implements ShipSync.Viewer {
-        final UUID id = UUID.randomUUID();
+        final UUID id;
         final RegistryAccess registries;
         final List<CustomPacketPayload> received = new ArrayList<>();
         final java.util.Map<Integer, ShipCopy> copies = new java.util.HashMap<>();
@@ -47,6 +47,11 @@ public class ShipSyncGameTests {
         double viewDistance = 64;
 
         Viewer(ServerLevel level, Vec3 position) {
+            this(level, position, UUID.randomUUID());
+        }
+
+        Viewer(ServerLevel level, Vec3 position, UUID id) {
+            this.id = id;
             this.registries = level.registryAccess();
             this.position = position;
         }
@@ -76,6 +81,7 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Forget p -> roundTrip(ShipPayloads.Forget.CODEC, p);
                 case ShipPayloads.Riders p -> roundTrip(ShipPayloads.Riders.CODEC, p);
                 case ShipPayloads.Controls p -> roundTrip(ShipPayloads.Controls.CODEC, p);
+                case ShipPayloads.Gauges p -> roundTrip(ShipPayloads.Gauges.CODEC, p);
                 case ShipPayloads.Jump p -> roundTrip(ShipPayloads.Jump.CODEC, p);
                 case ShipPayloads.Holds p -> roundTrip(ShipPayloads.Holds.CODEC, p);
                 case ShipPayloads.Levels p -> roundTrip(ShipPayloads.Levels.CODEC, p);

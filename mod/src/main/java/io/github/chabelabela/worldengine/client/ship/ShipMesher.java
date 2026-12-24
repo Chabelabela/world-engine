@@ -176,7 +176,8 @@ final class ShipMesher {
                 if (!fluid.isEmpty()) {
                     fluids.tesselate(getter, pos, fluidOutput, state, fluid);
                 }
-                if (state.getRenderShape() == RenderShape.MODEL) {
+                state = MovingParts.fixed(state);
+                if (state != null && state.getRenderShape() == RenderShape.MODEL) {
                     blocks.tesselateBlock(
                             ModelBlockRenderer.forceOpaque(in.settings.cutoutLeaves, state) ? opaqueOutput : output,
                             lx, ly, lz, getter, pos, state, in.settings.blocks.get(state), state.getSeed(pos));

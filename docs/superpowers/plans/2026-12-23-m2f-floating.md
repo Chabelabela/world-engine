@@ -21,7 +21,7 @@
 
 Through a hole below the waterline, water runs in as fast as the hole's size and depth let it. Bulkheads and closed doors hold it back; hatches and open doors let it on. Water that gets in is seen, felt and weighs. Air that can't get out stays: a boat that lands upside down floats on what it caught.
 
-**Keys, while seated** (with those of M2e): Space / Ctrl drive the propellers with the throttle, which now goes below zero for astern (it stops at zero first; press Ctrl again); A / D turn the upright rudders and W / S the flat ones; **G / B** empty and fill the ballast tanks. With assist on, a submerged ship holds the depth it is left at.
+**Keys, while seated** (with those of M2e): Space / Ctrl drive the propellers with the throttle, which now goes below zero for astern (it stops at zero first; press Ctrl again); A / D turn the upright rudders and W / S the flat ones; **H / N** empty and fill the ballast tanks (G, planned first, is vanilla's Quick Actions). With assist on, a submerged ship holds the depth it is left at.
 
 ## What the probe found
 

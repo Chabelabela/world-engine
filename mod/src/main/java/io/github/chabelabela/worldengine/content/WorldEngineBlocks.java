@@ -27,6 +27,11 @@ public final class WorldEngineBlocks {
     private static Block thruster;
     private static Block reactionWheel;
     private static Block controlSeat;
+    private static Block hullPlating;
+    private static Block propeller;
+    private static Block rudder;
+    private static Block ballastTank;
+    private static Block pump;
     private static EntityType<SeatEntity> seat;
 
     private WorldEngineBlocks() {
@@ -49,6 +54,26 @@ public final class WorldEngineBlocks {
         return controlSeat;
     }
 
+    public static Block hullPlating() {
+        return hullPlating;
+    }
+
+    public static Block propeller() {
+        return propeller;
+    }
+
+    public static Block rudder() {
+        return rudder;
+    }
+
+    public static Block ballastTank() {
+        return ballastTank;
+    }
+
+    public static Block pump() {
+        return pump;
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
@@ -63,6 +88,11 @@ public final class WorldEngineBlocks {
         thruster = register("thruster", ThrusterBlock::new, metal().noOcclusion());
         reactionWheel = register("reaction_wheel", Block::new, metal());
         controlSeat = register("control_seat", ControlSeatBlock::new, metal().strength(1.5F).noOcclusion());
+        hullPlating = register("hull_plating", Block::new, metal());
+        propeller = register("propeller", PropellerBlock::new, metal().noOcclusion());
+        rudder = register("rudder", RudderBlock::new, metal().noOcclusion());
+        ballastTank = register("ballast_tank", Block::new, metal());
+        pump = register("pump", Block::new, metal());
         CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
                 .register(output -> ALL.forEach(output::accept));
 

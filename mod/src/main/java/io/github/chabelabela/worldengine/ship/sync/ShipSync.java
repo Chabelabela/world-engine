@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.ship.ShipGeometry;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -82,6 +83,9 @@ public final class ShipSync {
     /** How often viewers are told of the water aboard, and by how much it must have moved: 2 mm. */
     static final int LEVEL_TICKS = 2;
     private static final int LEVEL_CHANGE = 4;
+    /** Those who sit in a ship are told how it lies in the water this often if that changed, and this often anyway. */
+    private static final int GAUGE_TICKS = 4;
+    private static final int GAUGE_AGAIN_TICKS = 40;
     /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
     static final int TICKET_REFRESH_TICKS = 20;
 
@@ -162,6 +166,8 @@ public final class ShipSync {
     private final Ships ships;
     private final Supplier<Collection<Viewer>> viewers;
     private final TicketType ticket;
+    /** What those who sit in ships were last told. */
+    private Map<UUID, ShipPayloads.Gauges> gauges = Map.of();
     private final Int2ObjectMap<Watched> watched = new Int2ObjectOpenHashMap<>();
     private final Int2ObjectMap<Watched> watchedByPlot = new Int2ObjectOpenHashMap<>();
     private final Map<UUID, Viewer> known = new HashMap<>();
@@ -302,6 +308,7 @@ public final class ShipSync {
             sendControls(w);
             sendHolds(w);
         }
+        sendGauges(riders.seats());
         if (ticket != null && ticks % TICKET_REFRESH_TICKS == 0) {
             for (Watched w : watched.values()) {
                 keepPlotLoaded(w.ship);
@@ -600,7 +607,7 @@ public final class ShipSync {
     private static ShipPayloads.Controls controlsOf(ShipRecord ship) {
         ShipMass mass = ship.mass();
         // Gravity to a tenth: it changes all the time as a ship climbs.
-        return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(),
+        return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.helm(),
                 mass == null ? 0 : (float) mass.mass(), Math.round(ship.gravity() * 10) / 10F);
     }
 
@@ -617,6 +624,25 @@ public final class ShipSync {
                 v.send(now);
             }
         }
+    }
+
+    /** Tells those who sit in a ship how it lies in the water, as it changes. */
+    private void sendGauges(Collection<SeatEntity> seats) {
+        if (ticks % GAUGE_TICKS != 0) {
+            return;
+        }
+        Map<UUID, ShipPayloads.Gauges> now = new HashMap<>();
+        for (SeatEntity seat : seats) {
+            Viewer v = seat.getFirstPassenger() == null ? null : known.get(seat.getFirstPassenger().getUUID());
+            if (v != null && seat.ship() instanceof ShipRecord ship && seenBy(v.id()).contains(ship.id())) {
+                ShipPayloads.Gauges read = ShipPayloads.Gauges.of(ship.id(), ship.afloat(), ship.ballast());
+                now.put(v.id(), read);
+                if (ticks % GAUGE_AGAIN_TICKS == 0 || !read.equals(gauges.get(v.id()))) {
+                    v.send(read);
+                }
+            }
+        }
+        gauges = now;
     }
 
     /** Tells of a new hull at once, and of water that rises and falls every {@link #LEVEL_TICKS} ticks. */

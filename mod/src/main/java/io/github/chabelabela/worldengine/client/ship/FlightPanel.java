@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -28,6 +29,8 @@ final class FlightPanel {
     private static final int GOOD = 0xFF7BD88F;
     private static final int BAD = 0xFFFF8A65;
     private static final int THROTTLE = 0xFFE88632;
+    /** Of all it could displace, a ship under water displaces this share or more. */
+    private static final double UNDER = 0.98;
 
     private record Line(String label, String value, int colour) {
     }
@@ -54,8 +57,15 @@ final class FlightPanel {
         graphics.fill(x, y, x + WIDTH, y + height, BACK);
         // The throttle's lever.
         graphics.fill(x + 4, y + 4, x + 8, y + height - 4, 0xFF2C2F34);
-        int full = height - 8;
-        graphics.fill(x + 4, y + height - 4 - Math.round(full * ship.throttle()), x + 8, y + height - 4, THROTTLE);
+        // From its zero: at the bottom or, with propellers, which can go astern, in the middle.
+        boolean astern = !ship.parts.propellers().isEmpty();
+        int full = astern ? (height - 8) / 2 : height - 8;
+        int zero = y + 4 + full;
+        int lever = zero - Math.round(full * ship.throttle());
+        graphics.fill(x + 4, Math.min(zero, lever), x + 8, Math.max(zero, lever), THROTTLE);
+        if (astern) {
+            graphics.fill(x + 3, zero, x + 9, zero + 1, LABEL);
+        }
         for (int i = 0; i < lines.size(); i++) {
             Line line = lines.get(i);
             int at = y + 4 + i * LINE;
@@ -74,19 +84,48 @@ final class FlightPanel {
         lines.add(new Line("speed", number("%.1f m/s", velocity.length()), VALUE));
         double climb = Math.abs(velocity.y) < 0.05 ? 0 : velocity.y;
         lines.add(new Line("climb", number(climb == 0 ? "%.1f m/s" : "%+.1f m/s", climb), climb < -10 ? BAD : VALUE));
-        double height = height(ship, level);
-        lines.add(new Line("height", Double.isNaN(height) ? "-" : number("%.0f m", height), VALUE));
-        double weight = ship.mass() * ship.gravity();
-        if (weight > 0) {
+        ShipPayloads.Gauges water = ship.gauges();
+        boolean afloat = water != null && water.displaced() > 0 && !Float.isNaN(water.surface());
+        if (afloat) {
+            PoseTrack.Pose pose = ship.track.at(1);
+            if (water.displaced() < UNDER * water.capacity()) {
+                lines.add(new Line("draught", number("%.1f m", water.surface() - ship.worldBox(pose)[1]), VALUE));
+            } else {
+                lines.add(new Line("depth", number("%.1f m", water.surface()
+                        - ship.frame().toWorld(ship.box().getCenter()).y), VALUE));
+            }
+        } else {
+            double height = height(ship, level);
+            lines.add(new Line("height", Double.isNaN(height) ? "-" : number("%.0f m", height), VALUE));
+        }
+        double mass = ship.mass() + (water == null ? 0 : water.ballast() + 1000 * water.aboard());
+        double weight = mass * ship.gravity();
+        if (weight > 0 && (!parts.thrusters().isEmpty() || parts.propellers().isEmpty())) {
             // What all of it that pushes down could do at full throttle, against what has to be lifted.
             double lift = parts.thrusters().stream().filter(t -> t.nozzle().getStepY() < 0).count()
                     * ShipParts.THRUST / weight;
             lines.add(new Line("lift", number("%.2f", lift), lift > 1 ? GOOD : BAD));
         }
-        lines.add(new Line("mass", number("%.1f t", ship.mass() / 1000), VALUE));
-        lines.add(parts.wheels() == 0 ? new Line("assist", "hud.worldengine.no_wheels", BAD)
-                : new Line("assist", ship.assist() ? "hud.worldengine.on" : "hud.worldengine.off",
-                        ship.assist() ? GOOD : BAD));
+        lines.add(new Line("mass", number("%.1f t", mass / 1000), VALUE));
+        if (water != null && water.aboard() >= 0.05) {
+            lines.add(new Line("aboard", number("%.1f t", water.aboard()), BAD));
+        }
+        if (parts.tanks() > 0) {
+            lines.add(parts.pumps() == 0 ? new Line("tanks", "hud.worldengine.no_pumps", BAD) : new Line("tanks",
+                    number("%.0f %%", water == null ? 0 : 100 * water.ballast() / (parts.tanks() * ShipParts.TANK)),
+                    VALUE));
+            if (water != null && water.capacity() > 0) {
+                // What lifts it when it is wholly under water: it goes down once this is below nothing.
+                lines.add(new Line("buoyancy", number("%+.1f t", water.capacity() - mass / 1000), VALUE));
+            }
+        }
+        // Assist works the wheels, and the tanks of a ship that dives; a boat needs neither.
+        if (parts.wheels() > 0 || parts.tanks() > 0) {
+            lines.add(new Line("assist", ship.assist() ? "hud.worldengine.on" : "hud.worldengine.off",
+                    ship.assist() ? GOOD : BAD));
+        } else if (parts.propellers().isEmpty()) {
+            lines.add(new Line("assist", "hud.worldengine.no_wheels", BAD));
+        }
         return lines;
     }
 

@@ -40,6 +40,8 @@ public final class PilotSeat {
     private static KeyMapping rollRight;
     private static KeyMapping cut;
     private static KeyMapping assist;
+    private static KeyMapping rise;
+    private static KeyMapping dive;
 
     /** The seat the player sits in, once its ship is known here, or null. */
     private static SeatEntity seat;
@@ -68,6 +70,9 @@ public final class PilotSeat {
         rollRight = key("roll_right", InputConstants.KEY_C, category);
         cut = key("cut_throttle", InputConstants.KEY_X, category);
         assist = key("assist", InputConstants.KEY_R, category);
+        // One above the other on most keyboards.
+        rise = key("rise", InputConstants.KEY_H, category);
+        dive = key("dive", InputConstants.KEY_N, category);
         ClientTickEvents.END_CLIENT_TICK.register(PilotSeat::sendKeys);
     }
 
@@ -116,6 +121,7 @@ public final class PilotSeat {
         int held = bit(input.forward(), PilotKeys.LEAN_FORWARD) | bit(input.backward(), PilotKeys.LEAN_BACK)
                 | bit(input.left(), PilotKeys.TURN_LEFT) | bit(input.right(), PilotKeys.TURN_RIGHT)
                 | bit(rollLeft.isDown(), PilotKeys.ROLL_LEFT) | bit(rollRight.isDown(), PilotKeys.ROLL_RIGHT)
+                | bit(rise.isDown(), PilotKeys.RISE) | bit(dive.isDown(), PilotKeys.DIVE)
                 | bit(input.jump(), PilotKeys.MORE_THROTTLE) | bit(input.sprint(), PilotKeys.LESS_THROTTLE);
         if ((held != sent || pressed != 0) && ClientPlayNetworking.canSend(ShipPayloads.Pilot.TYPE)) {
             ClientPlayNetworking.send(new ShipPayloads.Pilot(held | pressed));
@@ -144,18 +150,21 @@ public final class PilotSeat {
                 pitch = 0;
                 heading = twist(ship.track.at(1));
                 headingAt = System.nanoTime();
-                hint(Minecraft.getInstance());
+                hint(Minecraft.getInstance(), ship);
             }
         }
         look(player);
     }
 
     /** Tells the keys that no setting says fly a ship, instead of vanilla's only how to get up. */
-    private static void hint(Minecraft minecraft) {
-        minecraft.gui.hud.setOverlayMessage(Component.translatable("hud.worldengine.hint",
-                minecraft.options.keyJump.getTranslatedKeyMessage(),
-                minecraft.options.keySprint.getTranslatedKeyMessage(),
-                minecraft.options.keyShift.getTranslatedKeyMessage()), false);
+    private static void hint(Minecraft minecraft, ClientShip ship) {
+        Component more = minecraft.options.keyJump.getTranslatedKeyMessage();
+        Component less = minecraft.options.keySprint.getTranslatedKeyMessage();
+        Component up = minecraft.options.keyShift.getTranslatedKeyMessage();
+        minecraft.gui.hud.setOverlayMessage(ship.parts.tanks() == 0
+                ? Component.translatable("hud.worldengine.hint", more, less, up)
+                : Component.translatable("hud.worldengine.hint_tanks", more, less, rise.getTranslatedKeyMessage(),
+                        dive.getTranslatedKeyMessage(), up), false);
     }
 
     /** The mouse moved ({@code MouseHandlerMixin}); true if that turned the pilot's head in their ship. */

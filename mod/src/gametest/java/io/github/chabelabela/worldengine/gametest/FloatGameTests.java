@@ -42,25 +42,38 @@ public class FloatGameTests {
     /** Half the pool's inner width, and its depth, in blocks. */
     private static final int HALF = 7;
     private static final int DEEP = 7;
+    /** The height each pool has for itself, if it isn't deeper. */
+    private static final int LAYER = 16;
     private static final BlockState WATER = Blocks.WATER.defaultBlockState();
     private static final BlockState PLANKS = Blocks.OAK_PLANKS.defaultBlockState();
 
     /** A glass pool full of still water, whose surface is in the blocks of height 0. */
-    private static final class Pool implements AutoCloseable {
+    static final class Pool implements AutoCloseable {
         final GameTestHelper helper;
         final ServerLevel level;
+        final int half;
+        final int deep;
         final BlockPos middle;
         final ShipHost host;
         final List<ShipSync.Viewer> viewers = new ArrayList<>();
 
         Pool(GameTestHelper helper) {
+            this(helper, HALF, DEEP);
+        }
+
+        /** With {@code half} its inner width, and {@code deep}. */
+        Pool(GameTestHelper helper, int half, int deep) {
             this.helper = helper;
+            this.half = half;
+            this.deep = deep;
             level = helper.getLevel();
-            middle = helper.absolutePos(new BlockPos(3, 0, 3)).atY(80 + 16 * LAYERS.getAndIncrement());
+            int layers = (deep + 8) / LAYER + 1;
+            middle = helper.absolutePos(new BlockPos(3, 0, 3)).atY(80 + deep - DEEP
+                    + LAYER * LAYERS.getAndAdd(layers));
             host = ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers);
-            for (BlockPos pos : BlockPos.betweenClosed(at(-HALF - 1, -DEEP, -HALF - 1), at(HALF + 1, 0, HALF + 1))) {
+            for (BlockPos pos : BlockPos.betweenClosed(at(-half - 1, -deep, -half - 1), at(half + 1, 0, half + 1))) {
                 BlockPos from = pos.subtract(middle);
-                boolean inside = Math.abs(from.getX()) <= HALF && Math.abs(from.getZ()) <= HALF && from.getY() > -DEEP;
+                boolean inside = Math.abs(from.getX()) <= half && Math.abs(from.getZ()) <= half && from.getY() > -deep;
                 level.setBlock(pos, inside ? WATER : Blocks.GLASS.defaultBlockState(), PLACE);
             }
         }
@@ -122,7 +135,7 @@ public class FloatGameTests {
                 host.remove(ship.id());
             }
             host.close();
-            for (BlockPos pos : BlockPos.betweenClosed(at(-HALF - 1, -DEEP, -HALF - 1), at(HALF + 1, 8, HALF + 1))) {
+            for (BlockPos pos : BlockPos.betweenClosed(at(-half - 1, -deep, -half - 1), at(half + 1, 8, half + 1))) {
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(), PLACE);
             }
         }
@@ -145,6 +158,61 @@ public class FloatGameTests {
             pool.near(ship.afloat().displaced(), 73 * 0.6, 0.5, "it displaces its weight");
         }
         helper.succeed();
+    }
+
+    /** The exit test of M2f, with {@code WaterPartsGameTests}' submarine: one boat, loaded and unloaded as it floats. */
+    @GameTest
+    public void aBoatCarriesItsLoadUntilItIsAllOnOneSide(GameTestHelper helper) {
+        try (Pool pool = new Pool(helper, 9, 12)) {
+            // 5 wide, 9 long and 4 high: 117 planks, 70.2 t, over 45 m².
+            for (BlockPos pos : BlockPos.betweenClosed(pool.at(-2, -2, -4), pool.at(2, 1, 4))) {
+                BlockPos from = pos.subtract(pool.middle);
+                boolean wall = Math.abs(from.getX()) == 2 || Math.abs(from.getZ()) == 4 || from.getY() == -2;
+                pool.level.setBlock(pos, wall ? PLANKS : Blocks.AIR.defaultBlockState(), PLACE);
+            }
+            ShipRecord ship = pool.assemble(pool.at(0, -2, 0));
+            pool.tick(1000);
+            pool.near(up(ship), 1, 1.0E-4, "it floats level");
+            pool.near(ship.motion().y(), pool.surface() - 70.2 / 45, 0.02, "as deep as it weighs");
+
+            // 21 blocks of stone, 52.5 t, all over its floor.
+            BlockPos hold = ship.anchor();
+            for (int i = 0; i < 21; i++) {
+                stone(pool, hold.offset(i / 7 - 1, 1, i % 7 - 3), true);
+            }
+            pool.tick(1000);
+            pool.near(up(ship), 1, 1.0E-4, "loaded, it is still level");
+            pool.near(ship.motion().y(), pool.surface() - 122.7 / 45, 0.02, "and deeper for its load");
+            helper.assertTrue(ship.holds().isDry(), "and dry");
+            for (int i = 0; i < 21; i++) {
+                stone(pool, hold.offset(i / 7 - 1, 1, i % 7 - 3), false);
+            }
+
+            // Four of them on one side make it lean.
+            for (int i = 0; i < 4; i++) {
+                stone(pool, hold.offset(-1, 1, i - 2), true);
+            }
+            pool.tick(1000);
+            double lean = Math.toDegrees(Math.acos(up(ship)));
+            helper.assertTrue(lean > 8 && lean < 25 && ship.holds().isDry(), "it leans, and is dry: " + lean);
+            // And all of them there turn it over.
+            for (int i = 0; i < 21; i++) {
+                stone(pool, hold.offset(-1, 1 + i / 7, i % 7 - 3), true);
+            }
+            pool.tick(1000);
+            helper.assertTrue(up(ship) < 0 && ship.afloat().aboard() > 10, "it turned over: " + up(ship) + ", "
+                    + ship.afloat());
+        }
+        helper.succeed();
+    }
+
+    private static void stone(Pool pool, BlockPos pos, boolean there) {
+        pool.level.setBlock(pos, (there ? Blocks.STONE_BRICKS : Blocks.AIR).defaultBlockState(), PLACE);
+    }
+
+    /** How much of {@code ship}'s up is up in the world. */
+    private static double up(ShipRecord ship) {
+        return ship.frame().turnToWorld(new Vec3(0, 1, 0)).y;
     }
 
     @GameTest

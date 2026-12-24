@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
@@ -32,13 +33,15 @@ public final class ShipRecord implements RideShip {
             Codec.INT.listOf(3, 3).fieldOf("max").forGetter(s -> List.of(s.max[0], s.max[1], s.max[2])),
             Codec.INT.fieldOf("blocks").forGetter(ShipRecord::blockCount),
             Codec.DOUBLE.listOf(13, 13).fieldOf("motion").forGetter(s -> motionList(s.motion)),
-            Codec.floatRange(0, 1).optionalFieldOf("throttle", 0F).forGetter(ShipRecord::throttle),
+            Codec.floatRange(-1, 1).optionalFieldOf("throttle", 0F).forGetter(ShipRecord::throttle),
             Codec.BOOL.optionalFieldOf("assist", true).forGetter(ShipRecord::assist),
-            Codec.DOUBLE.listOf().optionalFieldOf("water", List.of()).forGetter(s -> Doubles.asList(s.water())))
-            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water) -> {
+            Codec.DOUBLE.listOf().optionalFieldOf("water", List.of()).forGetter(s -> Doubles.asList(s.water())),
+            Codec.doubleRange(0, Double.MAX_VALUE).optionalFieldOf("ballast", 0.0).forGetter(ShipRecord::ballast))
+            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water, ballast) -> {
                 ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
                         new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
                 ship.setControls(throttle, assist);
+                ship.setBallast(ballast);
                 ship.water = water.size() % 4 == 0 ? Doubles.toArray(water) : new double[0];
                 return ship;
             }));
@@ -57,6 +60,8 @@ public final class ShipRecord implements RideShip {
     private final ShipParts parts = new ShipParts();
     private float throttle;
     private boolean assist = true;
+    private Helm helm = Helm.MIDSHIPS;
+    private double ballast;
     private double gravity;
     private Afloat afloat = Afloat.NOT;
     private ShipHolds holds = ShipHolds.NONE;
@@ -206,7 +211,7 @@ public final class ShipRecord implements RideShip {
         return parts;
     }
 
-    /** How far open the pilot left the throttle, 0 to 1. */
+    /** How far open the pilot left the throttle, 0 to 1; below 0, its propellers drive it astern. */
     public float throttle() {
         return throttle;
     }
@@ -219,6 +224,24 @@ public final class ShipRecord implements RideShip {
     public void setControls(float throttle, boolean assist) {
         this.throttle = throttle;
         this.assist = assist;
+    }
+
+    /** How its rudders are set. */
+    public Helm helm() {
+        return helm;
+    }
+
+    public void setHelm(Helm helm) {
+        this.helm = helm;
+    }
+
+    /** The water in all its ballast tanks together, in kg. */
+    public double ballast() {
+        return ballast;
+    }
+
+    public void setBallast(double ballast) {
+        this.ballast = ballast;
     }
 
     /** The ship's mass properties, or null until the physics thread has added it. */

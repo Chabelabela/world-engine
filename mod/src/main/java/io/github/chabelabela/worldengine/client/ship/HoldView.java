@@ -31,9 +31,11 @@ import org.joml.Matrix4f;
  * it is, over the part of the sea's surface that is inside a hull. What is behind it has been drawn by then.
  */
 public final class HoldView {
-    /** The patch is this far on the camera's side of the sea's surface, and reaches this far into the hull's walls. */
+    /** The patch is up to this far on the camera's side of the sea's surface, and reaches this far into the hull's walls. */
     private static final double NEARER = 0.02;
     private static final double WIDER = 0.01;
+    /** Vanilla draws the surface of water this much lower than it is. */
+    private static final double LOWER = 0.001;
     /**
      * From a dry hull under water, one sees clearly as far as half the ship is long, but no farther than this, and then
      * into the sea this part of what a diver does.
@@ -171,8 +173,12 @@ public final class HoldView {
             if (Double.isNaN(sea[i])) {
                 continue;
             }
-            boolean above = camera.dot(up) > sea[i] - shipY;
-            WaterSurface surface = new WaterSurface(up.x, up.y, up.z, sea[i] - shipY + (above ? NEARER : -NEARER));
+            double drawn = sea[i] - LOWER - shipY;
+            double height = camera.dot(up) - drawn;
+            boolean above = height > 0;
+            // The camera's near plane cuts the patch off before the sea: right above the sea, that would be seen.
+            double nearer = Mth.clamp(height * Math.min(0.01, 0.05 * Math.abs(height)), -NEARER, NEARER);
+            WaterSurface surface = new WaterSurface(up.x, up.y, up.z, drawn + nearer);
             int count = surface.cut(holds.box(i, surface.u) - WIDER, holds.box(i, surface.u + 3) + WIDER,
                     holds.box(i, surface.v) - WIDER, holds.box(i, surface.v + 3) + WIDER,
                     holds.box(i, surface.axis) - WIDER, holds.box(i, surface.axis + 3) + WIDER, above);

@@ -7,5 +7,14 @@
         "attenuation_distance": 96
       }
     ]
+  },
+  "propeller": {
+    "subtitle": "subtitles.worldengine.propeller",
+    "sounds": [
+      {
+        "name": "worldengine:propeller",
+        "attenuation_distance": 32
+      }
+    ]
   }
 }

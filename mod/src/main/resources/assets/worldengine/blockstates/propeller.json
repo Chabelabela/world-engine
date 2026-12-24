@@ -1,0 +1,122 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "facing": "north",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base"
+      }
+    },
+    {
+      "when": {
+        "facing": "south",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "facing": "west",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "east",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "facing": "up",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "down",
+        "shown": "whole|fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_base",
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "facing": "north",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades"
+      }
+    },
+    {
+      "when": {
+        "facing": "south",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "facing": "west",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "east",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "facing": "up",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades",
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "down",
+        "shown": "whole|moving"
+      },
+      "apply": {
+        "model": "worldengine:block/propeller_blades",
+        "x": 90
+      }
+    }
+  ]
+}

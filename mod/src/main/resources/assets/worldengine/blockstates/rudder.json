@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "axis=y": {
+      "model": "worldengine:block/rudder"
+    },
+    "axis=z": {
+      "model": "worldengine:block/rudder",
+      "x": 90
+    },
+    "axis=x": {
+      "model": "worldengine:block/rudder",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

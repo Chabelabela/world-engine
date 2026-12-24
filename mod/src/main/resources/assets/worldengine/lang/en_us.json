@@ -25,5 +25,20 @@
   "hud.worldengine.off": "Off",
   "hud.worldengine.no_wheels": "No wheels",
   "subtitles.worldengine.thruster": "Thruster roars",
-  "hud.worldengine.hint": "%1$s: more throttle, %2$s: less, %3$s: get up"
+  "hud.worldengine.hint": "%1$s: more throttle, %2$s: less, %3$s: get up",
+  "block.worldengine.hull_plating": "Hull Plating",
+  "block.worldengine.propeller": "Propeller",
+  "block.worldengine.rudder": "Rudder",
+  "block.worldengine.ballast_tank": "Ballast Tank",
+  "block.worldengine.pump": "Pump",
+  "key.worldengine.rise": "Empty Ballast Tanks (Rise)",
+  "key.worldengine.dive": "Fill Ballast Tanks (Dive)",
+  "hud.worldengine.draught": "Draught",
+  "hud.worldengine.depth": "Depth",
+  "hud.worldengine.tanks": "Tanks",
+  "hud.worldengine.buoyancy": "Buoyancy",
+  "hud.worldengine.aboard": "Water aboard",
+  "hud.worldengine.no_pumps": "No pumps",
+  "hud.worldengine.hint_tanks": "%1$s: more throttle, %2$s: less, %3$s: rise, %4$s: dive, %5$s: get up",
+  "subtitles.worldengine.propeller": "Propeller churns"
 }

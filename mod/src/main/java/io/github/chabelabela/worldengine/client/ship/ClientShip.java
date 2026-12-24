@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.client.ship;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
@@ -16,6 +17,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -85,7 +87,13 @@ final class ClientShip implements RideShip, AutoCloseable {
     private double[] levels;
     private double[] sea;
     private Vec3 velocity = Vec3.ZERO;
-    private ThrusterSound sound;
+    private final Map<PartSound.Kind, PartSound> sounds = new EnumMap<>(PartSound.Kind.class);
+    private ShipPayloads.Gauges gauges;
+    /** How its rudders were set a tick ago, and how far its propellers have turned with the throttle by then. */
+    private Helm helmBefore = Helm.MIDSHIPS;
+    private Helm helm = Helm.MIDSHIPS;
+    private double turnedBefore;
+    private double turned;
     private boolean closed;
     private ShipFrame frame;
     private ShipFrame before;
@@ -133,6 +141,10 @@ final class ClientShip implements RideShip, AutoCloseable {
             before = frame;
         }
         flow();
+        helmBefore = helm;
+        helm = controls == null ? Helm.MIDSHIPS : controls.helm();
+        turnedBefore = turned % (2 * Math.PI);
+        turned = turnedBefore + MovingParts.SPIN * throttle();
         if (box != null) {
             Vec3 middle = box.getCenter();
             Vec3 speed = frame.toWorld(middle).subtract(before.toWorld(middle)).scale(20);
@@ -154,7 +166,34 @@ final class ClientShip implements RideShip, AutoCloseable {
         this.controls = controls;
     }
 
-    /** How far open its throttle is, 0 to 1. */
+    void setGauges(ShipPayloads.Gauges gauges) {
+        this.gauges = gauges;
+    }
+
+    /** How it lies in the water, or null if this client's player doesn't sit in it and was never told. */
+    ShipPayloads.Gauges gauges() {
+        return gauges;
+    }
+
+    Helm helm() {
+        return helm;
+    }
+
+    Helm helmBefore() {
+        return helmBefore;
+    }
+
+    /** How far {@code propeller} has turned, in radians. */
+    double turned(ShipParts.Propeller propeller, float partialTick) {
+        float throttle = throttle();
+        double power = propeller.power(throttle);
+        if (power != throttle) { // it has a signal that is stronger
+            return MovingParts.SPIN * power * ((System.nanoTime() / 50_000_000.0) % 100_000);
+        }
+        return turnedBefore + (turned - turnedBefore) * partialTick;
+    }
+
+    /** How far open its throttle is, 0 to 1; below 0, its propellers drive it astern. */
     float throttle() {
         return controls == null ? 0 : controls.throttle();
     }
@@ -179,11 +218,15 @@ final class ClientShip implements RideShip, AutoCloseable {
         return velocity;
     }
 
-    /** Starts the roar of its thrusters once one burns. */
-    void roar(SoundManager sounds) {
-        if (ThrusterSound.power(this) > 0 && (sound == null || !sounds.isActive(sound))) {
-            sound = new ThrusterSound(this);
-            sounds.play(sound);
+    /** Starts the roar of its thrusters once one burns, and the churn of its propellers once one turns. */
+    void roar(SoundManager manager) {
+        for (PartSound.Kind kind : PartSound.Kind.values()) {
+            PartSound sound = sounds.get(kind);
+            if ((sound == null || !manager.isActive(sound)) && PartSound.runs(this, kind)) {
+                sound = new PartSound(this, kind);
+                sounds.put(kind, sound);
+                manager.play(sound);
+            }
         }
     }
 

@@ -3,6 +3,11 @@
     "worldengine:ship_core",
     "worldengine:thruster",
     "worldengine:reaction_wheel",
-    "worldengine:control_seat"
+    "worldengine:control_seat",
+    "worldengine:hull_plating",
+    "worldengine:propeller",
+    "worldengine:rudder",
+    "worldengine:ballast_tank",
+    "worldengine:pump"
   ]
 }

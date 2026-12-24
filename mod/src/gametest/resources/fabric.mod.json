@@ -16,6 +16,7 @@
       "io.github.chabelabela.worldengine.gametest.BuildGameTests",
       "io.github.chabelabela.worldengine.gametest.FlightGameTests",
       "io.github.chabelabela.worldengine.gametest.FloatGameTests",
+      "io.github.chabelabela.worldengine.gametest.WaterPartsGameTests",
       "io.github.chabelabela.worldengine.gametest.ShipSeamGameTests"
     ],
     "fabric-client-gametest": [
@@ -25,6 +26,7 @@
       "io.github.chabelabela.worldengine.gametest.client.BuildClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.FlightClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.FloatClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.SailClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.SeamClientGameTest"
     ]
   },
