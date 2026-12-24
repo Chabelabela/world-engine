@@ -310,6 +310,7 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - [M3b orbit on the server](superpowers/plans/2026-12-24-m3b-orbit-on-the-server.md): a design record. Done.
 - [M3c the crew in orbit](superpowers/plans/2026-12-24-m3c-crew-in-orbit.md): a design record. Done.
 - [M3d the map](superpowers/plans/2026-12-24-m3d-map-and-orbit-hud.md): a design record. Done.
+- [M3e the exit test](superpowers/plans/2026-12-24-m3e-exit-test.md): a design record, with two players on a real server, what it all costs, how to fly a rocket into orbit, and the known limits of M3. Done.
 
 - `we-sim`: a server-authoritative universe clock with time warp (on rails only); the celestial system; ships switching between *integrated* and *on rails*; sphere-of-influence transitions. **Done in M3a and M3b.**
 - Ship-frame gameplay for the crew: zero-g movement and the artificial-gravity block. **Done in M3c**, with the view outside: a black sky, and the sun, the planet and the moon where they are.
@@ -318,7 +319,7 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - Persistence: the simulation state is versioned and saved with the world. Ships survive reloads in orbit. **Done in M3b.**
 - Energy conservation: ~~coasting ships use a symplectic integrator, and a test bounds energy drift over 100 simulated orbits~~. **Better than that since M3a:** coasting ships move on the exact conic, so there is nothing to drift. A test flies 100 orbits and finds the ship within 1 mm of where it should be.
 
-**Exit:** a crude rocket flown by hand reaches a stable orbit that survives save/reload and time warp. The apoapsis and periapsis readouts match `we-orbit` within 0.1%.
+**Exit:** a crude rocket flown by hand reaches a stable orbit that survives save/reload and time warp. The apoapsis and periapsis readouts match `we-orbit` within 0.1%. **Met on 2026-12-24** by a real client's test that flies the whole way in CI ([record](superpowers/plans/2026-12-24-m3e-exit-test.md)).
 
 ### M4 — Planetary rendering · *"see the curve"*
 **Goal:** Seamless visuals from standing on the ground to seeing the whole planet from orbit.
@@ -480,4 +481,5 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 14. ~~Plan and execute M2e: flight and the exit test.~~ Done (2026-12-23): [design record](superpowers/plans/2026-12-23-m2e-flight.md). All of M2's exit test but floating passes. How it feels on a real graphics card is still to be checked.
 15. ~~Plan and execute M2f: floating, boats and submarines.~~ Done (2026-12-24): [design record](superpowers/plans/2026-12-23-m2f-floating.md). All of M2's exit test passes, on a dedicated server too. How it feels on a real graphics card is still to be checked. **M2's code is complete.**
 16. ~~Plan M3 (planetary system), and decide whether ships stay capped at 400 m/s.~~ Done on 2026-12-24: the [M3 overview](superpowers/plans/2026-12-24-m3-overview.md). They may go 2,000 m/s, and nothing in orbit is capped.
-17. Carry out M3, phase by phase (M3a to M3e). M3a to M3d are done.
+17. ~~Carry out M3, phase by phase (M3a to M3e).~~ Done (2026-12-24): its exit test passes, and two players flew into orbit and back on a dedicated server ([record](superpowers/plans/2026-12-24-m3e-exit-test.md)). How it looks and feels on a real graphics card is still to be checked. **M3's code is complete.**
+18. Plan M4 (planetary rendering).
