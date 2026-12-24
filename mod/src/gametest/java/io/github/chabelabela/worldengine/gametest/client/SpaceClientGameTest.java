@@ -20,6 +20,7 @@ import java.util.List;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
@@ -100,6 +101,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
                     != null);
             if (berthed && !over) {
                 context.takeScreenshot("worldengine-space-3-just-over");
+                now = ways(); // ticks go by until the picture is there: more of them on a slower machine
             }
             over = berthed;
             last = now;
@@ -233,6 +235,8 @@ public class SpaceClientGameTest extends AboardClientGameTest {
                 home = globe.body() == HOME ? way : home;
                 moon = globe.body() == MOON ? way : moon;
             }
+            // As the next frame sets it: the last one may have been drawn before the ship jumped.
+            minecraft.gameRenderer.mainCamera().update(DeltaTracker.ONE);
             Vector3f up = minecraft.gameRenderer.mainCamera().rotation().transform(new Vector3f(0, 1, 0));
             return new Ways(view.share(), frame(minecraft).turnToShip(new Vec3(sun)), home, moon,
                     frame(minecraft).turnToShip(new Vec3(up)));
