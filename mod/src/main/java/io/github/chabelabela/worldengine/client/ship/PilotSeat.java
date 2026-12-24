@@ -5,8 +5,8 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -210,9 +210,9 @@ public final class PilotSeat {
         return (float) (-Math.asin(Mth.clamp(way.y, -1, 1)) / DEGREES);
     }
 
-    /** The pilot's ship crosses a seam: the camera outside it turns with everything else. */
-    static void jump(SeamJump jump) {
-        heading -= Math.PI / 2 * jump.turns();
+    /** The pilot's ship jumps: the camera outside it turns with everything else. */
+    static void jump(ShipJump jump) {
+        heading = -Math.toRadians(jump.turn(new ShipJump.Look((float) -Math.toDegrees(heading), 0)).yaw());
     }
 
     // ------------------------------------------------------------------------------------------------ the camera

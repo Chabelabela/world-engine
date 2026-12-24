@@ -221,12 +221,19 @@ impl Sim {
         Ok(())
     }
 
-    /// As [`World::set_ship_motion`], for ships in the surface frame.
-    pub fn set_ship_motion(&mut self, id: u32, motion: &ShipMotion) -> Result<(), OrbitError> {
-        if self.orbiters.contains_key(&id) {
-            return Err(OrbitError::WrongFrame(id));
+    /// As [`World::set_ship_motion`]: puts ship `id` somewhere in the surface frame. One in orbit leaves it for there.
+    pub fn set_ship_motion(&mut self, id: u32, motion: &ShipMotion) -> Result<(), PhysicsError> {
+        self.world.set_ship_motion(id, motion)?;
+        if self.orbiters.remove(&id).is_some() {
+            self.world.set_ship_stopped(id, false)?;
+            if self.over_planets.contains(&id) {
+                self.fall(id)?;
+            } else {
+                self.world
+                    .set_ship_fall(id, we_physics::STANDARD_GRAVITY, [0.0; 3])?;
+            }
         }
-        Ok(self.world.set_ship_motion(id, motion)?)
+        Ok(())
     }
 
     // ------------------------------------------------------------------------------------------------ the handoff
@@ -498,7 +505,7 @@ impl Sim {
 
     // ------------------------------------------------------------------------------------------------ time
 
-    /// Sets how ship `id` falls from where it is and how it moves.
+    /// Sets how ship `id` falls from where it is and how it moves: not at all where there is no planet.
     fn fall(&mut self, id: u32) -> Result<(), PhysicsError> {
         let Some(state) = self.world.ship(id) else {
             return Err(PhysicsError::UnknownShip(id));
@@ -509,9 +516,10 @@ impl Sim {
         let center = vec(self.world.ship_center(id).expect("it is there"));
         if let Some((planet, p)) = self.reference.planet_at(center) {
             let (gravity, pull) = planet.fall(p, vec(state.motion.linvel), self.clock);
-            self.world.set_ship_fall(id, gravity, pull.to_array())?;
+            self.world.set_ship_fall(id, gravity, pull.to_array())
+        } else {
+            self.world.set_ship_fall(id, 0.0, [0.0; 3])
         }
-        Ok(())
     }
 
     /// Advances `steps` steps of [`STEP_SECONDS`]. With `warp` above 1, both clocks and the ships in orbit go on that

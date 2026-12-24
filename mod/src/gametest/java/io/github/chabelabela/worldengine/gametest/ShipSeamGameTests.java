@@ -38,7 +38,7 @@ public class ShipSeamGameTests {
     private static final double Y = 200;
 
     /** Keeps the chunks within three of some places loaded, as a ship's own tickets do in time. */
-    private record Ground(ServerLevel level, List<ChunkPos> chunks) implements AutoCloseable {
+    record Ground(ServerLevel level, List<ChunkPos> chunks) implements AutoCloseable {
         static Ground at(ServerLevel level, double... places) {
             List<ChunkPos> chunks = new ArrayList<>();
             for (int i = 0; i < places.length; i += 2) {
@@ -189,11 +189,11 @@ public class ShipSeamGameTests {
                 look(player, 30);
                 helper.assertTrue(Math.abs(Mth.wrapDegrees(player.getYRot() - 300)) < 1e-3,
                         "30 degrees there are 300 here: " + player.getYRot());
-                HostRiders.followed(player, new ShipPayloads.Jumped(3));
+                HostRiders.followed(player);
                 look(player, 300);
                 helper.assertTrue(Math.abs(Mth.wrapDegrees(player.getYRot() - 300)) < 1e-3,
                         "once it has followed, its looks are right: " + player.getYRot());
-                HostRiders.followed(player, new ShipPayloads.Jumped(3));
+                HostRiders.followed(player);
                 look(player, 10);
                 helper.assertTrue(Math.abs(Mth.wrapDegrees(player.getYRot() - 10)) < 1e-3,
                         "whatever else it says: " + player.getYRot());

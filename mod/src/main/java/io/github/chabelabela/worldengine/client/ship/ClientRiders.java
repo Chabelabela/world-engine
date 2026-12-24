@@ -5,7 +5,7 @@ import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -17,6 +17,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
@@ -91,8 +92,8 @@ public final class ClientRiders {
         });
     }
 
-    /** Everyone aboard {@code ship} crosses a seam with it. */
-    static void jump(RideShip ship, SeamJump jump, ClientLevel level) {
+    /** Everyone aboard {@code ship} jumps with it, and so does what they did a tick {@code before}. */
+    static void jump(RideShip ship, ShipJump jump, ShipJump before, ClientLevel level) {
         List<Entity> along = new ArrayList<>();
         for (Entity entity : level.entitiesForRendering()) {
             if (!entity.isPassenger() && Riding.ship(entity) == ship.id()) {
@@ -100,12 +101,16 @@ public final class ClientRiders {
             }
         }
         for (Entity entity : along) {
-            ShipRides.jump(entity, jump);
+            ShipRides.jump(entity, jump, before);
         }
         LocalPlayer player = Minecraft.getInstance().player;
         if (player != null && along.contains(player.getRootVehicle())) {
-            player.yBob = jump.turn(player.yBob);
-            player.yBobO = jump.turn(player.yBobO);
+            ShipJump.Look hands = jump.turn(new ShipJump.Look(player.yBob, player.xBob));
+            ShipJump.Look handsBefore = before.turn(new ShipJump.Look(player.yBobO, player.xBobO));
+            player.yBob = player.getYRot() + Mth.wrapDegrees(hands.yaw() - player.getYRot());
+            player.xBob = hands.pitch();
+            player.yBobO = player.yBob + Mth.wrapDegrees(handsBefore.yaw() - player.yBob);
+            player.xBobO = handsBefore.pitch();
             PilotSeat.jump(jump);
             SeamView.crossed();
         }

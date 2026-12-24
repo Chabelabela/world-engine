@@ -107,6 +107,28 @@ fn up_and_down_again_nothing_changes() {
 }
 
 #[test]
+fn a_ship_in_orbit_can_be_put_on_the_ground() {
+    let start = ShipMotion {
+        linvel: [40.0, 0.0, 0.0],
+        ..ShipMotion::at([2_000.0, 600.0, 1_000.0])
+    };
+    let mut there = sim(start);
+    let (mut back, _) = in_orbit(2_000.0);
+    // Even while time is warped, when bodies stand still.
+    back.advance(3, 50.0).unwrap();
+    back.set_ship_motion(ID, &start).unwrap();
+    assert!(!back.is_orbiting(ID));
+    back.set_clock(there.clock()).unwrap();
+    for _ in 0..40 {
+        there.advance(3, 1.0).unwrap();
+        back.advance(3, 1.0).unwrap();
+    }
+    let (a, b) = (motion(&there), motion(&back));
+    assert!(a.position[1] < 590.0, "it fell: {a:?}");
+    assert!(off(&a.position, &b.position) < 1e-3, "{a:?} {b:?}");
+}
+
+#[test]
 fn a_ship_flies_the_same_in_both_frames() {
     // At all speeds: thrown up at 1.4 km, or in orbit there.
     for linvel in [[60.0, 50.0, 30.0], [240.0, 20.0, -60.0], [-330.0, 0.0, 0.0]] {

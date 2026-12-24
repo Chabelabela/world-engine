@@ -1,6 +1,5 @@
 package io.github.chabelabela.worldengine.gametest.client;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
@@ -8,17 +7,11 @@ import io.github.chabelabela.worldengine.planet.PlanetLayout;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
-import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
-import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
-import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.pig.Pig;
@@ -31,11 +24,6 @@ import net.minecraft.world.phys.Vec3;
  * land around them is another.
  */
 public class SeamClientGameTest extends AboardClientGameTest {
-    /** What a player aboard has of the ship: where they are, where they look, and where the pig is. */
-    private record View(Vec3 world, Vec3 place, Vec3 look, Vec3 pig) {
-    }
-
-    private int pig;
     private int over;
 
     @Override
@@ -108,57 +96,33 @@ public class SeamClientGameTest extends AboardClientGameTest {
             context.waitTick();
             View now = view(name + " tick " + t);
             String when = name + ", tick " + t + (crossed < 0 ? "" : ", " + (t - crossed) + " after the seam");
-            if (now.world.distanceTo(last.world) > 1_000) {
+            if (now.world().distanceTo(last.world()) > 1_000) {
                 if (crossed >= 0) {
-                    throw new AssertionError(when + ": over a seam again, from " + last.world + " to " + now.world);
+                    throw new AssertionError(when + ": over a seam again, from " + last.world() + " to " + now.world());
                 }
                 crossed = t;
                 context.takeScreenshot("worldengine-seam-" + name + "-2-just-over");
-            } else if (now.world.distanceTo(last.world) > 30) {
-                throw new AssertionError(when + ": moved from " + last.world + " to " + now.world);
+            } else if (now.world().distanceTo(last.world()) > 30) {
+                throw new AssertionError(when + ": moved from " + last.world() + " to " + now.world());
             }
-            near(now.place, before.place, 0.02, when + ": the player's place");
-            near(now.look, before.look, 0.01, when + ": the player's look");
-            near(now.pig, before.pig, 0.02, when + ": the pig's place");
+            near(now.place(), before.place(), 0.02, when + ": the player's place");
+            near(now.look(), before.look(), 0.01, when + ": the player's look");
+            near(now.pig(), before.pig(), 0.02, when + ": the pig's place");
             Vec3 there = serverPlace();
-            near(there, before.place, 0.05, when + ": the player's place on the server");
+            near(there, before.place(), 0.05, when + ": the player's place on the server");
             last = now;
             if (t == 8) {
                 context.takeScreenshot("worldengine-seam-" + name + "-1-before");
             }
         }
         if (crossed < 0) {
-            throw new AssertionError(name + ": it didn't cross: " + last.world);
+            throw new AssertionError(name + ": it didn't cross: " + last.world());
         }
         int drawn = context.computeOnClient(minecraft -> minecraft.levelExtractor.countRenderedSections());
         if (drawn < 10) {
             throw new AssertionError(name + ": 20 ticks after the seam only " + drawn + " parts of the land are drawn");
         }
         context.takeScreenshot("worldengine-seam-" + name + "-3-beyond");
-    }
-
-    private View view(String when) {
-        View view = context.computeOnClient(minecraft -> {
-            LocalPlayer player = minecraft.player;
-            Entity other = minecraft.level.getEntity(pig);
-            if (Riding.ship(player) != id || other == null || Riding.ship(other) != id) {
-                return null;
-            }
-            ShipFrame frame = frame(minecraft);
-            Vec3 eye = player.getEyePosition();
-            return new View(player.position(), frame.toShip(player.position()),
-                    frame.toShip(eye.add(player.getLookAngle())).subtract(frame.toShip(eye)),
-                    frame.toShip(other.position()));
-        });
-        if (view == null) {
-            throw new AssertionError(when + ": the player or the pig isn't aboard: " + context.computeOnClient(
-                    minecraft -> Riding.ship(minecraft.player) + ", " + minecraft.level.getEntity(pig)));
-        }
-        return view;
-    }
-
-    private ShipFrame frame(Minecraft minecraft) {
-        return RideShips.get(minecraft.level, id).frame();
     }
 
     /** Holds the ship where it is, over the land, until it is thrown again. */
@@ -170,28 +134,5 @@ public class SeamClientGameTest extends AboardClientGameTest {
             ShipHost.of(s.overworld()).setMotion(id, new ShipMotion(m.x(), Math.max(m.y(), top + 25), m.z(), 0, m.qy(),
                     0, m.qw(), 0, 12, 0, 0, 0, 0));
         });
-    }
-
-    private void sitDown() {
-        server.runOnServer(s -> {
-            ShipFrame frame = ship(s).frame();
-            Entity player = player(s);
-            Vec3 at = frame.toWorld(new Vec3(1.5, 2, 1.4));
-            s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), String.format(Locale.ROOT,
-                    "tp %s %.3f %.3f %.3f", player.getScoreboardName(), at.x, at.y, at.z));
-        });
-        waitAboard();
-        for (int t = 0; t < 4; t++) {
-            context.runOnClient(minecraft -> {
-                Vec3 target = frame(minecraft).toWorld(new Vec3(1.5, 2.4, 2.5));
-                Vec3 way = target.subtract(minecraft.player.getEyePosition()).normalize();
-                minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
-                minecraft.player.setXRot((float) -Math.toDegrees(Math.asin(way.y)));
-            });
-            context.waitTick();
-        }
-        context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
-        context.waitFor(minecraft -> SeatEntity.of(minecraft.player) != null, TIMEOUT);
-        context.waitTicks(3);
     }
 }

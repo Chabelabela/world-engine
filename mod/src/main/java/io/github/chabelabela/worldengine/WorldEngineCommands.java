@@ -11,6 +11,7 @@ import io.github.chabelabela.worldengine.level.LocalSkies;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
 import io.github.chabelabela.worldengine.nativebridge.Body;
+import io.github.chabelabela.worldengine.nativebridge.Conic;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
@@ -24,9 +25,13 @@ import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
+import io.github.chabelabela.worldengine.ship.CircularOrbit;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.SpaceTime;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import java.util.Locale;
 import java.util.Set;
 import net.minecraft.commands.CommandSourceStack;
@@ -90,10 +95,27 @@ final class WorldEngineCommands {
                                                                         DoubleArgumentType.getDouble(context, "vy"),
                                                                         DoubleArgumentType.getDouble(context,
                                                                                 "vz"))))))))
+                        .then(Commands.literal("orbit")
+                                .then(Commands.argument("id", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("planet", StringArgumentType.word())
+                                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                        Planets.ALL.stream().map(PlanetSpec::name), builder))
+                                                .then(Commands.argument("altitude",
+                                                        DoubleArgumentType.doubleArg(ShipHost.ORBIT_FROM, 100_000))
+                                                        .executes(context -> shipOrbit(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "id"),
+                                                                StringArgumentType.getString(context, "planet"),
+                                                                DoubleArgumentType.getDouble(context,
+                                                                        "altitude")))))))
                         .then(Commands.literal("remove")
                                 .then(Commands.argument("id", IntegerArgumentType.integer(1))
                                         .executes(context -> shipRemove(context.getSource(),
-                                                IntegerArgumentType.getInteger(context, "id")))))));
+                                                IntegerArgumentType.getInteger(context, "id"))))))
+                .then(Commands.literal("warp")
+                        .executes(context -> warp(context.getSource(), 0))
+                        .then(Commands.argument("times", DoubleArgumentType.doubleArg(1, SpaceTime.MAX_WARP))
+                                .executes(context -> warp(context.getSource(),
+                                        DoubleArgumentType.getDouble(context, "times"))))));
     }
 
     /** The universe level's ship host, or null after telling the source why there is none. */
@@ -133,6 +155,11 @@ final class WorldEngineCommands {
             reply(source, "No ships");
         }
         for (ShipRecord ship : host.ships().all()) {
+            if (ship.orbit() != null) {
+                reply(source, String.format(Locale.ROOT, "Ship %d: %,d blocks in %s", ship.id(), ship.blockCount(),
+                        orbit(ship)));
+                continue;
+            }
             ShipMotion m = ship.motion();
             ShipState state = host.latest(ship.id());
             reply(source, String.format(Locale.ROOT, "Ship %d: %,d blocks at (%.1f, %.1f, %.1f), %.1f m/s%s",
@@ -153,7 +180,7 @@ final class WorldEngineCommands {
             source.sendFailure(Component.literal("No ship " + id));
             return 0;
         }
-        ShipMotion m = ship.motion();
+        ShipMotion m = ship.orbit() == null ? ship.motion() : ship.inOrbit();
         ShipMass mass = ship.mass();
         double angle = Math.toDegrees(2 * Math.acos(Math.min(1, Math.abs(m.qw()))));
         reply(source, String.format(Locale.ROOT, "Ship %d: %,d blocks in plot %d; %s", id, ship.blockCount(),
@@ -161,10 +188,79 @@ final class WorldEngineCommands {
                         : String.format(Locale.ROOT, "%,.0f kg, centre of mass (%.2f, %.2f, %.2f) in its frame",
                                 mass.mass(), mass.cx(), mass.cy(), mass.cz())));
         double spin = Math.sqrt(m.wx() * m.wx() + m.wy() * m.wy() + m.wz() * m.wz());
+        if (ship.orbit() != null) {
+            reply(source, String.format(Locale.ROOT, "In %s, spinning %.3f rad/s; gravity %.2f m/s²", orbit(ship),
+                    spin, ship.gravity()));
+            return id;
+        }
         reply(source, String.format(Locale.ROOT, "At (%.2f, %.2f, %.2f), turned %.1f°, moving (%.2f, %.2f, %.2f) m/s, "
                 + "spinning %.3f rad/s; gravity %.2f m/s²", m.x(), m.y(), m.z(), angle, m.vx(), m.vy(), m.vz(), spin,
                 ShipHost.gravityAt(m.x(), m.y(), m.z())));
         return id;
+    }
+
+    /** "orbit about home, 2,000 m up at 292.9 m/s, between 2,000 m and 2,010 m, once in 4:27" */
+    private static String orbit(ShipRecord ship) {
+        NativeOrbits orbits = WorldEngineMod.core().orbits();
+        Body body = orbits.body(ship.orbit().body());
+        ShipMotion m = ship.inOrbit();
+        SpaceState now = new SpaceState(m.x(), m.y(), m.z(), m.vx(), m.vy(), m.vz());
+        Conic path = orbits.conic(body.index(), now);
+        long seconds = Math.round(path.period());
+        return String.format(Locale.ROOT, "orbit about %s, %,.0f m up at %.1f m/s, %s", body.name(),
+                now.distance() - body.radius(), now.speed(), path.inverseAxis() <= 0
+                        ? String.format(Locale.ROOT, "from %,.0f m up on its way out", path.periapsis() - body.radius())
+                        : String.format(Locale.ROOT, "between %,.0f m and %,.0f m, once in %d:%02d",
+                                path.periapsis() - body.radius(), path.apoapsis() - body.radius(), seconds / 60,
+                                seconds % 60));
+    }
+
+    /** Puts ship {@code id} in a circular orbit. */
+    private static int shipOrbit(CommandSourceStack source, int id, String name, double altitude) {
+        ShipHost host = shipHost(source);
+        if (host == null) {
+            return 0;
+        }
+        int index = Planets.ALL.indexOf(Planets.byName(name));
+        ShipRecord ship = host.ships().get(id);
+        if (index < 0 || ship == null) {
+            source.sendFailure(Component.literal(index < 0 ? "Unknown planet " + name : "No ship " + id));
+            return 0;
+        }
+        Body body = WorldEngineMod.core().orbits().body(index);
+        if (body.radius() + altitude >= body.influence()) {
+            source.sendFailure(Component.literal(String.format(Locale.ROOT, "%s holds nothing farther than %,.0f m up",
+                    name, body.influence() - body.radius())));
+            return 0;
+        }
+        if (!host.putInOrbit(id, index, CircularOrbit.of(host, ship, index, altitude))) {
+            source.sendFailure(Component.literal("Ship " + id + " can't be put anywhere"));
+            return 0;
+        }
+        reply(source, "Ship " + id + " is now in " + orbit(ship));
+        return id;
+    }
+
+    /** What the source would like time warp to be, if {@code times} isn't 0; and what it is. */
+    private static int warp(CommandSourceStack source, double times) {
+        ShipHost host = shipHost(source);
+        if (host == null) {
+            return 0;
+        }
+        SpaceTime time = host.time();
+        if (times == 0) {
+            reply(source, String.format(Locale.ROOT, "Time in orbit goes %.1f times as fast", time.warp()));
+            return Math.max(1, (int) time.warp());
+        }
+        SeatEntity seat = source.getEntity() == null ? null : SeatEntity.of(source.getEntity());
+        if (seat != null && seat.ship() instanceof ShipRecord ship && ship.orbit() != null) {
+            time.wish(source.getEntity().getUUID(), times);
+        } else {
+            time.order(times);
+        }
+        reply(source, String.format(Locale.ROOT, "Time in orbit may now go %.1f times as fast: as the pilots there "
+                + "all agree, and while nothing is about to happen", times));
+        return Command.SINGLE_SUCCESS;
     }
 
     /** Gives ship {@code id} a velocity, where it is. */
@@ -174,7 +270,7 @@ final class WorldEngineCommands {
             return 0;
         }
         if (!host.setVelocity(id, vx, vy, vz)) {
-            source.sendFailure(Component.literal("No ship " + id));
+            source.sendFailure(Component.literal("No ship " + id + ", or it is in orbit"));
             return 0;
         }
         reply(source, String.format(Locale.ROOT, "Ship %d now moves at (%.1f, %.1f, %.1f) m/s", id, vx, vy, vz));
@@ -200,6 +296,12 @@ final class WorldEngineCommands {
         Vec3 position = source.getPosition();
         int x = Mth.floor(position.x());
         int z = Mth.floor(position.z());
+        ShipHost host = ShipHost.of(source.getLevel());
+        ShipRecord ship = host == null ? null : host.ships().inPlot(Shipyard.plotAt(x, z));
+        if (ship != null && ship.orbit() != null) {
+            reply(source, "Aboard ship " + ship.id() + ", in " + orbit(ship));
+            return Command.SINGLE_SUCCESS;
+        }
         PlanetHit hit = Planets.at(x, z);
         if (hit == null) {
             SeamBand band = WorldEngineMod.core() == null ? null : PlanetTerrain.bands().at(x, z);

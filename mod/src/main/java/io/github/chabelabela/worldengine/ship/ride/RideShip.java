@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
+import io.github.chabelabela.worldengine.ship.Shipyard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -20,6 +21,15 @@ public interface RideShip {
 
     /** Where the ship was the tick before. */
     ShipFrame before();
+
+    /**
+     * True while the ship is in orbit: it is then where its blocks are kept, and stays there, however it moves in space
+     * (ADR 0001).
+     */
+    default boolean berthed() {
+        ShipFrame frame = frame();
+        return frame != null && frame.origin().x >= Shipyard.ORIGIN_X;
+    }
 
     /** Where the ship is for whoever looks at it now: on a client, where it is drawn. */
     default ShipFrame aimFrame() {

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -51,7 +52,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public class RideGameTests {
     /** Each test's plots, apart from every other test's. */
-    private static final AtomicInteger PLOTS = new AtomicInteger(300_000);
+    static final AtomicInteger PLOTS = new AtomicInteger(300_000);
     /** Blocks above the test's area. */
     private static final int HIGH = 60;
 
@@ -72,10 +73,16 @@ public class RideGameTests {
 
         /** With {@code seams}, the ship crosses planets' seams; {@code threaded}, its physics has its own thread. */
         Deck(GameTestHelper helper, boolean seams, boolean threaded) {
+            this(helper, viewers -> seams ? ShipHost.forSeamTest(helper.getLevel(), PLOTS.getAndAdd(16),
+                    () -> viewers, (x, y, z) -> 0, threaded) : ShipHost.forTest(helper.getLevel(), PLOTS.getAndAdd(16),
+                    () -> viewers, (x, y, z) -> 0));
+        }
+
+        /** With a host of the test's own, made for those who will be sent the ship. */
+        Deck(GameTestHelper helper, Function<List<ShipSync.Viewer>, ShipHost> made) {
             this.helper = helper;
             this.level = helper.getLevel();
-            this.host = seams ? ShipHost.forSeamTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0,
-                    threaded) : ShipHost.forTest(level, PLOTS.getAndAdd(16), () -> viewers, (x, y, z) -> 0);
+            this.host = made.apply(viewers);
             BlockPos core = helper.absolutePos(new BlockPos(3, 0, 3)).above(HIGH);
             for (BlockPos pos : BlockPos.betweenClosed(core.offset(-3, -1, -3), core.offset(3, -1, 3))) {
                 level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);

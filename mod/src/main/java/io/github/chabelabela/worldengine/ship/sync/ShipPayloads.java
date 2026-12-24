@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship.sync;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -49,6 +50,7 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Controls.TYPE, Controls.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Gauges.TYPE, Gauges.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Jump.TYPE, Jump.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Handoff.TYPE, Handoff.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Holds.TYPE, Holds.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Levels.TYPE, Levels.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Jumped.TYPE, Jumped.CODEC);
@@ -482,13 +484,48 @@ public final class ShipPayloads {
     }
 
     /**
-     * Client to server: your {@link Jump} of {@code turns} quarter turns has been made here. Until then, the player's
-     * looks are as they were before it.
+     * Server to client: {@code ship}, with everyone aboard, goes to where {@code to} is at once: to its plot, as it is
+     * in orbit from now on, or from there to the ground. All its poses sent before are from before that.
      */
-    public record Jumped(int turns) implements CustomPacketPayload {
+    public record Handoff(int ship, ShipMotion to) implements CustomPacketPayload {
+        public static final Type<Handoff> TYPE = new Type<>(WorldEngineMod.id("ship_handoff"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Handoff> CODEC = CustomPacketPayload.codec(
+                Handoff::write, Handoff::read);
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeDouble(to.x());
+            buf.writeDouble(to.y());
+            buf.writeDouble(to.z());
+            buf.writeLong(PoseCodec.pack(to.qx(), to.qy(), to.qz(), to.qw()));
+            buf.writeFloat((float) to.vx());
+            buf.writeFloat((float) to.vy());
+            buf.writeFloat((float) to.vz());
+        }
+
+        private static Handoff read(RegistryFriendlyByteBuf buf) {
+            int ship = buf.readVarInt();
+            double x = buf.readDouble();
+            double y = buf.readDouble();
+            double z = buf.readDouble();
+            double[] q = PoseCodec.unpack(buf.readLong());
+            return new Handoff(ship, new ShipMotion(x, y, z, q[0], q[1], q[2], q[3], buf.readFloat(), buf.readFloat(),
+                    buf.readFloat(), 0, 0, 0));
+        }
+
+        @Override
+        public Type<Handoff> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Client to server: your next {@link Jump} or {@link Handoff} has been made here. Until then, the player's looks are
+     * as they were before it.
+     */
+    public record Jumped() implements CustomPacketPayload {
         public static final Type<Jumped> TYPE = new Type<>(WorldEngineMod.id("ship_jumped"));
-        public static final StreamCodec<RegistryFriendlyByteBuf, Jumped> CODEC = CustomPacketPayload.codec(
-                (payload, buf) -> buf.writeByte(payload.turns), buf -> new Jumped(buf.readByte() & 3));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Jumped> CODEC = StreamCodec.unit(new Jumped());
 
         @Override
         public Type<Jumped> type() {

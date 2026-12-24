@@ -74,6 +74,7 @@ class ShipSyncMathTest {
     @Test
     void identityAndAxisRotationsSurvive() {
         double[] identity = PoseCodec.unpack(PoseCodec.pack(0, 0, 0, 1));
+        assertTrue(identity[0] == 0 && identity[1] == 0 && identity[2] == 0, "an upright ship is exactly upright");
         assertEquals(1, identity[3], 1e-9);
         double s = Math.sqrt(0.5);
         double[] half = PoseCodec.unpack(PoseCodec.pack(0, -s, 0, -s));

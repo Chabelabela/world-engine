@@ -11,6 +11,8 @@ public final class PoseCodec {
     public static final int BITS = 20;
 
     private static final long MASK = (1L << BITS) - 1;
+    /** The steps a component comes in: an even number, so that 0 is one of them, and an upright ship stays upright. */
+    private static final long STEPS = MASK - 1;
     private static final double RANGE = Math.sqrt(0.5);
 
     private PoseCodec() {
@@ -65,10 +67,10 @@ public final class PoseCodec {
 
     private static long quantise(double v) {
         double t = (Math.clamp(v, -RANGE, RANGE) / RANGE + 1) / 2;
-        return Math.round(t * MASK);
+        return Math.round(t * STEPS);
     }
 
     private static double dequantise(long bits) {
-        return ((double) bits / MASK * 2 - 1) * RANGE;
+        return ((double) bits / STEPS * 2 - 1) * RANGE;
     }
 }

@@ -1,5 +1,7 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
@@ -60,10 +62,10 @@ public final class Riding {
     /** On the server: it is shown and ticks whether or not its chunk is ready, as players do ({@link EntityKeeper}). */
     boolean kept;
     /**
-     * On the server: the quarter turns by which a player's ship has crossed seams that their client hasn't said it made
-     * yet. Its looks are from before them.
+     * On the server: the jumps a player's ship has made that their client hasn't said it made too. Its looks are from
+     * before them.
      */
-    int turnsAhead;
+    final Deque<ShipJump> ahead = new ArrayDeque<>(0);
     /** On a client: its player is held still until the ship it was put aboard is here. */
     boolean held;
 

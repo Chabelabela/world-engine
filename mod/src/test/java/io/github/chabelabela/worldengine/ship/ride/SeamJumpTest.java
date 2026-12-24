@@ -35,7 +35,7 @@ class SeamJumpTest {
             double[] twin = band.toTwin(at.x, at.z);
             near(new Vec3(twin[0], 80, twin[1]), jump.move(at), turns + " turns");
             // A look turned as a yaw is the look turned as a direction.
-            near(Vec3.directionFromRotation(20, jump.turn(35F)), jump.turn(Vec3.directionFromRotation(20, 35)),
+            near(Vec3.directionFromRotation(20, jump.turn(new ShipJump.Look(35, 20)).yaw()), jump.turn(Vec3.directionFromRotation(20, 35)),
                     turns + " turns, look");
         }
     }

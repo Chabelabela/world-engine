@@ -12,12 +12,14 @@ import java.util.TreeMap;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
-/** Saved with the universe level: its ships, and the next free ship id and plot. */
+/** Saved with the universe level: its ships, the next free ship id and plot, and how long ships have flown. */
 public final class Ships extends SavedData {
     public static final Codec<Ships> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.INT.fieldOf("next_id").forGetter(s -> s.nextId),
             Codec.INT.fieldOf("next_plot").forGetter(s -> s.nextPlot),
-            ShipRecord.CODEC.listOf().fieldOf("ships").forGetter(s -> List.copyOf(s.ships.values())))
+            ShipRecord.CODEC.listOf().fieldOf("ships").forGetter(s -> List.copyOf(s.ships.values())),
+            Codec.DOUBLE.optionalFieldOf("flown", 0.0).forGetter(s -> s.flown),
+            Codec.FLOAT.optionalFieldOf("own_rate", 0F).forGetter(s -> s.ownRate))
             .apply(i, Ships::new));
     public static final SavedDataType<Ships> TYPE = new SavedDataType<>(WorldEngineMod.id("ships"), Ships::new, CODEC,
             null);
@@ -28,14 +30,20 @@ public final class Ships extends SavedData {
     private final Map<Integer, ShipRecord> byPlot = new HashMap<>();
     /** {@link #ships}' values, kept between changes: they are asked for many times a tick. */
     private List<ShipRecord> all;
+    /** The ships' clock, in seconds. */
+    private double flown;
+    /** How fast the day clock runs without time warp, while there is any; otherwise 0. */
+    private float ownRate;
 
     public Ships() {
-        this(1, 0, List.of());
+        this(1, 0, List.of(), 0, 0);
     }
 
-    private Ships(int nextId, int nextPlot, List<ShipRecord> ships) {
+    private Ships(int nextId, int nextPlot, List<ShipRecord> ships, double flown, float ownRate) {
         this.nextId = nextId;
         this.nextPlot = nextPlot;
+        this.flown = Double.isFinite(flown) ? flown : 0;
+        this.ownRate = ownRate;
         for (ShipRecord ship : ships) {
             this.ships.put(ship.id(), ship);
             byPlot.put(ship.plot(), ship);
@@ -47,7 +55,27 @@ public final class Ships extends SavedData {
      * GameTests.
      */
     public static Ships startingAt(int firstPlot) {
-        return new Ships(firstPlot, firstPlot, List.of());
+        return new Ships(firstPlot, firstPlot, List.of(), 0, 0);
+    }
+
+    /** The seconds ships have flown. */
+    public double flown() {
+        return flown;
+    }
+
+    void setFlown(double flown) {
+        this.flown = flown;
+    }
+
+    float ownRate() {
+        return ownRate;
+    }
+
+    void setOwnRate(float ownRate) {
+        if (ownRate != this.ownRate) {
+            this.ownRate = ownRate;
+            setDirty();
+        }
     }
 
     /** Registers a new ship with the next id and plot. */
@@ -66,7 +94,7 @@ public final class Ships extends SavedData {
     }
 
     /** The ship whose plot is {@code plot}, or null. */
-    ShipRecord inPlot(int plot) {
+    public ShipRecord inPlot(int plot) {
         return byPlot.get(plot);
     }
 

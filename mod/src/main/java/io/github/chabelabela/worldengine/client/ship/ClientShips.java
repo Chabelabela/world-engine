@@ -110,6 +110,7 @@ public final class ClientShips {
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Jump.TYPE, (payload, context) -> jump(payload));
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Handoff.TYPE, (payload, context) -> handOff(payload));
         PilotSeat.register();
         FlightPanel.register();
         RideShips.setClient(asked -> asked != level ? List.of() : seenThrough == null ? placed
@@ -237,10 +238,32 @@ public final class ClientShips {
         ClientShip ship = SHIPS.get(payload.ship());
         if (ship != null) {
             ship.jump(payload.jump());
-            ClientRiders.jump(ship, payload.jump(), level);
+            ClientRiders.jump(ship, payload.jump(), payload.jump(), level);
         }
+        tellJumped();
+    }
+
+    /**
+     * A ship goes into orbit or comes back. This client shows it a little behind the server, but from now on where it is
+     * put, and everyone aboard with it: each stays where they are in it, and were a tick ago.
+     */
+    private static void handOff(ShipPayloads.Handoff payload) {
+        currentLevel();
+        ClientShip ship = SHIPS.get(payload.ship());
+        if (ship != null) {
+            ShipFrame now = ship.frame();
+            ShipFrame before = ship.before();
+            ship.put(payload.to());
+            if (now != null) {
+                ClientRiders.jump(ship, now.jumpTo(ship.frame()), before.jumpTo(ship.frame()), level);
+            }
+        }
+        tellJumped();
+    }
+
+    private static void tellJumped() {
         if (ClientPlayNetworking.canSend(ShipPayloads.Jumped.TYPE)) {
-            ClientPlayNetworking.send(new ShipPayloads.Jumped(payload.jump().turns()));
+            ClientPlayNetworking.send(new ShipPayloads.Jumped());
         }
     }
 

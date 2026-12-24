@@ -57,7 +57,8 @@ class ShipGeometryTest {
         double spinGrow = 0.1 * Math.sqrt(2 * 2 + 3 * 3 + 4 * 4);
         for (int i = 0; i < 6; i++) {
             double sign = i < 3 ? -1 : 1;
-            assertArrayEquals(new double[] {base[i] + sign * speedGrow}, new double[] {fast[i]}, 1e-9);
+            // Only along +x, the way it goes.
+            assertArrayEquals(new double[] {base[i] + (i == 3 ? speedGrow : 0)}, new double[] {fast[i]}, 1e-9);
             assertArrayEquals(new double[] {base[i] + sign * spinGrow}, new double[] {spinning[i]}, 1e-9);
         }
     }

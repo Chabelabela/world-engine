@@ -42,8 +42,19 @@ public final class ShipFrame {
         };
     }
 
-    /** The frame of the same ship once it has crossed a seam. */
-    public ShipFrame jump(SeamJump jump) {
+    /** The world place of the frame's origin. */
+    public Vec3 origin() {
+        return new Vec3(x, y, z);
+    }
+
+    /** The jump that takes the ship from here to where {@code to} is. */
+    public FrameJump jumpTo(ShipFrame to) {
+        double[] q = FrameJump.multiply(to.qx, to.qy, to.qz, to.qw, -qx, -qy, -qz, qw);
+        return new FrameJump(origin(), q[0], q[1], q[2], q[3], to.origin());
+    }
+
+    /** The frame of the same ship once it has made {@code jump}. */
+    public ShipFrame jump(ShipJump jump) {
         Vec3 at = jump.move(new Vec3(x, y, z));
         double[] q = jump.turn(qx, qy, qz, qw);
         return new ShipFrame(at.x, at.y, at.z, q[0], q[1], q[2], q[3]);

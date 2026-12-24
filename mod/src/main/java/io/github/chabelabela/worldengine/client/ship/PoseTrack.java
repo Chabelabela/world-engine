@@ -1,6 +1,6 @@
 package io.github.chabelabela.worldengine.client.ship;
 
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import java.util.ArrayDeque;
 import net.minecraft.world.phys.Vec3;
 
@@ -53,7 +53,7 @@ public final class PoseTrack {
     }
 
     /** The ship crosses a seam: every pose here is from before it, and goes along, so that nothing is seen to move. */
-    public void jump(SeamJump jump) {
+    public void jump(ShipJump jump) {
         boolean still = previous == current;
         previous = previous == null ? null : jump(previous, jump);
         current = still ? previous : jump(current, jump);
@@ -62,7 +62,14 @@ public final class PoseTrack {
         }
     }
 
-    private static Pose jump(Pose pose, SeamJump jump) {
+    /** The ship is somewhere else at once, and stays there until the next pose from after that. */
+    public void put(double x, double y, double z, double qx, double qy, double qz, double qw) {
+        queued.clear();
+        previous = new Pose(lastTick, x, y, z, qx, qy, qz, qw);
+        current = previous;
+    }
+
+    private static Pose jump(Pose pose, ShipJump jump) {
         Vec3 at = jump.move(new Vec3(pose.x, pose.y, pose.z));
         double[] q = jump.turn(pose.qx, pose.qy, pose.qz, pose.qw);
         return new Pose(pose.tick, at.x, at.y, at.z, q[0], q[1], q[2], q[3]);

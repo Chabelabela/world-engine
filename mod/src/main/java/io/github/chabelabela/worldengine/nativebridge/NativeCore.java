@@ -168,13 +168,16 @@ public final class NativeCore {
     }
 
     /** Like {@link #check}, naming the statuses a physics call about ship {@code id} can return. */
+    /** What the core says if there is no planet's surface at a ship. */
+    private static final int NO_PLANET = -6;
+
     private static void checkShip(int status, String call, int id) {
         switch (status) {
             case -2 -> throw new NativeCoreException(call + ": no ship " + id);
             case -3 -> throw new NativeCoreException(call + ": invalid arguments for ship " + id);
             case -4 -> throw new NativeCoreException(call + ": ship " + id + " already exists");
             case -5 -> throw new NativeCoreException(call + ": ship " + id + " is in the other frame");
-            case -6 -> throw new NativeCoreException(call + ": no planet's surface at ship " + id);
+            case NO_PLANET -> throw new NativeCoreException(call + ": no planet's surface at ship " + id);
             default -> check(status, call);
         }
     }
@@ -448,8 +451,8 @@ public final class NativeCore {
         }
 
         /**
-         * Moves ship {@code id} to {@code motion} at once (a teleport), and wakes it if that changes its pose or
-         * velocities.
+         * Moves ship {@code id} to {@code motion} in the level at once (a teleport), and wakes it if that changes its
+         * pose or velocities. One in orbit leaves it for there.
          */
         public void setShipMotion(int id, ShipMotion motion) {
             MemorySegment h = live();
@@ -523,11 +526,19 @@ public final class NativeCore {
             }
         }
 
-        /** Takes ship {@code id} into orbit about the planet under it, as it is and as it moves. */
-        public void enterOrbit(int id) {
+        /**
+         * Takes ship {@code id} into orbit about the planet under it, as it is and as it moves; false if there is no
+         * planet under it.
+         */
+        public boolean enterOrbit(int id) {
             MemorySegment h = live();
             try {
-                checkShip((int) enterOrbitFn.invokeExact(h, id), "we_physics_enter_orbit", id);
+                int status = (int) enterOrbitFn.invokeExact(h, id);
+                if (status == NO_PLANET) {
+                    return false;
+                }
+                checkShip(status, "we_physics_enter_orbit", id);
+                return true;
             } catch (Throwable t) {
                 throw wrap(t);
             }

@@ -5,14 +5,20 @@ import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
+import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
+import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
 import io.github.chabelabela.worldengine.nativebridge.ShipState;
+import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
+import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
 import io.github.chabelabela.worldengine.physics.PhysicsSnapshot;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.planet.LevelShape;
+import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetHit;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
@@ -25,6 +31,7 @@ import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
@@ -32,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,6 +59,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -67,8 +76,11 @@ import net.minecraft.world.phys.Vec3;
  *   <li>gives the physics world the terrain and water around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
- *   <li>loads the ground ahead of fast ships ({@link #loadAhead});
- *   <li>sets each ship's gravity from the planet below it ({@link PlanetSpec#gravityAt}), none in empty space;
+ *   <li>loads the ground ahead of fast ships ({@link #loadAhead}), and where a ship is there first gives the physics
+ *       world the ground as the generator will make it ({@link GuessedGround});
+ *   <li>takes ships that climb above {@link #ORBIT_FROM} into orbit, and back once they are below {@link #GROUND_FROM},
+ *       with everyone aboard ({@link #handOver});
+ *   <li>has time go as fast as the pilots in orbit wish ({@link SpaceTime});
  *   <li>moves those aboard with the ships ({@link HostRiders});
  *   <li>flies the ships as their pilots say ({@link ShipFlight});
  *   <li>has its {@link ShipSync} send players near each ship its blocks, where it is and who is aboard;
@@ -98,6 +110,13 @@ public final class ShipHost implements AutoCloseable {
     static final double MAX_AHEAD = 512;
     /** Slower than this, in m/s, the ground around a ship is enough. */
     static final double AHEAD_SPEED = 10;
+    /** Ships above this altitude, in metres, go into orbit; those in orbit come down below the second (ADR 0001). */
+    public static final double ORBIT_FROM = 1_500;
+    public static final double GROUND_FROM = 1_200;
+    /** Ground is made ready for a ship in orbit that will come down to it within this many seconds. */
+    private static final double LANDING_SECONDS = 15;
+    /** Farther than this from where its middle last was over a planet, a ship was put there. */
+    private static final double PUT = 128;
     /** GameTest hosts' gravity everywhere: their level puts tests far from every planet. */
     public static final double TEST_GRAVITY = 9.81;
 
@@ -132,8 +151,21 @@ public final class ShipHost implements AutoCloseable {
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
     private final Map<Integer, Double> lastGravity = new HashMap<>();
     private final Map<Integer, Changes> changed = new TreeMap<>();
+    /** Sections of {@link #fed} that the physics world has as {@link GuessedGround}. */
+    private final Set<Long> guessed = new HashSet<>();
+    /** What the generator last said of the ground of chunks that weren't there. */
+    private final Map<Long, PlanetTerrain.ChunkTerrain> terrains = new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, PlanetTerrain.ChunkTerrain> eldest) {
+            return size() > 256;
+        }
+    };
     /** Where ships may cross to a neighbouring face, or null where there are no planets. */
     private final SeamBands seams;
+    /** Time in orbit, or null where ships stay in the level, with {@link #gravity}. */
+    private final SpaceTime time;
+    /** Physics ticks that had been queued when a ship was told to go into orbit or come down: its answer is newer. */
+    private final Map<Integer, Long> handedOver = new HashMap<>();
     private final Map<Integer, SeamJumps> jumps = new HashMap<>();
     /** Physics ticks that had been queued when a ship was last put somewhere: what they tell of it is older. */
     private final Map<Integer, Long> put = new HashMap<>();
@@ -144,7 +176,7 @@ public final class ShipHost implements AutoCloseable {
     private boolean stopped;
 
     private ShipHost(ServerLevel level, PhysicsThread physics, Ships ships, Gravity gravity,
-            Supplier<Collection<ShipSync.Viewer>> viewers, SeamBands seams) {
+            Supplier<Collection<ShipSync.Viewer>> viewers, SeamBands seams, SpaceTime.DayClock day) {
         this.level = level;
         this.physics = physics;
         this.ships = ships;
@@ -153,6 +185,11 @@ public final class ShipHost implements AutoCloseable {
         this.riders = new HostRiders(level);
         this.flight = new ShipFlight(physics);
         this.seams = seams;
+        this.time = day == null ? null : new SpaceTime(day, ships);
+        if (time != null) {
+            SpaceClock now = time.now();
+            physics.submit(world -> world.setClock(now));
+        }
         LIVE.add(this);
     }
 
@@ -199,7 +236,8 @@ public final class ShipHost implements AutoCloseable {
                 try {
                     universe = new ShipHost(overworld, PhysicsThread.start(core),
                             overworld.getDataStorage().computeIfAbsent(Ships.TYPE), ShipHost::gravityAt,
-                            () -> ShipSync.players(overworld), PlanetTerrain.bands());
+                            () -> ShipSync.players(overworld), PlanetTerrain.bands(),
+                            SpaceTime.DayClock.of(overworld));
                     universe.loadAll();
                 } catch (RuntimeException e) {
                     WorldEngineMod.LOGGER.error("World Engine could not start its ship host; ships stay still this "
@@ -269,7 +307,7 @@ public final class ShipHost implements AutoCloseable {
     public static ShipHost forTest(ServerLevel level, int firstPlot, Supplier<Collection<ShipSync.Viewer>> viewers,
             Gravity gravity) {
         return new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot), gravity,
-                viewers, null);
+                viewers, null, null);
     }
 
     /**
@@ -280,7 +318,21 @@ public final class ShipHost implements AutoCloseable {
             Gravity gravity, boolean threaded) {
         return new ShipHost(level, threaded ? PhysicsThread.start(WorldEngineMod.core())
                 : PhysicsThread.inline(WorldEngineMod.core()), Ships.startingAt(firstPlot), gravity, viewers,
-                PlanetTerrain.bands());
+                PlanetTerrain.bands(), null);
+    }
+
+    /**
+     * For GameTests: a host for {@code level} as the universe has it, with {@code ships}, which fly over the planets and
+     * into orbit, by the day clock {@code day}; its physics on the calling thread or, {@code threaded}, on one of its
+     * own.
+     */
+    public static ShipHost forOrbitTest(ServerLevel level, Ships ships, Supplier<Collection<ShipSync.Viewer>> viewers,
+            SpaceTime.DayClock day, boolean threaded) {
+        ShipHost host = new ShipHost(level, threaded ? PhysicsThread.start(WorldEngineMod.core())
+                : PhysicsThread.inline(WorldEngineMod.core()), ships, ShipHost::gravityAt, viewers,
+                PlanetTerrain.bands(), day);
+        host.loadAll();
+        return host;
     }
 
     /**
@@ -289,7 +341,7 @@ public final class ShipHost implements AutoCloseable {
      */
     public static ShipHost reloadForTest(ServerLevel level, Ships ships) {
         ShipHost host = new ShipHost(level, PhysicsThread.inline(WorldEngineMod.core()), ships,
-                (x, y, z) -> TEST_GRAVITY, List::of, null);
+                (x, y, z) -> TEST_GRAVITY, List::of, null, null);
         host.loadAll();
         return host;
     }
@@ -396,7 +448,7 @@ public final class ShipHost implements AutoCloseable {
                 ships.remove(ship.id());
                 continue;
             }
-            if (there) {
+            if (there && ship.orbit() == null) {
                 loadTerrain(ship);
             }
         }
@@ -437,7 +489,15 @@ public final class ShipHost implements AutoCloseable {
             ships.remove(id);
             return false;
         }
-        double g = gravity.at(motion.x(), motion.y(), motion.z());
+        ShipOrbit orbit = ship.orbit();
+        ShipMotion inOrbit = ship.inOrbit();
+        if (orbit != null && (time == null || !isFinite(inOrbit) || orbit.body() < 0
+                || orbit.body() >= Planets.ALL.size())) {
+            WorldEngineMod.LOGGER.error("Ship {}'s orbit makes no sense; forgetting the ship", id);
+            ships.remove(id);
+            return false;
+        }
+        double g = gravityOf(ship);
         lastGravity.put(id, g);
         ship.setGravity(g);
         double[] water = ship.water();
@@ -446,7 +506,14 @@ public final class ShipHost implements AutoCloseable {
             if (water.length > 0) {
                 world.setShipWater(id, water);
             }
-            world.setShipGravity(id, g);
+            if (time == null) {
+                world.setShipGravity(id, g);
+            } else {
+                world.setShipOverPlanet(id, true);
+            }
+            if (orbit != null) {
+                world.putInOrbit(id, orbit.body(), inOrbit);
+            }
             ship.setMass(world.shipMass(id));
         });
         added.add(id);
@@ -580,6 +647,7 @@ public final class ShipHost implements AutoCloseable {
         lastGood.remove(id);
         jumps.remove(id);
         put.remove(id);
+        handedOver.remove(id);
         flight.forget(id);
         if (added.remove(id)) {
             physics.submit(world -> world.removeShip(id));
@@ -600,10 +668,10 @@ public final class ShipHost implements AutoCloseable {
         }
     }
 
-    /** Gives ship {@code id} this velocity (m/s), where it is; false if there is no such ship. */
+    /** Gives ship {@code id} this velocity (m/s), where it is; false if there is no such ship on the ground's side. */
     public boolean setVelocity(int id, double vx, double vy, double vz) {
         ShipRecord ship = ships.get(id);
-        if (ship == null) {
+        if (ship == null || ship.orbit() != null) {
             return false;
         }
         ShipMotion m = ship.motion();
@@ -611,16 +679,56 @@ public final class ShipHost implements AutoCloseable {
                 m.wy(), m.wz()));
     }
 
-    /** Puts ship {@code id} somewhere else, moving as {@code motion} says; false if there is no such ship. */
+    /**
+     * Puts ship {@code id} somewhere else in the level, moving as {@code motion} says, also from orbit; false if there
+     * is no such ship.
+     */
     public boolean setMotion(int id, ShipMotion motion) {
         ShipRecord ship = ships.get(id);
         if (ship == null || !added.contains(id)) {
             return false;
         }
-        ship.setMotion(motion);
-        put.put(id, physics.queuedTicks());
+        if (ship.orbit() != null) {
+            comeDown(ship, motion);
+        } else {
+            ship.setMotion(motion);
+        }
+        told(id);
         physics.submit(world -> world.setShipMotion(id, motion));
         return true;
+    }
+
+    /**
+     * Puts ship {@code id}, wherever it is, in orbit about the planet {@code body} (its index in {@link Planets#ALL}),
+     * moving as {@code motion} says ({@link ShipOrbit}); false if there is no such ship, or no space here.
+     */
+    public boolean putInOrbit(int id, int body, ShipMotion motion) {
+        ShipRecord ship = ships.get(id);
+        if (ship == null || !added.contains(id) || time == null) {
+            return false;
+        }
+        goUp(ship, new ShipOrbit(body, 0, 0), motion);
+        told(id);
+        physics.submit(world -> world.putInOrbit(id, body, motion));
+        return true;
+    }
+
+    /** Ship {@code id} was just put somewhere: whatever the physics world told of it before is out of date. */
+    private void told(int id) {
+        put.put(id, physics.queuedTicks());
+        handedOver.remove(id);
+        jumps.remove(id);
+        ships.setDirty();
+    }
+
+    /** Time in orbit, or null where there is no space. */
+    public SpaceTime time() {
+        return time;
+    }
+
+    /** The clocks as of the last physics tick. */
+    public SpaceClock clock() {
+        return physics.latest().clock();
     }
 
     /**
@@ -655,7 +763,7 @@ public final class ShipHost implements AutoCloseable {
         }
         if (!stopped && seams != null) {
             for (ShipRecord ship : all) {
-                if (added.contains(ship.id())) {
+                if (added.contains(ship.id()) && !(time != null && handOver(ship)) && ship.orbit() == null) {
                     crossSeam(ship);
                 }
             }
@@ -675,9 +783,21 @@ public final class ShipHost implements AutoCloseable {
         ticks++;
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
+            if (ship.orbit() != null) {
+                if (ticks % GRAVITY_TICKS == 0) {
+                    updateGravity(ship);
+                }
+                if (ticks % (TICKET_TICKS / 4) == 0) {
+                    prepareLanding(ship);
+                }
+                continue;
+            }
             needTerrainAround(ship, ship.motion(), chunks);
             if (ticks % (TICKET_TICKS / 4) == 0) {
                 loadAhead(ship);
+                if (time != null && altitude(ship) > GROUND_FROM) {
+                    sync.keepPlotLoaded(ship); // those aboard may soon be there
+                }
             }
             if (seams != null) {
                 needTerrainAcross(ship, chunks);
@@ -698,11 +818,22 @@ public final class ShipHost implements AutoCloseable {
                 return false;
             }
             long key = entry.getKey();
+            guessed.remove(key);
             physics.submit(world -> world.clearSection(SectionPos.x(key), SectionPos.y(key), SectionPos.z(key)));
             return true;
         });
+        double warp = 1;
+        if (time != null) {
+            time.tick(physics.latest(), riders.seats());
+            warp = time.warp();
+            SpaceClock now = time.now();
+            physics.submit(world -> world.setPlanets(now.planets(), now.pace()));
+        }
         if (physics.pendingTicks() < MAX_PENDING_TICKS) {
-            physics.tick();
+            physics.tick(warp);
+            if (time != null) {
+                time.ticked();
+            }
         }
     }
 
@@ -719,6 +850,21 @@ public final class ShipHost implements AutoCloseable {
             if (latest.tick() <= put.getOrDefault(ship.id(), -1L)) {
                 continue;
             }
+            if (state.orbit() != null) {
+                int body = ship.orbit() == null ? -1 : ship.orbit().body();
+                goUp(ship, state.orbit(), state.motion());
+                if (body != state.orbit().body()) {
+                    updateGravity(ship);
+                }
+                moved = true;
+                continue;
+            }
+            if (ship.orbit() != null) {
+                comeDown(ship, state.motion());
+                updateGravity(ship);
+                moved = true;
+                continue;
+            }
             SeamJumps jumped = jumps.get(state.id());
             ShipMotion motion = jumped == null ? state.motion() : jumped.catchUp(latest.tick(), state.motion());
             if (!motion.equals(ship.motion())) {
@@ -727,6 +873,98 @@ public final class ShipHost implements AutoCloseable {
             }
         }
         return moved;
+    }
+
+    // ------------------------------------------------------------------------------------------------ orbit
+
+    /** How high {@code ship} is above the datum of the planet it is at, in metres. */
+    public static double altitude(ShipRecord ship) {
+        if (ship.orbit() == null) {
+            return middle(ship).y - LevelShape.SEA_LEVEL;
+        }
+        ShipMotion at = ship.inOrbit();
+        return Math.sqrt(at.x() * at.x() + at.y() * at.y() + at.z() * at.z())
+                - Planets.ALL.get(ship.orbit().body()).radius();
+    }
+
+    /**
+     * Has the physics world take {@code ship} into orbit once it is high enough, or down once it is low enough; true
+     * until that has answered. By altitude alone: a fast ship that is low has to be able to hit the ground.
+     */
+    private boolean handOver(ShipRecord ship) {
+        int id = ship.id();
+        Long told = handedOver.get(id);
+        if (told != null) {
+            if (physics.latest().tick() <= told) {
+                return true;
+            }
+            handedOver.remove(id);
+        }
+        boolean up = ship.orbit() == null;
+        double altitude = altitude(ship);
+        if (up ? altitude < ORBIT_FROM : altitude > GROUND_FROM) {
+            return false;
+        }
+        handedOver.put(id, physics.queuedTicks());
+        physics.submit(world -> {
+            if (up) {
+                world.enterOrbit(id); // or not yet, by a planet's corner, where there is no ground
+            } else {
+                world.leaveOrbit(id);
+            }
+        });
+        return true;
+    }
+
+    /** {@code ship} is in {@code orbit}, at its plot; if it wasn't before, everyone aboard goes there with it. */
+    private void goUp(ShipRecord ship, ShipOrbit orbit, ShipMotion inOrbit) {
+        if (ship.orbit() == null) {
+            jump(ship, ship.berth());
+            jumps.remove(ship.id());
+            lastGood.remove(ship.id());
+        }
+        ship.setOrbit(orbit, inOrbit);
+    }
+
+    /** {@code ship} comes back from orbit, moving as {@code motion}, with all there is at its plot. */
+    private void comeDown(ShipRecord ship, ShipMotion motion) {
+        List<Entity> others = riders.gather(ship);
+        ShipJump jump = jump(ship, motion);
+        ship.comeDown(motion);
+        for (Entity other : others) {
+            riders.bring(other, ship, jump);
+        }
+    }
+
+    /** Everyone aboard {@code ship} goes to where it will be, at {@code to}. */
+    private ShipJump jump(ShipRecord ship, ShipMotion to) {
+        ShipJump jump = ship.frame().jumpTo(ShipRecord.frameOf(to));
+        sync.handOff(ship, to); // first, as in crossSeam
+        riders.jump(ship, jump, player -> sync.sees(player.getUUID(), ship.id()));
+        return jump;
+    }
+
+    /** Has the ground loaded where {@code ship}, in orbit, is about to come down. */
+    private void prepareLanding(ShipRecord ship) {
+        ShipMotion m = ship.inOrbit();
+        int body = ship.orbit().body();
+        PlanetSpec planet = Planets.ALL.get(body);
+        SpaceState now = new SpaceState(m.x(), m.y(), m.z(), m.vx(), m.vy(), m.vz());
+        double sinking = -(m.x() * m.vx() + m.y() * m.vy() + m.z() * m.vz()) / now.distance();
+        double after = (now.distance() - planet.radius() - GROUND_FROM) / sinking;
+        if (!(sinking > 0) || after > LANDING_SECONDS) {
+            return;
+        }
+        NativeOrbits orbits = WorldEngineMod.core().orbits();
+        OverGround there = orbits.toSurface(body, orbits.propagate(body, now, after), clock().after(after));
+        PlanetFace face = PlanetFace.fromId(there.face());
+        level.getChunkSource().addTicketWithRadius(aheadTicket, new ChunkPos(
+                Mth.floor(planet.layout().faceOriginX(face) + there.x()) >> 4,
+                Mth.floor(planet.layout().faceOriginZ(face) + there.z()) >> 4), 3);
+        // What is aboard, or floats beside it, must be there to come along.
+        sync.keepPlotLoaded(ship);
+        level.getChunkSource().addTicketWithRadius(aheadTicket, ChunkPos.containing(ship.anchor()),
+                Mth.ceil(ShipRides.ORBIT_REACH / 16) + 1);
     }
 
     // ------------------------------------------------------------------------------------------------ seams
@@ -748,6 +986,9 @@ public final class ShipHost implements AutoCloseable {
         int bx = Mth.floor(at.x);
         int bz = Mth.floor(at.z);
         SeamBand band = seams.at(bx, bz);
+        if (band == null && Planets.at(bx, bz) == null) {
+            band = passed(lastGood.get(id), at);
+        }
         if (band != null && band.depth(at.x, at.z) >= SeamBands.TELEPORT_DEPTH) {
             SeamJump jump = SeamJump.across(band);
             sync.jump(ship, jump); // first, so that all vanilla sends of whom it takes along is of the other side
@@ -761,8 +1002,7 @@ public final class ShipHost implements AutoCloseable {
             lastGood.put(id, at);
         } else {
             Vec3 good = lastGood.get(id);
-            if (good == null || Math.abs(good.x - at.x) > ShipRides.MAX_FLOWN
-                    || Math.abs(good.z - at.z) > ShipRides.MAX_FLOWN) {
+            if (!near(good, at)) {
                 lastGood.remove(id); // put where nothing is
                 return;
             }
@@ -770,6 +1010,25 @@ public final class ShipHost implements AutoCloseable {
             setMotion(id, new ShipMotion(m.x() + good.x - at.x, m.y(), m.z() + good.z - at.z, m.qx(), m.qy(), m.qz(),
                     m.qw(), 0, m.vy(), 0, m.wx(), m.wy(), m.wz()));
         }
+    }
+
+    /** Whether a ship may have flown from {@code good} to {@code at} in a tick. */
+    private static boolean near(Vec3 good, Vec3 at) {
+        return good != null && Math.abs(good.x - at.x) <= PUT && Math.abs(good.z - at.z) <= PUT;
+    }
+
+    /** The band that a ship flew all the way over within a tick, from {@code good} to {@code at}, or null. */
+    private SeamBand passed(Vec3 good, Vec3 at) {
+        if (near(good, at)) {
+            for (int i = 1; i < 32; i++) {
+                Vec3 on = good.lerp(at, i / 32.0);
+                SeamBand band = seams.at(Mth.floor(on.x), Mth.floor(on.z));
+                if (band != null && band.depth(on.x, on.z) >= SeamBands.TELEPORT_DEPTH) {
+                    return band;
+                }
+            }
+        }
+        return null;
     }
 
     private static ShipMotion motionOf(NativeCore.PhysicsWorld world, int id) {
@@ -814,14 +1073,37 @@ public final class ShipHost implements AutoCloseable {
                     level.getChunkSource().addTicketWithRadius(shipTicket, new ChunkPos(sx, sz), 1);
                 }
                 if (chunk == null) {
-                    continue; // fed once it has loaded
+                    if (time != null) {
+                        guess(sx, sz, sy0, sy1);
+                    }
+                    continue;
                 }
                 // A submarine must know how deep it is, so the water above goes along up to its surface.
                 for (int sy = sy0; sy <= maxSectionY && (sy <= sy1 || hasFluid(chunk, sy - 1)); sy++) {
                     long key = SectionPos.asLong(sx, sy, sz);
-                    if (fed.put(key, ticks) == null) {
+                    if (fed.put(key, ticks) == null || guessed.remove(key)) {
                         feed(key, chunk);
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Gives the physics world sections {@code sy0} to {@code sy1} of a chunk that isn't loaded yet, as the generator will
+     * make them, until it is there.
+     */
+    private void guess(int sx, int sz, int sy0, int sy1) {
+        for (int sy = sy0; sy <= sy1; sy++) {
+            long key = SectionPos.asLong(sx, sy, sz);
+            if (fed.put(key, ticks) == null) {
+                guessed.add(key);
+                PlanetTerrain.ChunkTerrain terrain = terrains.computeIfAbsent(ChunkPos.pack(sx, sz),
+                        chunk -> PlanetTerrain.chunk(sx << 4, sz << 4, level.getSeed()));
+                if (terrain != null) {
+                    TerrainSection section = GuessedGround.section(terrain, sy);
+                    int y = sy;
+                    physics.submit(world -> world.setSection(sx, y, sz, section));
                 }
             }
         }
@@ -844,8 +1126,12 @@ public final class ShipHost implements AutoCloseable {
         Vec3 at = middle(ship);
         double reach = Math.min(speed * AHEAD_SECONDS, MAX_AHEAD);
         for (double d = 16; d <= reach; d += 16) {
+            double t = d / speed;
+            if (at.y + m.vy() * t - ship.gravity() * t * t / 2 > level.getMaxY() + 64) {
+                continue; // it will still be over all there is
+            }
             level.getChunkSource().addTicketWithRadius(aheadTicket, new ChunkPos(
-                    Mth.floor(at.x + m.vx() / speed * d) >> 4, Mth.floor(at.z + m.vz() / speed * d) >> 4), 2);
+                    Mth.floor(at.x + m.vx() * t) >> 4, Mth.floor(at.z + m.vz() * t) >> 4), 2);
         }
     }
 
@@ -863,15 +1149,25 @@ public final class ShipHost implements AutoCloseable {
         if (!added.contains(ship.id())) {
             return;
         }
-        ShipMotion m = ship.motion();
-        double g = gravity.at(m.x(), m.y(), m.z());
+        double g = gravityOf(ship);
         Double last = lastGravity.get(ship.id());
         if (last == null || Math.abs(last - g) > 1e-6) {
             lastGravity.put(ship.id(), g);
             ship.setGravity(g);
             int id = ship.id();
-            physics.submit(world -> world.setShipGravity(id, g));
+            if (time == null) { // otherwise the core knows
+                physics.submit(world -> world.setShipGravity(id, g));
+            }
         }
+    }
+
+    /** How strongly the planet pulls {@code ship} where it is, in m/s². */
+    private double gravityOf(ShipRecord ship) {
+        if (ship.orbit() != null) {
+            return Planets.ALL.get(ship.orbit().body()).gravityAt(altitude(ship));
+        }
+        ShipMotion m = ship.motion();
+        return gravity.at(m.x(), m.y(), m.z());
     }
 
     /**
@@ -894,15 +1190,18 @@ public final class ShipHost implements AutoCloseable {
     @Override
     public void close() {
         stopped = true;
-        riders.close();
-        LIVE.remove(this);
         try {
             physics.close();
-            if (takeMotions()) {
+            if (takeMotions()) { // whoever is aboard still goes along if that takes a ship into orbit or down
                 ships.setDirty();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        riders.close();
+        if (time != null) {
+            time.close();
+        }
+        LIVE.remove(this);
     }
 }

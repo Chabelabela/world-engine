@@ -1,11 +1,15 @@
 package io.github.chabelabela.worldengine.gametest.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
+import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
 import java.util.Comparator;
 import java.util.Locale;
@@ -13,6 +17,8 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -27,9 +33,15 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
     static final int Y = 150;
     static final int Z = 0;
 
+    /** What a player aboard has of the ship: where they are, where they look, and where the pig is. */
+    record View(Vec3 world, Vec3 place, Vec3 look, Vec3 pig) {
+    }
+
     ClientGameTestContext context;
     TestServerContext server;
     int id;
+    /** The entity id of a pig aboard. */
+    int pig;
 
     /** A new universe to play in. */
     TestSingleplayerContext universe() {
@@ -129,6 +141,55 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
 
     Vec3 serverPlace() {
         return server.computeOnServer(s -> ship(s).frame().toShip(player(s).position()));
+    }
+
+    /** What the client has now; fails if its player or the pig isn't aboard. */
+    View view(String when) {
+        View view = context.computeOnClient(minecraft -> {
+            LocalPlayer player = minecraft.player;
+            Entity other = minecraft.level.getEntity(pig);
+            if (Riding.ship(player) != id || other == null || Riding.ship(other) != id) {
+                return null;
+            }
+            ShipFrame frame = frame(minecraft);
+            Vec3 eye = player.getEyePosition();
+            return new View(player.position(), frame.toShip(player.position()),
+                    frame.toShip(eye.add(player.getLookAngle())).subtract(frame.toShip(eye)),
+                    frame.toShip(other.position()));
+        });
+        if (view == null) {
+            throw new AssertionError(when + ": the player or the pig isn't aboard: " + context.computeOnClient(
+                    minecraft -> Riding.ship(minecraft.player) + ", " + minecraft.level.getEntity(pig)));
+        }
+        return view;
+    }
+
+    ShipFrame frame(Minecraft minecraft) {
+        return RideShips.get(minecraft.level, id).frame();
+    }
+
+    /** The player sits down in the seat one block east of the deck's middle and two south, as they would by hand. */
+    void sitDown() {
+        server.runOnServer(s -> {
+            ShipFrame frame = ship(s).frame();
+            Entity player = player(s);
+            Vec3 at = frame.toWorld(new Vec3(1.5, 2, 1.4));
+            s.getCommands().performPrefixedCommand(s.createCommandSourceStack(), String.format(Locale.ROOT,
+                    "tp %s %.3f %.3f %.3f", player.getScoreboardName(), at.x, at.y, at.z));
+        });
+        waitAboard();
+        for (int t = 0; t < 4; t++) {
+            context.runOnClient(minecraft -> {
+                Vec3 target = frame(minecraft).toWorld(new Vec3(1.5, 2.4, 2.5));
+                Vec3 way = target.subtract(minecraft.player.getEyePosition()).normalize();
+                minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
+                minecraft.player.setXRot((float) -Math.toDegrees(Math.asin(way.y)));
+            });
+            context.waitTick();
+        }
+        context.getInput().pressMouse(InputConstants.MOUSE_BUTTON_RIGHT);
+        context.waitFor(minecraft -> SeatEntity.of(minecraft.player) != null, TIMEOUT);
+        context.waitTicks(3);
     }
 
     static void near(Vec3 is, Vec3 wanted, double tolerance, String what) {

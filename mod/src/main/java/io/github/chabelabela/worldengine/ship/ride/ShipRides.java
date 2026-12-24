@@ -42,6 +42,8 @@ import net.minecraft.world.phys.Vec3;
 public final class ShipRides {
     /** An entity this far from the box around the ship's blocks isn't aboard any more. */
     public static final double REACH = 4;
+    /** The same for a ship in orbit, which whoever floats beside it keeps going along with. */
+    public static final double ORBIT_REACH = 64;
     /** Leaning follows the ship's tilt by at most this much a tick (radians): a second for a quarter turn. */
     static final double LEAN_STEP = Math.PI / 40;
     /**
@@ -352,15 +354,23 @@ public final class ShipRides {
         }
     }
 
+    /** How far from the box around {@code ship}'s blocks those aboard may be. */
+    static double reach(RideShip ship) {
+        return ship.berthed() ? ORBIT_REACH : REACH;
+    }
+
     /** True if an entity aboard at {@code place} of {@code ship}, standing along {@code up}, is near enough to stay. */
     static boolean inReach(RideShip ship, Vec3 place) {
-        return ship.box().inflate(REACH).contains(place);
+        return ship.box().inflate(reach(ship)).contains(place);
     }
 
     // ------------------------------------------------------------------------------------------------ being carried
 
-    /** Ships fly less far than this in a tick: 400 m/s are 20 blocks. */
-    public static final double MAX_FLOWN = 32;
+    /**
+     * A ship that goes further than this in a tick takes those aboard along through whatever is in the world: it was put
+     * elsewhere, or flies over 640 m/s, and looking at all there is on the way would take too long.
+     */
+    static final double MAX_FLOWN = 32;
 
     /**
      * One tick of ships moving, for an entity whose movement is worked out here, before it moves itself: it is carried
@@ -443,7 +453,7 @@ public final class ShipRides {
     /** As much of {@code way} as the world's blocks let {@code entity} go. */
     private static Vec3 throughWorld(Entity entity, Vec3 way) {
         if (way.lengthSqr() > MAX_FLOWN * MAX_FLOWN) {
-            return way; // the ship was put elsewhere rather than flown there
+            return way;
         }
         return Entity.collideBoundingBox(entity, way, entity.getBoundingBox(), entity.level(), List.of());
     }
@@ -510,34 +520,43 @@ public final class ShipRides {
                 : riding.lean.lerp(towards, LEAN_STEP / angle).normalize();
     }
 
-    // ------------------------------------------------------------------------------------------------ crossing seams
+    // ------------------------------------------------------------------------------------------------ jumping
 
     /**
-     * {@code entity}, aboard a ship that crosses a seam, goes with it, and so does whoever rides it: all of what they
-     * do in the world, now and a tick ago, is on the other side.
+     * {@code entity}, aboard a ship that jumps, goes with it, and so does whoever rides it: all of what they do in the
+     * world is where the ship goes, and what they did a tick ago too, by the jump {@code before} takes that along by.
      */
-    public static void jump(Entity entity, SeamJump jump) {
-        jumpAlone(entity, jump);
-        entity.getIndirectPassengers().forEach(passenger -> jumpAlone(passenger, jump));
+    public static void jump(Entity entity, ShipJump jump, ShipJump before) {
+        jumpAlone(entity, jump, before);
+        entity.getIndirectPassengers().forEach(passenger -> jumpAlone(passenger, jump, before));
     }
 
-    private static void jumpAlone(Entity entity, SeamJump jump) {
-        Vec3 before = jump.move(new Vec3(entity.xo, entity.yo, entity.zo));
-        Vec3 old = jump.move(new Vec3(entity.xOld, entity.yOld, entity.zOld));
+    private static void jumpAlone(Entity entity, ShipJump jump, ShipJump before) {
+        Vec3 last = before.move(new Vec3(entity.xo, entity.yo, entity.zo));
+        Vec3 old = before.move(new Vec3(entity.xOld, entity.yOld, entity.zOld));
         entity.setPos(jump.move(entity.position()));
-        entity.xo = before.x;
-        entity.zo = before.z;
+        entity.xo = last.x;
+        entity.yo = last.y;
+        entity.zo = last.z;
         entity.xOld = old.x;
+        entity.yOld = old.y;
         entity.zOld = old.z;
-        entity.setDeltaMovement(jump.turn(entity.getDeltaMovement()));
-        entity.setYRot(jump.turn(entity.getYRot()));
-        entity.yRotO = jump.turn(entity.yRotO);
+        // What stands is always about to fall; that stays straight down, or it would slip across the deck.
+        Vec3 falling = entity.onGround() ? new Vec3(0, entity.getDeltaMovement().y, 0) : Vec3.ZERO;
+        entity.setDeltaMovement(jump.turn(entity.getDeltaMovement().subtract(falling)).add(falling));
+        ShipJump.Look faces = jump.turn(new ShipJump.Look(entity.getYRot(), entity.getXRot()));
+        ShipJump.Look faced = before.turn(new ShipJump.Look(entity.yRotO, entity.xRotO));
+        boolean turned = faces.yaw() != entity.getYRot();
+        entity.setYRot(faces.yaw());
+        entity.setXRot(faces.pitch());
+        entity.yRotO = near(faced.yaw(), faces.yaw());
+        entity.xRotO = faced.pitch();
         if (entity instanceof LivingEntity living) {
-            living.yBodyRot = jump.turn(living.yBodyRot);
-            living.yBodyRotO = jump.turn(living.yBodyRotO);
-            living.yHeadRot = jump.turn(living.yHeadRot);
-            living.yHeadRotO = jump.turn(living.yHeadRotO);
-            if (jump.turns() != 0 && entity.level().isClientSide()) {
+            living.yBodyRot = yaw(jump, living.yBodyRot);
+            living.yBodyRotO = near(yaw(before, living.yBodyRotO), living.yBodyRot);
+            living.yHeadRot = yaw(jump, living.yHeadRot);
+            living.yHeadRotO = near(yaw(before, living.yHeadRotO), living.yHeadRot);
+            if (turned && entity.level().isClientSide()) {
                 living.lerpHeadTo(living.yHeadRot, 1); // it was turning to a look from before; the next is on its way
             }
         }
@@ -553,9 +572,25 @@ public final class ShipRides {
         if (riding != null) {
             riding.frame = riding.frame == null ? null : riding.frame.jump(jump);
             riding.lean = jump.turn(riding.lean);
-            riding.leanBefore = jump.turn(riding.leanBefore);
+            riding.leanBefore = before.turn(riding.leanBefore);
             riding.carried = jump.turn(riding.carried);
+            if (riding.ship != 0 && riding.frame != null && !riding.seated && !riding.stuck) {
+                // On its side on the ground, a ship is upright in orbit, or the other way round.
+                Direction up = riding.frame.up(riding.up);
+                riding.boarded |= up != riding.up;
+                riding.up = up;
+            }
         }
+    }
+
+    /** A body's or a head's yaw after {@code jump}. */
+    private static float yaw(ShipJump jump, float yaw) {
+        return jump.turn(new ShipJump.Look(yaw, 0)).yaw();
+    }
+
+    /** {@code yaw} as the angle that is nearest to {@code to}, so that nothing turns the long way round. */
+    private static float near(float yaw, float to) {
+        return to + Mth.wrapDegrees(yaw - to);
     }
 
     // ------------------------------------------------------------------------------------------------ being told

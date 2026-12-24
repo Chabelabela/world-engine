@@ -12,8 +12,8 @@ public final class ShipGeometry {
 
     /**
      * The world box (min x, y, z, max x, y, z) that a ship's blocks, from {@code min} to {@code max} inclusive in its
-     * frame, fill at {@code m}, grown by {@code margin} blocks and by how far any of its blocks can travel in
-     * {@link #LOOKAHEAD} seconds at its speed and spin.
+     * frame, fill at {@code m} and on the way it goes in the next {@link #LOOKAHEAD} seconds, grown by {@code margin}
+     * blocks and by how far its spin can move any of its blocks in that time.
      */
     public static double[] worldBox(ShipMotion m, int[] min, int[] max, double margin) {
         double[] box = {Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE, -Double.MAX_VALUE, -Double.MAX_VALUE,
@@ -32,12 +32,12 @@ public final class ShipGeometry {
         double sy = max[1] + 1 - min[1];
         double sz = max[2] + 1 - min[2];
         double reach = Math.sqrt(sx * sx + sy * sy + sz * sz); // no block is further than this from the centre of mass
-        double speed = Math.sqrt(m.vx() * m.vx() + m.vy() * m.vy() + m.vz() * m.vz());
         double spin = Math.sqrt(m.wx() * m.wx() + m.wy() * m.wy() + m.wz() * m.wz());
-        double grow = margin + LOOKAHEAD * (speed + spin * reach);
+        double grow = margin + LOOKAHEAD * spin * reach;
         for (int i = 0; i < 3; i++) {
-            box[i] -= grow;
-            box[i + 3] += grow;
+            double way = LOOKAHEAD * (i == 0 ? m.vx() : i == 1 ? m.vy() : m.vz());
+            box[i] += Math.min(way, 0) - grow;
+            box[i + 3] += Math.max(way, 0) + grow;
         }
         return box;
     }

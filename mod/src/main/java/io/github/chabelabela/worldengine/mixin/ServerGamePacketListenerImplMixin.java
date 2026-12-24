@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import java.util.Set;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -38,9 +39,9 @@ abstract class ServerGamePacketListenerImplMixin implements HostRiders.Listener 
     @WrapMethod(method = "handlePlayerPositionChange")
     private void worldengine$moveInShip(double x, double y, double z, float yRot, float xRot, boolean onGround,
             boolean horizontalCollision, Operation<Void> original) {
-        float yaw = HostRiders.yaw(player, yRot);
-        HostRiders.move(player, x, y, z, (toX, toY, toZ) -> original.call(toX, toY, toZ, yaw, xRot, onGround,
-                horizontalCollision));
+        ShipJump.Look look = HostRiders.look(player, new ShipJump.Look(yRot, xRot));
+        HostRiders.move(player, x, y, z, (toX, toY, toZ) -> original.call(toX, toY, toZ, look.yaw(), look.pitch(),
+                onGround, horizontalCollision));
     }
 
     @Inject(method = "teleport(Lnet/minecraft/world/entity/PositionMoveRotation;Ljava/util/Set;)V", at = @At("TAIL"))

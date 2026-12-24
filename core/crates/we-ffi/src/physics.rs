@@ -362,8 +362,8 @@ pub unsafe extern "C" fn we_physics_remove_ship(world: *mut WePhysics, id: u32) 
     guard(|| status(world.0.remove_ship(id)))
 }
 
-/// Moves ship `id`, on a surface, to `motion` (13 doubles) at once, and wakes it if
-/// that changes its pose or velocities.
+/// Moves ship `id` to `motion` (13 doubles) in the level at once, and wakes it if
+/// that changes its pose or velocities. A ship in orbit leaves it for there.
 ///
 /// # Safety
 /// `world` must be null or live; `motion` must be null or valid for reading 13 doubles.
@@ -381,7 +381,7 @@ pub unsafe extern "C" fn we_physics_set_ship_motion(
     }
     guard(|| {
         let motion = motion_from(&unsafe { read(motion, WE_PHYSICS_MOTION_LEN) });
-        orbit_status(world.0.set_ship_motion(id, &motion))
+        status(world.0.set_ship_motion(id, &motion))
     })
 }
 
@@ -1291,10 +1291,6 @@ mod tests {
             assert_eq!(we_physics_leave_orbit(w.0, 3), WE_ERR_FRAME);
             assert_eq!(we_physics_enter_orbit(w.0, 3), WE_OK);
             assert_eq!(we_physics_enter_orbit(w.0, 3), WE_ERR_FRAME);
-            assert_eq!(
-                we_physics_set_ship_motion(w.0, 3, start.as_ptr()),
-                WE_ERR_FRAME
-            );
             let up = records(&w)[0];
             assert_eq!((up[0], up[21], up[23]), (3.0, 0.0, 0.0));
             let radius = up[1..4].iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -1314,6 +1310,11 @@ mod tests {
             let mut clock = [0.0; 3];
             assert_eq!(we_physics_read_clock(w.0, clock.as_mut_ptr()), WE_OK);
             assert!((clock[0] - 7.1).abs() < 1e-12 && (clock[1] - 500.1).abs() < 1e-9);
+            // Put in the level, it isn't in orbit any more.
+            assert_eq!(we_physics_set_ship_motion(w.0, 3, start.as_ptr()), WE_OK);
+            assert_eq!(we_physics_leave_orbit(w.0, 3), WE_ERR_FRAME);
+            let put = records(&w)[0];
+            assert_eq!((put[21], &put[1..14]), (-1.0, &start[..]));
             assert_eq!(we_physics_set_planets(w.0, 0.0, 0.0), WE_OK);
             assert_eq!(we_physics_set_planets(w.0, f64::NAN, 0.0), WE_ERR_INVALID);
             assert_eq!(

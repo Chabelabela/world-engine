@@ -37,11 +37,11 @@ public class FlightGameTests {
     /** The feet of a player who sits on the cushion of the seat at (0, 0, -2). */
     private static final Vec3 SEATED = new Vec3(0.5, ControlSeatBlock.CUSHION - 0.6, -1.5);
 
-    private static void set(Deck deck, int x, int y, int z, BlockState state) {
+    static void set(Deck deck, int x, int y, int z, BlockState state) {
         deck.level.setBlock(deck.ship.anchor().offset(x, y, z), state, Block.UPDATE_ALL);
     }
 
-    private static BlockState thruster(Direction nozzle) {
+    static BlockState thruster(Direction nozzle) {
         return WorldEngineBlocks.thruster().defaultBlockState().setValue(ThrusterBlock.FACING, nozzle);
     }
 
@@ -50,7 +50,7 @@ public class FlightGameTests {
     }
 
     /** A thruster under each corner, wheels under the middle, and a seat that faces north at (0, 0, -2). */
-    private static void rocket(Deck deck) {
+    static void rocket(Deck deck) {
         for (int[] at : new int[][] {{-3, -3}, {3, -3}, {-3, 3}, {3, 3}}) {
             set(deck, at[0], -2, at[1], thruster(Direction.DOWN));
         }
@@ -61,7 +61,7 @@ public class FlightGameTests {
         deck.tick(3);
     }
 
-    private static ServerPlayer aboard(Deck deck, double x, double y, double z) {
+    static ServerPlayer aboard(Deck deck, double x, double y, double z) {
         ServerPlayer player = RideGameTests.player(deck.helper, deck.at(x, y, z));
         RideGameTests.send(player, deck.ship.id(), new Vec3(x, y, z), player.position());
         deck.helper.assertTrue(Riding.ship(player) == deck.ship.id(), "aboard");
@@ -75,14 +75,14 @@ public class FlightGameTests {
                 new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false), 1));
     }
 
-    private static SeatEntity sit(Deck deck, ServerPlayer player) {
+    static SeatEntity sit(Deck deck, ServerPlayer player) {
         use(deck, player, 0, 0, -2);
         SeatEntity seat = SeatEntity.of(player);
         deck.helper.assertTrue(seat != null, "sits");
         return seat;
     }
 
-    private static void leave(ServerPlayer player) {
+    static void leave(ServerPlayer player) {
         player.level().getServer().getPlayerList().remove(player);
     }
 

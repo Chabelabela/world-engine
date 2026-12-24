@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.mixin.ServerLevelAccessor;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -17,11 +18,14 @@ import java.util.Set;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -37,6 +41,8 @@ public final class HostRiders {
     static final double JOIN_DISTANCE = 8;
     /** The seconds a client's ship may be behind the server's, for the distance above. */
     static final double JOIN_LAG = 1;
+    /** A client that is this many jumps behind won't say so any more. */
+    private static final int MOST_AHEAD = 8;
 
     /** Where a player who logs out aboard a ship is in it: saved with the player. */
     public record Berth(int ship, Vec3 place, Direction up) {
@@ -73,7 +79,7 @@ public final class HostRiders {
         ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Aboard.TYPE,
                 (payload, context) -> told(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.Jumped.TYPE,
-                (payload, context) -> followed(context.player(), payload));
+                (payload, context) -> followed(context.player()));
         ServerPlayConnectionEvents.JOIN.register((listener, sender, server) -> comeBack(listener.player));
     }
 
@@ -91,7 +97,7 @@ public final class HostRiders {
             }
         }
         for (RideShip ship : ships) {
-            near.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.REACH),
+            near.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.reach(ship)),
                     entity -> !(entity instanceof Player)));
         }
         near.addAll(level.players());
@@ -174,20 +180,20 @@ public final class HostRiders {
     }
 
     /**
-     * {@code ship} crosses a seam by {@code jump}, and everyone aboard with it. The clients of those players who are
-     * {@code told} have heard already: they move whom they show by themselves.
+     * {@code ship} makes {@code jump}, and everyone aboard with it. The clients of those players who are {@code told}
+     * have heard already: they move whom they show by themselves.
      */
-    public void jump(RideShip ship, SeamJump jump, Predicate<ServerPlayer> told) {
+    public void jump(RideShip ship, ShipJump jump, Predicate<ServerPlayer> told) {
         // Whoever came aboard since the last tick too.
         Set<Entity> along = Collections.newSetFromMap(new IdentityHashMap<>());
         along.addAll(aboard);
         along.addAll(seats);
         along.addAll(level.players());
-        along.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.REACH)));
+        along.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.reach(ship))));
         along.removeIf(entity -> entity.isRemoved() || entity.isPassenger() || entity.level() != level
                 || Riding.ship(entity) != ship.id());
         for (Entity entity : along) {
-            ShipRides.jump(entity, jump);
+            ShipRides.jump(entity, jump, jump);
         }
         // Only now, as whom a player sees depends on where the others are.
         for (Entity entity : along) {
@@ -196,28 +202,75 @@ public final class HostRiders {
         }
     }
 
-    private static void jumped(Entity entity, SeamJump jump, Predicate<ServerPlayer> told) {
+    private static void jumped(Entity entity, ShipJump jump, Predicate<ServerPlayer> told) {
         if (entity instanceof ServerPlayer player && player.connection != null) {
             if (told.test(player)) {
                 Riding riding = Riding.make(player);
-                riding.turnsAhead = riding.turnsAhead + jump.turns() & 3;
+                riding.ahead.add(jump);
+                if (riding.ahead.size() > MOST_AHEAD) {
+                    riding.ahead.remove();
+                }
             }
             movedAlong(player);
         }
     }
 
-    /** {@code player}'s client has made a jump too: its looks are from after it now. */
-    public static void followed(ServerPlayer player, ShipPayloads.Jumped payload) {
-        Riding riding = Riding.of(player);
-        if (riding != null && riding.turnsAhead != 0) {
-            riding.turnsAhead = riding.turnsAhead - payload.turns() & 3;
+    /**
+     * Everything in the plot of {@code ship}, which has been in orbit and is about to come down, is aboard from now on
+     * or, if it can't be, is listed: it has gone along with the ship all the time.
+     */
+    public List<Entity> gather(RideShip ship) {
+        BlockPos anchor = ship.anchor();
+        double half = Shipyard.PLOT_SIZE / 2.0;
+        AABB plot = new AABB(anchor.getX() - half, level.getMinY() - 64.0, anchor.getZ() - half, anchor.getX() + half,
+                level.getMaxY() + 65.0, anchor.getZ() + half);
+        List<Entity> others = new ArrayList<>();
+        for (Entity entity : level.getEntities((Entity) null, plot, any -> true)) { // also spectators
+            if (entity.isPassenger() || entity instanceof SeatEntity || entity instanceof BlockAttachedEntity) {
+                continue; // what hangs on the ship's blocks stays with them
+            }
+            if (Riding.ship(entity) == ship.id()) {
+                aboard.add(entity);
+            } else if (!(entity instanceof Player) && ShipRides.takesPart(entity)) {
+                ShipRides.board(entity, ship);
+                aboard.add(entity);
+            } else {
+                others.add(entity);
+            }
+        }
+        return others;
+    }
+
+    /** Takes {@code entity}, which {@link #gather} listed, along by {@code jump}, with the speed {@code ship} has. */
+    public void bring(Entity entity, RideShip ship, ShipJump jump) {
+        if (entity instanceof ServerPlayer player) {
+            Vec3 at = jump.move(player.position());
+            ShipJump.Look look = jump.turn(new ShipJump.Look(player.getYRot(), player.getXRot()));
+            player.connection.teleport(at.x, at.y, at.z, look.yaw(), look.pitch());
+        } else {
+            ShipRides.jump(entity, jump, jump);
+            entity.setDeltaMovement(entity.getDeltaMovement().add(ship.velocityAt(entity.position())));
         }
     }
 
-    /** The yaw a player's client told, as it is on the side of the seams their ship has crossed. */
-    public static float yaw(ServerPlayer player, float told) {
+    /** {@code player}'s client has made a jump too: its looks are from after it now. */
+    public static void followed(ServerPlayer player) {
         Riding riding = Riding.of(player);
-        return riding == null || riding.turnsAhead == 0 ? told : told + 90.0F * riding.turnsAhead;
+        if (riding != null) {
+            riding.ahead.poll();
+        }
+    }
+
+    /** The look a player's client told, as it is where their ship has jumped to since. */
+    public static ShipJump.Look look(ServerPlayer player, ShipJump.Look told) {
+        Riding riding = Riding.of(player);
+        ShipJump.Look look = told;
+        if (riding != null) {
+            for (ShipJump jump : riding.ahead) {
+                look = jump.turn(look);
+            }
+        }
+        return look;
     }
 
     /** {@code ship} is about to be gone: everyone aboard goes on with the speed it had. */

@@ -58,7 +58,9 @@ import net.minecraft.world.phys.Vec3;
  *       those aboard who moved in it, in {@link ShipPayloads.Riders}, and how the water in its hull stands, in
  *       {@link ShipPayloads.Holds} and {@link ShipPayloads.Levels}.
  * </ul>
- * A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
+ * A ship in orbit is in its plot, and seen by those who are there with it.
+ *
+ * <p>A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
  * this sync last knew.
  */
 public final class ShipSync {
@@ -239,6 +241,25 @@ public final class ShipSync {
         }
     }
 
+    /**
+     * {@code ship} goes to {@code to} at once, where it has nothing to do with where it was: into orbit or back.
+     * Everyone who sees it is told at once, as for {@link #jump}.
+     */
+    public void handOff(ShipRecord ship, ShipMotion to) {
+        trackNext = true;
+        Watched w = watched.get(ship.id());
+        if (w == null) {
+            return;
+        }
+        w.sent = to;
+        for (UUID viewer : w.viewers) {
+            Viewer v = known.get(viewer);
+            if (v != null) {
+                v.send(new ShipPayloads.Handoff(ship.id(), to));
+            }
+        }
+    }
+
     /** Whether {@code viewer} has been sent ship {@code id}, and not told to forget it. */
     public boolean sees(UUID viewer, int id) {
         Watched w = watched.get(id);
@@ -371,7 +392,10 @@ public final class ShipSync {
             }
             double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), 0);
             for (Viewer v : known.values()) {
-                double d = distance(box, v.position());
+                Vec3 at = v.position();
+                // A ship in orbit is in its plot, where only those aboard see it.
+                double d = ship.berthed() && Shipyard.plotAt(Mth.floor(at.x), Mth.floor(at.z)) != ship.plot()
+                        ? Double.POSITIVE_INFINITY : distance(box, at);
                 boolean sees = w != null && w.viewers.contains(v.id());
                 if (!sees && d <= v.viewDistance()) {
                     if (w == null && d > AT_ONCE && !plotLoaded(ship)) {
@@ -727,7 +751,10 @@ public final class ShipSync {
      * Keeps {@code ship}'s plot chunks, and those it may be built into next, loaded and ticking: radius 1, as a chunk
      * only ticks (and vanilla only reports its block changes) one ticket level above merely loaded.
      */
-    private void keepPlotLoaded(ShipRecord ship) {
+    public void keepPlotLoaded(ShipRecord ship) {
+        if (ticket == null) {
+            return;
+        }
         BlockPos anchor = ship.anchor();
         int[] min = ship.min();
         int[] max = ship.max();

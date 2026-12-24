@@ -2,12 +2,13 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipCopy;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -153,11 +154,22 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     /** The ship crosses a seam: all this client has of where it is goes along. */
-    void jump(SeamJump jump) {
+    void jump(ShipJump jump) {
         track.jump(jump);
         frame = frame == null ? null : frame.jump(jump);
         before = before == null ? null : before.jump(jump);
         velocity = jump.turn(velocity);
+    }
+
+    /**
+     * The ship is somewhere else at once: in orbit, or back on the ground. It is there now and was a tick ago, whatever
+     * this client still had to show of the way there.
+     */
+    void put(ShipMotion to) {
+        track.put(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
+        frame = new ShipFrame(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
+        before = frame;
+        velocity = new Vec3(to.vx(), to.vy(), to.vz());
     }
 
     // ------------------------------------------------------------------------------------------------ flight

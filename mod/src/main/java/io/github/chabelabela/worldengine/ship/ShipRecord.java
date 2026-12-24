@@ -7,12 +7,14 @@ import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
+import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 
@@ -23,6 +25,9 @@ import net.minecraft.world.phys.AABB;
  * <p>The ship's frame is its plot's: block (x, y, z) of the ship is the plot block {@code anchor + (x, y, z)}, and the
  * motion places the anchor block's corner in the world. The motion is updated by the server thread from the physics
  * thread's snapshots; the mass is set by the physics thread when the ship is added.
+ *
+ * <p>While the ship is in orbit ({@link #orbit}), it is at its plot for all that is in the level: its frame is where its
+ * blocks are, and stands still ({@link #berthed}). How it moves in space is {@link #inOrbit}.
  */
 public final class ShipRecord implements RideShip {
     public static final Codec<ShipRecord> CODEC = RecordCodecBuilder.create(i -> i.group(
@@ -36,13 +41,20 @@ public final class ShipRecord implements RideShip {
             Codec.floatRange(-1, 1).optionalFieldOf("throttle", 0F).forGetter(ShipRecord::throttle),
             Codec.BOOL.optionalFieldOf("assist", true).forGetter(ShipRecord::assist),
             Codec.DOUBLE.listOf().optionalFieldOf("water", List.of()).forGetter(s -> Doubles.asList(s.water())),
-            Codec.doubleRange(0, Double.MAX_VALUE).optionalFieldOf("ballast", 0.0).forGetter(ShipRecord::ballast))
-            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water, ballast) -> {
+            Codec.doubleRange(0, Double.MAX_VALUE).optionalFieldOf("ballast", 0.0).forGetter(ShipRecord::ballast),
+            Codec.INT.optionalFieldOf("orbits").forGetter(s -> Optional.ofNullable(s.orbit).map(ShipOrbit::body)),
+            Codec.DOUBLE.listOf(13, 13).optionalFieldOf("in_orbit").forGetter(
+                    s -> Optional.ofNullable(s.inOrbit).map(ShipRecord::motionList)))
+            .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water, ballast, orbits,
+                    inOrbit) -> {
                 ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
                         new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
                 ship.setControls(throttle, assist);
                 ship.setBallast(ballast);
                 ship.water = water.size() % 4 == 0 ? Doubles.toArray(water) : new double[0];
+                if (orbits.isPresent() && inOrbit.isPresent()) {
+                    ship.setOrbit(new ShipOrbit(orbits.get(), 0, 0), motionOf(inOrbit.get()));
+                }
                 return ship;
             }));
 
@@ -55,6 +67,8 @@ public final class ShipRecord implements RideShip {
     private int blockCount;
     private volatile ShipMotion motion;
     private volatile ShipMass mass;
+    private ShipOrbit orbit;
+    private ShipMotion inOrbit;
     private ShipFrame frame;
     private ShipFrame before;
     private final ShipParts parts = new ShipParts();
@@ -134,7 +148,10 @@ public final class ShipRecord implements RideShip {
         return motion;
     }
 
+    /** The ship is on the ground's side, and moves so. */
     void setMotion(ShipMotion motion) {
+        orbit = null;
+        inOrbit = null;
         this.motion = motion;
         ShipFrame now = frameOf(motion);
         if (!now.samePlace(frame)) {
@@ -142,8 +159,47 @@ public final class ShipRecord implements RideShip {
         }
     }
 
+    /** What the ship is in orbit about, or null while it is on the ground's side. */
+    public ShipOrbit orbit() {
+        return orbit;
+    }
+
+    /** How the ship moves in space while it is in {@link #orbit}, or null: see {@link ShipOrbit}. */
+    public ShipMotion inOrbit() {
+        return inOrbit;
+    }
+
+    /** The ship is in orbit, and moves so in space. */
+    void setOrbit(ShipOrbit orbit, ShipMotion inOrbit) {
+        if (this.orbit == null) {
+            motion = berth();
+            frame = frameOf(motion);
+            before = frame;
+        }
+        this.orbit = orbit;
+        this.inOrbit = inOrbit;
+    }
+
+    /** Where the ship is in the level while it is in orbit: where its blocks are kept. */
+    ShipMotion berth() {
+        BlockPos anchor = anchor();
+        return ShipMotion.at(anchor.getX(), anchor.getY(), anchor.getZ());
+    }
+
+    /** The ship, in orbit until now, is on the ground's side, and moves so: also a tick ago. */
+    void comeDown(ShipMotion motion) {
+        setMotion(motion);
+        before = frameOf(new ShipMotion(motion.x() - motion.vx() / 20, motion.y() - motion.vy() / 20,
+                motion.z() - motion.vz() / 20, motion.qx(), motion.qy(), motion.qz(), motion.qw(), 0, 0, 0, 0, 0, 0));
+    }
+
+    @Override
+    public boolean berthed() {
+        return orbit != null;
+    }
+
     /** The ship crosses a seam: it is where it was, and was a tick ago, on the other side. */
-    void jump(SeamJump jump) {
+    void jump(ShipJump jump) {
         motion = jump.move(motion);
         frame = frameOf(motion);
         before = before.jump(jump);
@@ -202,7 +258,7 @@ public final class ShipRecord implements RideShip {
         return true;
     }
 
-    private static ShipFrame frameOf(ShipMotion m) {
+    static ShipFrame frameOf(ShipMotion m) {
         return new ShipFrame(m.x(), m.y(), m.z(), m.qx(), m.qy(), m.qz(), m.qw());
     }
 
