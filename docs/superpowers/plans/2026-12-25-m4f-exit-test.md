@@ -69,11 +69,11 @@ In a new world with World Type **World Engine**, in creative mode.
 
 | What | How | Result |
 |---|---|---|
-| The ascent | client test, limits of 80 of 255 while there are chunks and 12 above | the largest change is 31 to 60 of 255 from run to run while there are chunks, and 10 above; never more than 190,000 quads in 152 draws |
+| The ascent | client test, limits of 80 of 255 while there are chunks and 12 above | the largest change is 27 to 60 of 255 from run to run while there are chunks, and 10 above; never more than 190,000 quads in 152 draws |
 | The moon from home, and home from the moon | client test, size and place of the disc | 584 and 9,040 pixels, none beside, no gaps |
 | F3 line, command, button | client test | pass |
 | Chunks and tiles look alike | client test, the same views both ways | 5.5 and 4.3 of 255 apart |
-| No line where chunks end | client test: pixels in a shallow sea that are clearly bluer than those above and below | 84, where the version with the line has 1,418 |
+| No line where chunks end | client test: pixels in a shallow sea that are clearly bluer than those above and below | 84, and 103 with Sodium, where 400 are allowed. The version with the line has 1,418 |
 | A chunk is there wherever the far ground leaves room for it | unit test against Minecraft's own rule for which chunks a player gets | pass |
 | Most work in a frame | all client tests of M4 | 888,612 quads and 314 draws, of 1,000,000 and 400 |
 | Two players on a dedicated server | the built mod, each player 80 ms away and up to 60 ms more: a tower is built, both fly to orbit, the server restarts, both come back and land | pass. Both see the tower from 600 m, the same 337 pixels of it before the restart, after it, and after the flight |
