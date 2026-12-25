@@ -14,6 +14,8 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.Clock;
+import io.github.chabelabela.worldengine.client.GpuTimes;
 import io.github.chabelabela.worldengine.client.far.FarTerrain.Mesh;
 import io.github.chabelabela.worldengine.client.far.FarTerrain.Planet;
 import io.github.chabelabela.worldengine.client.far.TileTree.Node;
@@ -35,7 +37,6 @@ import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.state.LightmapRenderState;
 import net.minecraft.util.ARGB;
-import net.minecraft.util.Util;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.timeline.Timelines;
 import org.joml.FrustumIntersection;
@@ -109,6 +110,7 @@ public final class FarRenderer {
     private static int tiles;
     private static int quads;
     private static int draws;
+    private static double millis;
 
     private FarRenderer() {
     }
@@ -125,8 +127,19 @@ public final class FarRenderer {
         }
     }
 
+    /** Milliseconds the last frames took here on average, without what the GPU then does. */
+    public static double millis() {
+        return millis;
+    }
+
     /** Draws all planets in {@code view} as seen from {@code camera}. {@code clear} is how little the weather hides. */
     public static void draw(RenderTarget target, SpaceView view, Vec3 camera, Matrix4fc projection, float clear) {
+        long start = System.nanoTime();
+        drawAll(target, view, camera, projection, clear);
+        millis += ((System.nanoTime() - start) / 1.0E6 - millis) * 0.1;
+    }
+
+    private static void drawAll(RenderTarget target, SpaceView view, Vec3 camera, Matrix4fc projection, float clear) {
         tiles = 0;
         quads = 0;
         draws = 0;
@@ -176,6 +189,7 @@ public final class FarRenderer {
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                 () -> "World Engine far terrain", target.getColorTextureView(), Optional.empty(),
                 target.getDepthTextureView(), OptionalDouble.empty())) {
+            GpuTimes.begin(pass, GpuTimes.Part.GROUND);
             for (int i = 0; i < sights.size(); i++) {
                 RenderPipeline last = null;
                 for (Drawn one : drawn.get(i)) {
@@ -193,6 +207,7 @@ public final class FarRenderer {
                     draw(pass, one.mesh().faces(), one.faces);
                 }
             }
+            GpuTimes.end(pass, GpuTimes.Part.GROUND);
         }
     }
 
@@ -250,7 +265,7 @@ public final class FarRenderer {
         double roundness = charts == Charts.NONE ? 1 : roundness(camera);
         Ground ground = new Ground(sight.eye(), sight.toLevel(), radius, planet.height, FarTerrain.detail(), charts,
                 camera.y - LevelShape.SEA_LEVEL, roundness, flatTo(), frame);
-        double now = Util.getNanos() / 1.0e9;
+        double now = Clock.seconds();
         List<Drawn> drawn = new ArrayList<>();
         Vector3d at = new Vector3d();
         for (Node node : planet.tree.drawn()) {

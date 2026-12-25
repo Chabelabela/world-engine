@@ -34,8 +34,8 @@ public class FarClientGameTest implements FabricClientGameTest {
     private static final int MARK = 0xFF00FF;
     private static final int TIMEOUT = 2_400;
     /** Quads in a picture: twice as many triangles. */
-    private static final int MOST_QUADS = 1_000_000;
-    private static final int MOST_DRAWS = 400;
+    static final int MOST_QUADS = 1_000_000;
+    static final int MOST_DRAWS = 400;
 
     /** The middle of the moon's face E1. */
     private static final int MOON_X = 106_144;

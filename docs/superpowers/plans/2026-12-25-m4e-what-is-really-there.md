@@ -42,12 +42,14 @@ The core's ABI is now 14.
 | Kept and read again, at all levels, across faces' edges | server test | pass |
 | A chunk that is out of reach is still looked at, in time or when it goes | server test | pass |
 | Each of the 36,864 columns around a place has its true height | client test, on its server | none wrong |
-| A wood drawn from its blocks and from tiles, seen from 75 m above | client test, the same view both ways, squares of 8 × 8 pixels compared | 5.3 of 255 apart on average |
+| A wood drawn from its blocks and from tiles, seen from 75 m above | client test, the same view both ways, squares of 8 × 8 pixels compared; the shore of a sea likewise | 5.5 and 4.2 of 255 apart on average |
 | A red tower 600 m away: none, built, from 1,100 m above, torn down, built again as its chunk goes, world closed and opened again | client test, red pixels counted | there when it should be, gone when not |
 | No sky through the ground. Between trunks on a ridge it may be seen, up to 16 pixels below the leaves | client test, 17 views, three of them all around | 0 pixels |
 | The same picture with all drawn that is left out because it can't be seen | client test, 12 of these views | 0 pixels differ |
 
-Most work in a frame, in all those views: 980,253 quads (1.96 million triangles) and 340 draws. The limits are 2 million and 400.
+Most work in a frame, in all those views and those of the air and the clouds: 888,612 quads (1.78 million triangles) and 314 draws. The limits are 2 million and 400.
+
+That is after a correction. An earlier version of this record said 980,253 quads. It was counted before the ground under trees was shaded, which lets fewer quads be joined, and without the views of the air's and the clouds' tests. With both, the worst view had 1,147,458 quads, over the limit, as CI showed. Since then the finest tiles at the normal setting reach 352 m instead of 384 m.
 
 ## Limits
 
@@ -58,6 +60,6 @@ Most work in a frame, in all those views: 980,253 quads (1.96 million triangles)
 - **Worlds from before M4e** show what is there once their chunks have been loaded again.
 - **Light is the same everywhere of a kind.** Clearings are a little brighter than Minecraft's, whose ground is darker beside trees too. Lamps don't light the far terrain.
 - **Ships aren't in the far terrain.** They are drawn as ships, as far as Minecraft sends them.
-- The worst view is within 2% of the limit for triangles. M4f's timers show what that means on a GPU.
+- The worst view is within 12% of the limit for triangles. M4f's timers show what that means on a GPU.
 - If the server is killed rather than stopped, the last changes since the world was saved are lost, as Minecraft's own.
 - In a chunk with no leaves left standing, a wood that was cut down is gone from afar two seconds later. In a dense wood small clearings, less than a quarter of a chunk, aren't seen from far away.

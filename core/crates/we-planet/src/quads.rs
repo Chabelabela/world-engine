@@ -24,8 +24,9 @@ pub struct Shape {
     pub ground: i16,
 }
 
-/// The colours (0xRRGGBB) of a column: of its top and its sides, and of the ground under a tree or its trunk. Where there
-/// is no tree, those are the same.
+/// The colours (0xRRGGBB) of a column: of its top and its sides, of the ground under a tree or its trunk (where there is
+/// no tree, those are the same), and of what is below its top, where only a chunk that ends lets one look. If that has
+/// [`CLEAR`] in it the column is water, which one may look through: only what is a block down has that colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Paint {
@@ -33,7 +34,11 @@ pub struct Paint {
     pub side: u32,
     pub ground: u32,
     pub ground_side: u32,
+    pub below: u32,
 }
+
+/// See [`Paint`].
+pub const CLEAR: u32 = 1 << 24;
 
 /// The columns of a tile, row by row.
 #[derive(Clone, Copy, Debug)]
@@ -249,22 +254,32 @@ pub fn tile_quads(level: u32, own: Surface, parent: Surface) -> Vec<Quad> {
                     });
                 }
                 if let Some(chunk) = chunk {
-                    walls(&mut quads, block, facing, Seen::Cut, |here, beside| {
-                        // Column 1 is the tile's first, and that of its first chunk.
-                        let chunk_of =
-                            |(x, z): (usize, usize)| (x.div_ceil(chunk), z.div_ceil(chunk));
-                        let ends = chunk_of(here) != chunk_of(beside);
-                        let (here, beside) = (at(here.0, here.1), at(beside.0, beside.1));
-                        let (a, b) = (here.heights(|s| s.ground), beside.heights(|s| s.ground));
-                        let own = a[0].min(b[0]);
-                        let top = [own, own.min(a[1]).min(b[1])];
-                        let down = if ends { CURTAIN } else { 0 };
-                        (
-                            top,
-                            top.map(|top| top - down),
-                            [here.paints[0].ground_side; 2],
-                        )
-                    });
+                    // Column 1 is the tile's first, and that of its first chunk.
+                    let chunk_of = |(x, z): (usize, usize)| (x.div_ceil(chunk), z.div_ceil(chunk));
+                    // The first block of water is as blue as the rest of it: Minecraft's isn't quite as high.
+                    for first in [true, false] {
+                        walls(&mut quads, block, facing, Seen::Cut, |here, beside| {
+                            let ends = chunk_of(here) != chunk_of(beside);
+                            let (here, beside) = (at(here.0, here.1), at(beside.0, beside.1));
+                            let (a, b) = (here.heights(|s| s.ground), beside.heights(|s| s.ground));
+                            let own = a[0].min(b[0]);
+                            let top = [own, own.min(a[1]).min(b[1])];
+                            let paint = here.paints[0];
+                            let clear = paint.below & CLEAR != 0;
+                            let (from, to, color) = match (first, clear) {
+                                _ if !ends => (0, 0, 0),
+                                (true, true) => (0, 1, paint.side),
+                                (true, false) => (0, 0, 0),
+                                (false, true) => (1, CURTAIN, paint.below & !CLEAR),
+                                (false, false) => (0, CURTAIN, paint.below),
+                            };
+                            (
+                                top.map(|top| top - from),
+                                top.map(|top| top - to),
+                                [color; 2],
+                            )
+                        });
+                    }
                 }
             }
         }
@@ -417,6 +432,7 @@ mod tests {
                     side: if bare { ground_side } else { 0x40_0000 },
                     ground,
                     ground_side,
+                    below: ground_side,
                 }
             };
             Ground {
@@ -632,6 +648,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Under water they have its colour for a block, and that of what is seen through it from there on.
+    #[test]
+    fn curtains_of_water_are_blue_first() {
+        let sea = |across: usize| {
+            let mut sea = Ground::bare(across, |_, _| 7);
+            sea.paints.fill(Paint {
+                top: 1,
+                side: 2,
+                ground: 1,
+                ground_side: 2,
+                below: 3 | CLEAR,
+            });
+            sea
+        };
+        let (own, parent) = (sea(TILE_DATA), sea(PARENT_DATA));
+        let mut cells = [0; 2];
+        for quad in tile_quads(0, own.surface(), parent.surface()) {
+            if quad.seen == Seen::Cut {
+                let first = quad.top[0] == 7;
+                let (top, bottom, color) = if first {
+                    (7, 6, 2)
+                } else {
+                    (6, 7 - CURTAIN, 3)
+                };
+                assert_eq!((quad.top, quad.bottom), ([top; 2], [bottom; 2]));
+                assert_eq!(quad.color, [color; 2]);
+                cells[usize::from(first)] += quad.along_x * quad.along_z;
+            }
+        }
+        // Four sides of sixteen chunks.
+        assert_eq!(cells, [16 * 4 * 16; 2]);
     }
 
     #[test]

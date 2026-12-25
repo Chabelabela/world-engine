@@ -1,6 +1,8 @@
 package io.github.chabelabela.worldengine.client.ship;
 
+import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.space.SpacePlace;
+import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
@@ -23,6 +25,9 @@ final class OrbitTrack {
     /** A clock this many ticks off is set right at once. */
     private static final double OFF = 4;
 
+    /** So many seconds behind the server's its clock is, as a ship that isn't in orbit is ({@link PoseTrack#LATE}). */
+    private static final double LATE = PoseTrack.LATE / 20.0;
+
     private final NativeOrbits orbits;
     private SpacePayloads.Orbit told;
     /** The ships' clock here, at the end of this tick and the one before. */
@@ -37,7 +42,7 @@ final class OrbitTrack {
     OrbitTrack(NativeOrbits orbits, SpacePayloads.Orbit told) {
         this.orbits = orbits;
         this.told = told;
-        this.now = told.clock().ships();
+        this.now = told.clock().ships() - LATE;
         this.before = now;
     }
 
@@ -48,7 +53,7 @@ final class OrbitTrack {
 
     void tell(SpacePayloads.Orbit word) {
         SpacePlace shown = at(1);
-        double late = word.clock().ships() - now;
+        double late = word.clock().ships() - LATE - now;
         boolean off = word.warp() != told.warp() || Math.abs(late) > OFF * word.warp() / 20;
         now += off ? late : late * SETTLE;
         before += off ? late : late * SETTLE;
@@ -57,6 +62,40 @@ final class OrbitTrack {
         SpacePlace right = at(1);
         setOff(shown.place().sub(right.place(), new Vector3d()),
                 shown.turn().mul(right.turn().conjugate(new Quaterniond()), new Quaterniond()));
+    }
+
+    /**
+     * The ship has just come into orbit, and was drawn until now with its centre of mass and turned as {@code drawn}, some
+     * ticks after the server had it there: from there it goes on, and catches up little by little.
+     */
+    void goOnFrom(SpaceView.AtPlanet drawn) {
+        if (drawn.body() != told.body()) {
+            return;
+        }
+        double latest = told.clock().ships();
+        Vector3d there = atPlanet(latest);
+        Vector3d step = there.sub(atPlanet(latest - 0.05), new Vector3d());
+        double behind = step.lengthSquared() == 0 ? 0
+                : there.sub(drawn.place()).dot(step) / step.lengthSquared();
+        now = latest - Math.clamp(behind, 0, OFF) / 20;
+        before = now;
+        setOff(new Vector3d(), new Quaterniond());
+        SpacePlace right = at(1);
+        Quaterniond toSpace = toSpace(right.clock());
+        Vector3d place = toSpace.transform(new Vector3d(drawn.place()))
+                .add(SpacePlace.centre(orbits, told.body(), right.clock().planets()));
+        setOff(place.sub(right.place()), toSpace.mul(drawn.turn()).mul(right.turn().conjugate(new Quaterniond())));
+    }
+
+    /** Where the ship is when its clock says {@code time}, from the middle of its body and along the axes of that. */
+    private Vector3d atPlanet(double time) {
+        ShipMotion motion = motion(time);
+        return toSpace(told.clock().after(time - told.clock().ships())).conjugate()
+                .transform(new Vector3d(motion.x(), motion.y(), motion.z()));
+    }
+
+    private Quaterniond toSpace(SpaceClock clock) {
+        return SpaceView.toSpace(WorldEngineMod.core(), orbits.body(told.body()), clock.planets());
     }
 
     private void setOff(Vector3d metres, Quaterniond turn) {

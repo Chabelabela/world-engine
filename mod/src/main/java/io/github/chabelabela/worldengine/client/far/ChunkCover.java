@@ -123,6 +123,18 @@ public final class ChunkCover {
                 && (BITS[(z * ACROSS + x) >> 5] >>> (x & 31) & 1) != 0;
     }
 
+    /** {@link #draws} for eight by eight chunks from the given one on, a bit for each, row by row. */
+    public static long drawn(int chunkX, int chunkZ) {
+        if (!on) {
+            return -1;
+        }
+        long drawn = 0;
+        for (int i = 0; i < 64; i++) {
+            drawn |= draws(chunkX + (i & 7), chunkZ + (i >> 3)) ? 1L << i : 0;
+        }
+        return drawn;
+    }
+
     /** What there is of a chunk now, given what there was; null if there is no ground that could be drawn. */
     private static Chunk look(ClientLevel level, LevelRenderer renderer, int chunkX, int chunkZ, Chunk before,
             double now) {

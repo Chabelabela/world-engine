@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.client.far;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.Clock;
 import io.github.chabelabela.worldengine.client.far.TileTree.Node;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.far.FarPayloads;
@@ -160,11 +161,13 @@ public final class FarTerrain {
     /** Works out what to draw of the planets in {@code view}, null for none, and gets what is missing. */
     public static void look(SpaceView view) {
         filled = false;
+        OtherHorizons.update(view != null && FarSettings.get() != FarSettings.OFF
+                && ClientPlayNetworking.canSend(FarPayloads.Ask.TYPE));
         choose(view);
         if (filled) {
             Minecraft minecraft = Minecraft.getInstance();
             ChunkCover.update(minecraft.level, minecraft.gameRenderer.mainCamera().position(),
-                    Util.getNanos() / 1.0e9);
+                    Clock.seconds());
         } else {
             ChunkCover.off();
         }
@@ -187,7 +190,7 @@ public final class FarTerrain {
             PLANETS.values().forEach(planet -> planet.tree.restyle());
         }
         upload();
-        double now = Util.getNanos() / 1.0e9;
+        double now = Clock.seconds();
         List<Node> needed = new ArrayList<>();
         for (SpaceView.Sight sight : view.sights()) {
             Planet planet = PLANETS.computeIfAbsent(sight.body(), body -> new Planet(new TileTree(body,

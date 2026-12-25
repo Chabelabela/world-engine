@@ -49,9 +49,13 @@
     "client.RenderSectionMixin",
     "client.RenderSectionRegionMixin",
     "client.SkyRendererMixin",
+    "client.SodiumChunkRendererMixin",
     "client.SodiumLevelSliceMixin",
+    "client.SodiumRenderRegionMixin",
     "client.SoundEngineMixin",
     "client.SpriteContentsAccessor",
+    "client.VideoSettingsScreenMixin",
+    "client.VoxyRenderSystemMixin",
     "client.WeatherEffectRendererMixin"
   ],
   "injectors": {

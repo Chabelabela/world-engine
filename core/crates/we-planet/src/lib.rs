@@ -23,7 +23,7 @@ pub use columns::{ColumnsError, MAX_COLUMNS, fill_columns};
 pub use hash::{hash3, layer_seed, mix};
 pub use noise::{fbm, gradient};
 pub use quads::{
-    BLOCK, Facing, HEIGHT_OFFSET, PARENT_DATA, Paint, Quad, Seen, Shape, Surface, tile_quads,
+    BLOCK, CLEAR, Facing, HEIGHT_OFFSET, PARENT_DATA, Paint, Quad, Seen, Shape, Surface, tile_quads,
 };
 pub use terrain::{Biome, Column, MAX_HEIGHT, MIN_HEIGHT, PlanetKind, TERRAIN_VERSION, Terrain};
 pub use tiles::{

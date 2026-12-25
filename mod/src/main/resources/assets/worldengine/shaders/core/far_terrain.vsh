@@ -120,5 +120,5 @@ void main() {
     // Minecraft shades sides by the level's axes. Where it isn't flat they mean nothing: there all are alike.
     float shade = facing == 0u ? 1.0 : facing == 5u ? 0.5
             : mix(dot(vec2(0.6, 0.8), inside * inside) / max(dot(inside, inside), 1.0e-6), 0.7, higher.w);
-    color = mix(rgb(quad.z), rgb(quad.w), datum.w) * shade * (under ? 0.5 : 1.0);
+    color = mix(rgb(quad.z), rgb(quad.w), datum.w) * (under ? 1.0 : shade);
 }

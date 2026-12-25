@@ -109,12 +109,33 @@ public record SpaceView(double share, double bare, Matrix4f tilt, float sunAngle
                 globes(orbits, place, toLevel, horizon), sights(core, place, toLevel));
     }
 
+    /**
+     * Where something at {@code at} in the level, turned by {@code turn} there, is at the planet it belongs to: from the
+     * planet's middle, along the planet's own axes, which turn with it. Null where there is no planet.
+     */
+    public static AtPlanet atPlanet(Level level, Vec3 at, Quaterniond turn) {
+        SpaceView view = at(level, at, 1);
+        if (view == null) {
+            return null;
+        }
+        Sight own = view.sights.stream().filter(Sight::own).findFirst().orElseThrow();
+        return new AtPlanet(own.body, own.eye, own.toLevel.conjugate(new Quaterniond()).mul(turn), own.toLevel);
+    }
+
+    /** See {@link #atPlanet}. {@code toLevel} turns the planet's axes into the level's there. */
+    public record AtPlanet(int body, Vector3d place, Quaterniond turn, Quaterniond toLevel) {
+    }
+
+    /** Turns the own axes of {@code body} into those of space, when the planets' clock says {@code planets}. */
+    public static Quaterniond toSpace(NativeCore core, Body body, double planets) {
+        return new Quaterniond().rotationY(2 * Math.PI * ((planets / body.day()) % 1) + turnedAtStart(core, body));
+    }
+
     private static List<Sight> sights(NativeCore core, SpacePlace place, Quaterniond toLevel) {
         List<Sight> sights = new ArrayList<>();
         for (Body body : core.orbits().bodies()) {
             double planets = place.clock().planets();
-            double turned = 2 * Math.PI * ((planets / body.day()) % 1) + turnedAtStart(core, body);
-            Quaterniond toSpace = new Quaterniond().rotationY(turned);
+            Quaterniond toSpace = toSpace(core, body, planets);
             Quaterniond back = toSpace.conjugate(new Quaterniond());
             Vector3d eye = back.transform(new Vector3d(place.place())
                     .sub(SpacePlace.centre(core.orbits(), body.index(), planets)));

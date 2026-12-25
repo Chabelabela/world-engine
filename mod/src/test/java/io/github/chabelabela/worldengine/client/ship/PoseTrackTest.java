@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import org.junit.jupiter.api.Test;
 
@@ -101,5 +102,70 @@ class PoseTrackTest {
         still.add(at(1, 3));
         still.jump(jump);
         assertTrue(still.still());
+    }
+
+    /** Put somewhere, a ship goes on evenly from there, though the server's next poses come two ticks later. */
+    @Test
+    void whereItIsPutItGoesOnEvenly() {
+        PoseTrack track = new PoseTrack();
+        track.add(at(10, 5_000));
+        track.tick();
+        // 40 m/s along x, and a quarter turn a second about y.
+        track.put(new ShipMotion(100, 0, 0, 0, 0, 0, 1, 40, 0, 0, 0, Math.PI / 2, 0), null);
+        double last = track.at(1).x();
+        double lastTurn = turn(track);
+        assertEquals(94, last, 1e-9);
+        for (int t = 0; t < 8; t++) {
+            if (t >= 2) {
+                double angle = Math.PI / 4 * (t - 1) / 20;
+                track.add(new PoseTrack.Pose(11 + t, 100 + 2 * (t - 1), 0, 0, 0, Math.sin(angle), 0, Math.cos(angle)));
+            }
+            track.tick();
+            assertEquals(2, track.at(1).x() - last, 1e-9, "tick " + t);
+            assertEquals(Math.PI / 40, turn(track) - lastTurn, 1e-9, "tick " + t);
+            last = track.at(1).x();
+            lastTurn = turn(track);
+        }
+    }
+
+    /** However late what was drawn was, and however late the next poses come, no tick's way is much longer or shorter. */
+    @Test
+    void whereverItWasDrawnItGoesOnFromThere() {
+        for (int drawn = -4; drawn <= 1; drawn++) {
+            for (int late = 0; late <= 3; late++) {
+                PoseTrack track = new PoseTrack();
+                track.add(at(10, 5_000));
+                track.put(new ShipMotion(100, 0, 0, 0, 0, 0, 1, 40, 0, 0, 0, 0, 0), at(0, 100 + 2 * drawn));
+                double last = 100 + 2 * drawn;
+                for (int t = 0; t < 100; t++) {
+                    if (t >= late) {
+                        track.add(at(1_000 + t, 100 + 2 * (t - late + 1)));
+                    }
+                    track.tick();
+                    double way = track.at(1).x() - last;
+                    assertEquals(2, way, 0.15 * 4, drawn + ", " + late + " ticks late, tick " + t);
+                    last = track.at(1).x();
+                }
+                assertEquals(100 + 2 * (100 - late), last, 4.1, drawn + ", " + late); // at most two wait
+            }
+        }
+    }
+
+    private static double turn(PoseTrack track) {
+        PoseTrack.Pose pose = track.at(1);
+        return 2 * Math.atan2(pose.qy(), pose.qw());
+    }
+
+    /** One that is put to rest doesn't move. */
+    @Test
+    void whatIsPutToRestStays() {
+        PoseTrack track = new PoseTrack();
+        track.add(at(10, 5_000));
+        track.put(new ShipMotion(100, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0), null);
+        for (int t = 0; t < 5; t++) {
+            assertEquals(100, track.at(0.5F).x(), 0);
+            track.tick();
+        }
+        assertTrue(track.still());
     }
 }

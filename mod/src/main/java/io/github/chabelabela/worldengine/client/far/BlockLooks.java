@@ -45,8 +45,14 @@ final class BlockLooks {
     private static final float TRUNKS = 0.6F;
     private static final float AMONG_LEAVES = 0.93F;
 
-    /** The colours (0xRRGGBB) of a column's top and of its sides, and of what is under a tree. */
-    record Colors(int top, int side, int ground, int groundSide) {
+    /** How bright the earth is below the top blocks, where a chunk that ends lets one look. */
+    private static final float BELOW = 0.35F;
+
+    /**
+     * The colours (0xRRGGBB) of a column's top and of its sides, of what is under a tree, and of what is below its top
+     * ({@code we_planet::Paint}).
+     */
+    record Colors(int top, int side, int ground, int groundSide, int below) {
         /**
          * The colour of a side as tiles of {@code level} have it. Theirs stand for slopes of many blocks, on which one
          * sees more of the tops, the farther away they are.
@@ -58,7 +64,8 @@ final class BlockLooks {
         /** Paints a column of a tile of {@code level}. It has ground of its own if it is a {@code tree}. */
         void paint(Surface surface, int column, int level, boolean tree) {
             int sides = side(side, top, level);
-            surface.paint(column, top, sides, tree ? ground : top, tree ? side(groundSide, ground, level) : sides);
+            surface.paint(column, top, sides, tree ? ground : top, tree ? side(groundSide, ground, level) : sides,
+                    below);
         }
     }
 
@@ -70,6 +77,16 @@ final class BlockLooks {
             float rest = 1 - opacity;
             return new Mean(red * opacity + behind.red * rest, green * opacity + behind.green * rest,
                     blue * opacity + behind.blue * rest, opacity + behind.opacity * rest);
+        }
+
+        /** The same with something clear in front, as a GPU mixes them: as they are stored, not as light. */
+        Mean blended(Mean behind) {
+            return of(blended(red, behind.red), blended(green, behind.green), blended(blue, behind.blue), 1);
+        }
+
+        private int blended(float front, float behind) {
+            return Math.round(ARGB.linearToSrgbChannel(front) * opacity
+                    + ARGB.linearToSrgbChannel(behind) * (1 - opacity));
         }
 
         Mean covering(float share) {
@@ -130,21 +147,31 @@ final class BlockLooks {
         Mean top = face(look.top(), look.biome(), Direction.UP);
         Mean side = face(look.top(), look.biome(), Direction.NORTH);
         if (look.depth() == 0) {
-            return new Colors(top.rgb(), side.rgb(), top.rgb(), side.rgb());
+            return new Colors(top.rgb(), side.rgb(), top.rgb(), side.rgb(), side.times(BELOW).rgb());
         }
         Mean ground = face(look.bed(), look.biome(), Direction.UP);
         if (look.top().getBlock() instanceof LiquidBlock) {
-            // As far down there is less light: a level for each block of water, and Minecraft's curve for them.
-            float level = Math.max(0, 15 - look.depth()) / 15F;
-            top = top.over(ground.times(level / (4 - 3 * level)));
-            return new Colors(top.rgb(), top.rgb(), top.rgb(), top.rgb());
+            // As far down there is less light: a level for each block of water.
+            ground = ground.times(brightness(15 - look.depth()));
+            top = top.blended(ground);
+            // Minecraft's water is clear. Where its last chunk ends one looks through it, and sees no edge if there is
+            // more of the bed.
+            return new Colors(top.rgb(), top.rgb(), top.rgb(), top.rgb(), ground.rgb() | Surface.CLEAR);
         }
         ground = ground.times(UNDER_TREES);
         float light = look.top().is(BlockTags.LEAVES) ? AMONG_LEAVES : 1;
         top = top.times(light).covering(look.depth() / 100F).over(ground);
         side = side.times(light).covering(look.depth() / 100F).over(ground);
         Mean trunk = face(look.bed(), look.biome(), Direction.NORTH).times(TRUNKS);
-        return new Colors(top.rgb(), side.rgb(), ground.rgb(), trunk.rgb());
+        return new Colors(top.rgb(), side.rgb(), ground.rgb(), trunk.rgb(), trunk.times(BELOW).rgb());
+    }
+
+    /** How bright Minecraft shows blocks with so much light of the sky by day, with its own setting for that. */
+    private static float brightness(int level) {
+        float light = Math.max(0, level) / 15F;
+        light /= 4 - 3 * light;
+        float dark = 1 - light;
+        return (light + 1 - dark * dark * dark * dark) / 2;
     }
 
     private Mean face(BlockState state, Holder<Biome> biome, Direction direction) {

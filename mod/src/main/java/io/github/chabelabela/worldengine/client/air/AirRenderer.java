@@ -16,6 +16,7 @@ import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import io.github.chabelabela.worldengine.client.GpuTimes;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.air.Air.Weather;
 import io.github.chabelabela.worldengine.client.far.FarRenderer;
@@ -150,12 +151,14 @@ public final class AirRenderer {
         var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                 () -> "World Engine air", target.getColorTextureView(), Optional.empty())) {
+            GpuTimes.begin(pass, GpuTimes.Part.AIR);
             pass.setPipeline(RenderSystem.getCompiledPipeline(AIR));
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform("AirPlanet", uniforms.currentBuffer());
             pass.setUniform("Behind", behindView, nearest);
             pass.setUniform("BehindDepth", target.getDepthTextureView(), nearest);
             pass.draw(3, 1, 0, 0);
+            GpuTimes.end(pass, GpuTimes.Part.AIR);
         }
     }
 

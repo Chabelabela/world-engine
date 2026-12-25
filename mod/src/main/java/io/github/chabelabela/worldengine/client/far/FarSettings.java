@@ -15,7 +15,8 @@ public enum FarSettings {
     /** Only what Minecraft draws, and the planets in the sky as balls. */
     OFF(0),
     LOW(256),
-    NORMAL(384),
+    /** The most that keeps a wood seen from just above within 2 million triangles. */
+    NORMAL(352),
     HIGH(576);
 
     private static final String KEY = "farTerrain";

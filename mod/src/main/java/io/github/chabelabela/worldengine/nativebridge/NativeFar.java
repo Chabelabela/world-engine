@@ -47,11 +47,14 @@ public final class NativeFar {
     /**
      * What is seen of columns, row by row. {@code shapes} has 3 numbers for each, in metres above the datum: its top, and
      * for trees where their leaves begin and how high the ground is under them, elsewhere the same again. {@code paints}
-     * has 4 colours (0xRRGGBB) for each: of its top and its sides, and of the ground's top and sides.
+     * has 5 colours (0xRRGGBB) for each: of its top and its sides, of the ground's top and sides, and of what is below,
+     * with {@link #CLEAR} in it for water.
      */
     public record Surface(short[] shapes, int[] paints) {
         static final int SHAPE = 3;
-        static final int PAINT = 4;
+        static final int PAINT = 5;
+        /** {@code we_planet::CLEAR}: one may look through the column's top. */
+        public static final int CLEAR = 1 << 24;
 
         /** Room for {@code across} by {@code across} columns. */
         public Surface(int across) {
@@ -64,11 +67,12 @@ public final class NativeFar {
             shapes[SHAPE * column + 2] = (short) ground;
         }
 
-        public void paint(int column, int top, int side, int ground, int groundSide) {
+        public void paint(int column, int top, int side, int ground, int groundSide, int below) {
             paints[PAINT * column] = top;
             paints[PAINT * column + 1] = side;
             paints[PAINT * column + 2] = ground;
             paints[PAINT * column + 3] = groundSide;
+            paints[PAINT * column + 4] = below;
         }
 
         private boolean has(int columns) {

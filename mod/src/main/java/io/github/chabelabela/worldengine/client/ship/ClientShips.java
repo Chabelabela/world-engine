@@ -278,7 +278,7 @@ public final class ClientShips {
         if (ship != null) {
             ShipFrame now = ship.frame();
             ShipFrame before = ship.before();
-            ship.put(payload.to());
+            ship.put(payload.to(), level);
             if (now != null) {
                 ClientRiders.jump(ship, now.jumpTo(ship.frame()), before.jumpTo(ship.frame()), level);
             }

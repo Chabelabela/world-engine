@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.space.SpacePlace;
+import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
@@ -35,6 +36,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.Util;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -66,6 +68,8 @@ final class ClientShip implements RideShip, AutoCloseable {
     static final int GUESS_TICKS = 100;
     /** How vanilla sets a block the server tells of. */
     private static final int SERVER_FLAGS = Block.UPDATE_ALL | Block.UPDATE_KNOWN_SHAPE;
+    /** Metres off from where it is put from which on a ship just is there. */
+    private static final double FAR = 200;
 
     /** A block of the plot that isn't the copy's, since {@code tick}. */
     private record Guess(BlockState state, long tick) {
@@ -175,18 +179,44 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     /**
-     * The ship is somewhere else at once: in orbit, or back on the ground. It is there now and was a tick ago, whatever
-     * this client still had to show of the way there.
+     * The ship is somewhere else at once: in orbit, or back on the ground. It is there now and was a tick ago. What was
+     * drawn of it goes on from where it was: that is some ticks behind.
      */
-    void put(ShipMotion to) {
-        track.put(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
-        frame = new ShipFrame(to.x(), to.y(), to.z(), to.qx(), to.qy(), to.qz(), to.qw());
+    void put(ShipMotion to, Level level) {
+        PoseTrack.Pose drawn = null;
+        if (frame != null && orbit != null) {
+            boolean up = !berthed();
+            Vec3 middle = up ? frame.toWorld(orbit.centre()) : frame.origin();
+            PoseTrack.Pose last = track.at(1.0F);
+            SpaceView.AtPlanet from = SpaceView.atPlanet(level, middle,
+                    new Quaterniond(last.qx(), last.qy(), last.qz(), last.qw()));
+            if (up && from != null) {
+                orbit.goOnFrom(from);
+            } else if (from != null) {
+                drawn = overGround(to, level, from);
+            }
+        }
+        track.put(to, drawn);
+        PoseTrack.Pose pose = track.at(1.0F);
+        frame = new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
         before = frame;
         velocity = new Vec3(to.vx(), to.vy(), to.vz());
         velocityBehind = velocity;
         if (!berthed()) {
             orbit = null;
         }
+    }
+
+    /** {@code from} in the level near {@code to}, where the ground is as good as flat for as far as a ship gets. */
+    private static PoseTrack.Pose overGround(ShipMotion to, Level level, SpaceView.AtPlanet from) {
+        SpaceView.AtPlanet there = SpaceView.atPlanet(level, new Vec3(to.x(), to.y(), to.z()), new Quaterniond());
+        if (there == null || there.body() != from.body()) {
+            return null;
+        }
+        Vector3d off = there.toLevel().transform(from.place().sub(there.place(), new Vector3d()));
+        Quaterniond turn = there.toLevel().mul(from.turn(), new Quaterniond());
+        return off.length() > FAR ? null : new PoseTrack.Pose(0, to.x() + off.x, to.y() + off.y, to.z() + off.z,
+                turn.x, turn.y, turn.z, turn.w);
     }
 
     // ------------------------------------------------------------------------------------------------ orbit

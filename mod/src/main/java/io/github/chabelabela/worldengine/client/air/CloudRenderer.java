@@ -16,6 +16,8 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.Clock;
+import io.github.chabelabela.worldengine.client.GpuTimes;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.mixin.client.BiomeManagerAccessor;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
@@ -30,7 +32,6 @@ import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.resources.Identifier;
-import net.minecraft.util.Util;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
@@ -124,7 +125,7 @@ public final class CloudRenderer {
         drifted = Clouds.drifted(ticks, planet().radius());
         rain = level.getRainLevel(partialTick);
         steps = status == CloudStatus.FAST ? 1 : Clouds.STEPS;
-        double now = Util.getNanos() / 1.0e9;
+        double now = Clock.seconds();
         double passed = Math.clamp(now - last, 0, 1);
         last = now;
         if (field.ready()) {
@@ -196,10 +197,12 @@ public final class CloudRenderer {
             return;
         }
         pass.pushDebugGroup(() -> "World Engine clouds");
+        GpuTimes.begin(pass, GpuTimes.Part.CLOUDS);
         draw(pass, CLOUDS);
         if (veil > 0) {
             draw(pass, VEIL);
         }
+        GpuTimes.end(pass, GpuTimes.Part.CLOUDS);
         pass.popDebugGroup();
     }
 

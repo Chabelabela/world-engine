@@ -56,7 +56,8 @@ public class RealClientGameTest implements FabricClientGameTest {
             command(FILL + "red_concrete");
             command("forceload remove all");
             look("built-again", "0 130 0 -90 5", true);
-            trees();
+            bothWays("trees", "0 140 0 -90 60", 8);
+            bothWays("sea", "-88 140 -88 180 60", 5);
         }
         try (TestSingleplayerContext singleplayer = save.open()) {
             game = singleplayer;
@@ -103,39 +104,42 @@ public class RealClientGameTest implements FabricClientGameTest {
         }
     }
 
-    /** The finest tiles have every tree where it grew, and a wood looks the same drawn from them as from its blocks. */
-    private void trees() {
+    /**
+     * The finest tiles have every tree where it grew, and a wood and a shallow sea look the same drawn from them as from
+     * their blocks: they are at most {@code most} of 255 apart, seen {@code from} a place that is high up.
+     */
+    private void bothWays(String what, String from, double most) {
         // All that is in the picture is within ten chunks, and nothing within two.
-        command("tp @a 0 140 0 -90 60");
+        command("tp @a " + from);
         int distance = context.computeOnClient(minecraft -> minecraft.options.renderDistance().get());
         context.runOnClient(minecraft -> minecraft.options.renderDistance().set(12));
         // Leaves decay and bamboo grows, and it is known only some time later.
         command("gamerule random_tick_speed 0");
         context.waitTicks(200);
         context.waitFor(minecraft -> minecraft.levelRenderer.hasRenderedAllSections(), 6_000);
-        FarClientGameTest.settle(context, "real-trees");
+        FarClientGameTest.settle(context, "real-" + what);
         int wrong = game.getServer().computeOnServer(server -> RealGroundCheck.wrong(server.overworld(), 0, 0, 96));
         WorldEngineMod.LOGGER.info("Real ground: {} of {} columns have the wrong height", wrong, 192 * 192);
         if (wrong > 0) {
             throw new AssertionError(wrong + " columns have the wrong height");
         }
-        Path blocks = context.takeScreenshot("worldengine-real-trees-as-blocks");
+        Path blocks = context.takeScreenshot("worldengine-real-" + what + "-as-blocks");
         context.runOnClient(minecraft -> minecraft.options.renderDistance().set(2));
         context.waitTicks(60);
-        FarClientGameTest.settle(context, "real-trees-far");
-        Path far = context.takeScreenshot("worldengine-real-trees-from-tiles");
+        FarClientGameTest.settle(context, "real-" + what + "-far");
+        Path far = context.takeScreenshot("worldengine-real-" + what + "-from-tiles");
         context.runOnClient(minecraft -> minecraft.options.renderDistance().set(distance));
         BufferedImage picture = FarClientGameTest.read(blocks);
         double textured = (double) FarClientGameTest.different(blocks, far) / (picture.getWidth() * picture.getHeight());
         double off = apart(picture, FarClientGameTest.read(far));
-        WorldEngineMod.LOGGER.info("Real ground: blocks and tiles are {} of 255 apart; {} of the pixels differ", off,
-                textured);
-        if (textured < 0.3) {
-            // Blocks have textures, and tiles have none.
+        WorldEngineMod.LOGGER.info("Real ground: {} as blocks and as tiles is {} of 255 apart; {} of the pixels differ",
+                what, off, textured);
+        if (textured < 0.15) {
+            // Blocks have textures, and tiles have none. Those of sand and water are hardly seen.
             throw new AssertionError("only " + textured + " of the first picture is blocks");
         }
-        if (off > 8) {
-            throw new AssertionError("blocks and tiles are " + off + " of 255 apart");
+        if (off > most) {
+            throw new AssertionError(what + " as blocks and as tiles is " + off + " of 255 apart");
         }
     }
 

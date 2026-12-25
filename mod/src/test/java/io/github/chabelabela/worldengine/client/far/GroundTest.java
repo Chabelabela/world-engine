@@ -45,7 +45,7 @@ class GroundTest {
 
         Scene(Place place) {
             eye = TileTreeTest.over(place.face, place.x, place.z, place.altitude);
-            Detail detail = new Detail(384);
+            Detail detail = new Detail(FarSettings.NORMAL.reach);
             TileTreeTest.settle(tree, eye, detail, 0);
             var layout = Planets.HOME.layout();
             charts = Charts.of(Planets.HOME, place.face, layout.faceOriginX(place.face) + place.x,

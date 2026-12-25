@@ -71,10 +71,10 @@ class NativeFarTest {
         NativeFar.Surface own = new NativeFar.Surface(FarColumns.ACROSS);
         NativeFar.Surface parent = new NativeFar.Surface(NativeFar.PARENT_ACROSS);
         for (int i = 0; i < FarColumns.ACROSS * FarColumns.ACROSS; i++) {
-            own.paint(i, 0x111111, 0x222222, 0x123456, 0x444444);
+            own.paint(i, 0x111111, 0x222222, 0x123456, 0x444444, 0x888888);
         }
         for (int i = 0; i < NativeFar.PARENT_ACROSS * NativeFar.PARENT_ACROSS; i++) {
-            parent.paint(i, 0x555555, 0x666666, 0xABCDEF, 0x777777);
+            parent.paint(i, 0x555555, 0x666666, 0xABCDEF, 0x777777, 0x999999);
         }
         ByteBuffer flat = ByteBuffer.wrap(core.far().quads(2, own, parent)).order(ByteOrder.nativeOrder());
         assertEquals(16 * NativeFar.QUAD_BYTES, flat.capacity(), "level ground is a quad for each 16 x 16 cells");

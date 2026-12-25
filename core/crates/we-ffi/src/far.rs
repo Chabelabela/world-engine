@@ -162,8 +162,8 @@ pub unsafe extern "C" fn we_clouds(
 /// The quads a tile is drawn with (`we_planet::tile_quads`), 4 `u32`s each (`we_planet::Quad::pack`).
 ///
 /// `shapes` are 66 × 66 columns of a tile of `level`, row by row, 3 numbers each (`we_planet::Shape`): how high the top of
-/// the column is, where its leaves begin and how high the ground is under them. `paints` are 4 colours (0xRRGGBB) of each
-/// (`we_planet::Paint`): of its top and its sides, and of the ground's. `parent_shapes` and `parent_paints` are 34 × 34 of
+/// the column is, where its leaves begin and how high the ground is under them. `paints` are 5 colours (0xRRGGBB) of each
+/// (`we_planet::Paint`): of its top and its sides, the ground's, and below. `parent_shapes` and `parent_paints` are 34 × 34 of
 /// the next coarser level: those over the same ground, and one more on every side.
 ///
 /// Returns how many quads it wrote, at most [`WE_FAR_MAX_QUADS`]; `WE_ERR_NULL` for a null pointer; or
@@ -370,7 +370,7 @@ mod tests {
         let shapes: Vec<i16> = (0..COLUMNS)
             .flat_map(|i| [(i % TILE_DATA / 9) as i16; 3])
             .collect();
-        let paints = vec![0x123456; 4 * COLUMNS];
+        let paints = vec![0x123456; 5 * COLUMNS];
         let parent = vec![3; 3 * PARENT_COLUMNS];
         let call = |out: &mut Vec<u32>, shapes: *const i16| unsafe {
             we_far_quads(
