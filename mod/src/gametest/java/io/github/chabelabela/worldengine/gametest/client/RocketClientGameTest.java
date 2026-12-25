@@ -394,6 +394,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
         context.runOnClient(minecraft -> minecraft.options.setCameraType(CameraType.THIRD_PERSON_BACK));
         context.waitTicks(5);
         context.takeScreenshot("worldengine-rocket-11-landed-outside");
+        context.runOnClient(minecraft -> minecraft.options.setCameraType(CameraType.FIRST_PERSON));
         check(context.computeOnClient(minecraft -> minecraft.player.isAlive()
                 && Riding.ship(minecraft.player) == id), "the pilot is well");
         check(server.computeOnServer(s -> {

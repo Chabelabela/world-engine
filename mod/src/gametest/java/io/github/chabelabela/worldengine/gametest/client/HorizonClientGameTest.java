@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -63,6 +64,7 @@ public class HorizonClientGameTest implements FabricClientGameTest {
             server.runCommand("gamerule advance_time false");
             server.runCommand("weather clear");
             context.runOnClient(minecraft -> {
+                minecraft.options.setCameraType(CameraType.FIRST_PERSON);
                 minecraft.options.renderDistance().set(8);
                 minecraft.options.cloudStatus().set(CloudStatus.FANCY);
                 FarSettings.set(FarSettings.NORMAL);
