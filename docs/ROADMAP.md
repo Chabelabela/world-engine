@@ -171,7 +171,7 @@ Values marked † are from the M0 tests. The others are derived from the same fo
 | Home planet face | 16,384 × 16,384 blocks | Radius ≈ 10,430 m† |
 | Home surface gravity | 9.81 m/s² | μ ≈ 1.067 × 10⁹ m³/s² |
 | Home day length | 20 min | Matches vanilla. The equator moves at ≈ 55 m/s, which gives an eastward launch bonus. |
-| Atmosphere | Top ≈ 2,500 m, exponential density | Scale height is tuned in M5 |
+| Atmosphere | Top ≈ 2,400 m, scale height 298 m, 3.7 kg/m³ at sea level | Earth's standard atmosphere, 28 times lower and three times as dense (M5) |
 | Low orbit (13.4 km radius) | ≈ 282 m/s, period ≈ 5 min | Escape speed from the surface ≈ 452 m/s |
 | Moon | Radius 2,600 m, 1.62 m/s², circular 60 km orbit | Period ≈ 47 min†. Sphere of influence ≈ 9.6 km. |
 | Low orbit → moon transfer | Δv ≈ 79 m/s, ≈ 11 min coast | Time warp makes this short |
@@ -486,4 +486,5 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 17. ~~Carry out M3, phase by phase (M3a to M3e).~~ Done (2026-12-24): its exit test passes, and two players flew into orbit and back on a dedicated server ([record](superpowers/plans/2026-12-24-m3e-exit-test.md)). How it looks and feels on a real graphics card is still to be checked. **M3's code is complete.**
 18. ~~Plan M4 (planetary rendering).~~ Done on 2026-12-25: the [M4 overview](superpowers/plans/2026-12-25-m4-overview.md).
 19. ~~Carry out M4, phase by phase (M4a to M4f).~~ Done on 2026-12-25: the [record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
-20. Plan M5 (spacecraft engineering and the Ultimate Test).
+20. ~~Plan M5 (spacecraft engineering and the Ultimate Test).~~ Done on 2026-12-25: the [M5 overview](superpowers/plans/2026-12-25-m5-overview.md).
+21. Carry out M5, phase by phase (M5a to M5h).

@@ -41,6 +41,7 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 | [docs/superpowers/plans/2026-12-25-m4d-the-clouds.md](docs/superpowers/plans/2026-12-25-m4d-the-clouds.md) | Design record of M4d: clouds over the whole planet, done |
 | [docs/superpowers/plans/2026-12-25-m4e-what-is-really-there.md](docs/superpowers/plans/2026-12-25-m4e-what-is-really-there.md) | Design record of M4e: real trees and buildings seen from afar, kept with the world, done |
 | [docs/superpowers/plans/2026-12-25-m4f-exit-test.md](docs/superpowers/plans/2026-12-25-m4f-exit-test.md) | Design record of M4f: the recorded ascent, other render mods, how to try it, and the known limits of M4, done |
+| [docs/superpowers/plans/2026-12-25-m5-overview.md](docs/superpowers/plans/2026-12-25-m5-overview.md) | Overview of M5, spacecraft engineering and the Ultimate Test: phases M5a–M5h, the design decisions and the numbers they rest on, in progress |
 
 ## Building
 
