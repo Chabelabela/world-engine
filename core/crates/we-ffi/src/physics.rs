@@ -947,14 +947,14 @@ mod tests {
         }
     }
 
-    fn records(w: &Handle) -> Vec<[f64; 24]> {
+    fn records(w: &Handle) -> Vec<[f64; WE_PHYSICS_SHIP_LEN]> {
         let n = unsafe { we_physics_ship_count(w.0) } as usize;
-        let mut out = vec![0.0; n * 24];
+        let mut out = vec![0.0; n * WE_PHYSICS_SHIP_LEN];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, out.as_mut_ptr(), n as u32) },
             n as i32
         );
-        out.chunks_exact(24)
+        out.chunks_exact(WE_PHYSICS_SHIP_LEN)
             .map(|r| r.try_into().unwrap())
             .collect()
     }
@@ -1189,7 +1189,7 @@ mod tests {
         for id in [4, 2] {
             assert_eq!(add_cube(&w, id, &AT_REST), WE_OK);
         }
-        let mut one = [f64::NAN; 24];
+        let mut one = [f64::NAN; WE_PHYSICS_SHIP_LEN];
         assert_eq!(
             unsafe { we_physics_read_ships(w.0, one.as_mut_ptr(), 1) },
             2
