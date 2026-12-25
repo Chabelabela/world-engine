@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.gametest.client;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.air.AirRenderer;
 import io.github.chabelabela.worldengine.client.far.FarRenderer;
 import io.github.chabelabela.worldengine.client.far.FarSettings;
 import io.github.chabelabela.worldengine.client.far.FarTerrain;
@@ -28,6 +29,7 @@ public class FarClientGameTest implements FabricClientGameTest {
     /** Where to look for sky in the ground in all directions. */
     private static final Set<String> AROUND = Set.of("edge", "next-face", "seam");
     private static final int NOTCH = 3;
+    private static final int MARK = 0xFF00FF;
     private static final int TIMEOUT = 2_400;
     /** Quads in a picture: twice as many triangles. */
     private static final int MOST_QUADS = 1_000_000;
@@ -93,22 +95,14 @@ public class FarClientGameTest implements FabricClientGameTest {
                         + view.yaw + " " + view.pitch);
                 settle(context, view.name);
                 Path seen = context.takeScreenshot("worldengine-far-" + view.name);
-                if (view.pitch == 90) {
-                    int holes = holes(seen, false);
-                    WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
-                    if (holes > 0) {
-                        throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
-                    }
-                    continue;
-                }
-                if (view.name.equals("rain")) {
-                    // Drops fall on, and are as blue as the sky.
-                    continue;
-                }
-                int holes = view.commands.length == 0 && view.x < 100_000 ? holes(seen, true) : 0;
+                int holes = holes(marked(context, view.name), view.pitch < 90);
                 WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
                 if (holes > 0) {
                     throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
+                }
+                if (view.pitch == 90 || view.name.equals("rain")) {
+                    // Drops fall on: no two pictures are the same.
+                    continue;
                 }
                 context.runOnClient(minecraft -> FarRenderer.all = true);
                 Path all = context.takeScreenshot("worldengine-far-" + view.name + "-all");
@@ -125,8 +119,16 @@ public class FarClientGameTest implements FabricClientGameTest {
         }
     }
 
+    /** A picture in which all that nothing is drawn at has {@link #MARK} for a colour. */
+    static Path marked(ClientGameTestContext context, String where) {
+        context.runOnClient(minecraft -> AirRenderer.marked = true);
+        Path picture = context.takeScreenshot("worldengine-far-" + where + "-marked");
+        context.runOnClient(minecraft -> AirRenderer.marked = false);
+        return picture;
+    }
+
     /** Waits until the client has all it needs, and nothing changes any more. */
-    private static void settle(ClientGameTestContext context, String where) {
+    static void settle(ClientGameTestContext context, String where) {
         context.runOnClient(minecraft -> FarRenderer.paused = true);
         context.waitTicks(20);
         long start = System.nanoTime();
@@ -159,7 +161,7 @@ public class FarClientGameTest implements FabricClientGameTest {
                 minecraft.player.xRotO = pitch;
             });
             context.waitTicks(2);
-            int holes = holes(context.takeScreenshot("worldengine-far-" + where + "-" + (int) yaw), true);
+            int holes = holes(marked(context, where + "-" + (int) yaw), true);
             if (holes > 0) {
                 throw new AssertionError(where + ", " + yaw + " round, " + pitch + " down: the sky shows through the "
                         + "ground, " + holes + " pixels");
@@ -204,16 +206,12 @@ public class FarClientGameTest implements FabricClientGameTest {
         return count;
     }
 
-    /** Whether a pixel is as bright and blue as the sky by day, which no ground is. */
-    private static boolean sky(BufferedImage image, int x, int y) {
-        int rgb = image.getRGB(x, y);
-        int red = rgb >> 16 & 0xFF;
-        int green = rgb >> 8 & 0xFF;
-        int blue = rgb & 0xFF;
-        return blue > 190 && green > 140 && red < green - 15;
+    /** Whether nothing is drawn at a pixel of a {@link #marked} picture. */
+    static boolean sky(BufferedImage image, int x, int y) {
+        return (image.getRGB(x, y) & 0xFFFFFF) == MARK;
     }
 
-    private static BufferedImage read(Path picture) {
+    static BufferedImage read(Path picture) {
         try {
             return ImageIO.read(picture.toFile());
         } catch (IOException e) {

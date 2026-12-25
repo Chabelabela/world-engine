@@ -8,7 +8,6 @@ import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
-import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -19,6 +18,7 @@ import io.github.chabelabela.worldengine.client.far.FarTerrain.Mesh;
 import io.github.chabelabela.worldengine.client.far.FarTerrain.Planet;
 import io.github.chabelabela.worldengine.client.far.TileTree.Node;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
+import io.github.chabelabela.worldengine.level.Outside;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -81,11 +81,6 @@ public final class FarRenderer {
             .withShaderDefine("COVERED")
             .withCull(false)
             .build());
-    /** A planet in the sky. By day it only adds its light to that of the sky before it. */
-    private static final RenderPipeline IN_SKY = RenderPipelines.register(RenderPipeline.builder(SNIPPET)
-            .withLocation(WorldEngineMod.id("pipeline/far_terrain_in_sky"))
-            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA))
-            .build());
 
     private static final int PLANET_BYTES = 4 * 4 * (7 + ChunkCover.ACROSS);
     private static final int TILE_NUMBERS = Ground.NUMBERS * Ground.POINTS;
@@ -95,9 +90,6 @@ public final class FarRenderer {
     /** Metres above the datum from which on the ground looks round everywhere: the chunks are gone by then. */
     private static final double ROUND_FROM = 900;
     private static final double ROUND_TO = 1_150;
-    /** Minecraft's sky light goes from day to night between these, in days from noon. */
-    private static final double DUSK = 0.219583;
-    private static final double DARK = 0.2975;
 
     /** For tests: draws what can't be seen too. The picture must be the same. */
     public static boolean all;
@@ -271,7 +263,7 @@ public final class FarRenderer {
             if (!all && !seen(node, places * TILE_NUMBERS, frustum)) {
                 continue;
             }
-            drawn.add(new Drawn(node, !sight.own() ? IN_SKY : covered == 1 ? COVERED : GROUND,
+            drawn.add(new Drawn(node, covered == 1 ? COVERED : GROUND,
                     covered == 1 ? Faces.ALL : all || bent ? Faces.OUTSIDE : Faces.seen(laid, places * TILE_NUMBERS), places));
             places++;
         }
@@ -317,8 +309,7 @@ public final class FarRenderer {
         builder.putVec4((float) pole.x, (float) pole.y, (float) pole.z, 0);
         light(builder, sight);
         LightmapRenderState light = lightmap();
-        builder.putVec4(light.darknessEffectScale, light.bossOverlayWorldDarkening, sight.own() ? 1 : clear,
-                sight.own() ? 1 : (float) view.share());
+        builder.putVec4(light.darknessEffectScale, light.bossOverlayWorldDarkening, sight.own() ? 1 : clear, 0);
         builder.putVec4((float) (camera.x - 16.0 * ChunkCover.fromX), (float) (camera.z - 16.0 * ChunkCover.fromZ), 0,
                 0);
         for (int i = 0; i < ChunkCover.BITS.length; i += 4) {
@@ -343,12 +334,11 @@ public final class FarRenderer {
         builder.putVec4(ambient.x, ambient.y, ambient.z, light.brightness);
         double hour = Math.acos(Math.clamp(eye.dot(sight.sun().x, sight.sun().y, sight.sun().z)
                 / Math.max(Math.hypot(eye.x, eye.z), 1), -1, 1)) / (2 * Math.PI);
-        float night = (float) Math.clamp((hour - DUSK) / (DARK - DUSK), 0, 1);
+        float night = (float) Outside.nightAt(hour);
         float usual = 1 + (Timelines.NIGHT_SKY_LIGHT_FACTOR - 1) * night;
         float weather = Math.clamp(light.skyFactor / usual, 0, 1.5F);
         Vector3fc nightColor = ARGB.vector3fFromRGB24(Timelines.NIGHT_SKY_LIGHT_COLOR);
-        builder.putVec4(weather, weather, weather, 0);
-        Vector3f byNight = new Vector3f(nightColor).mul(weather * Timelines.NIGHT_SKY_LIGHT_FACTOR);
-        builder.putVec4(byNight.x, byNight.y, byNight.z, 0);
+        builder.putVec4(weather, Timelines.NIGHT_SKY_LIGHT_FACTOR, 0, 0);
+        builder.putVec4(nightColor.x(), nightColor.y(), nightColor.z(), 0);
     }
 }

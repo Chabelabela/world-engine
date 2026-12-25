@@ -18,8 +18,10 @@ import org.joml.Vector4f;
  * How much of what there is around a place in the universe level is as in space (M3c): none on the ground, all of it
  * aboard a ship in orbit ({@code share} 1), and in between, more and more of it with height, so that nothing is seen to
  * change where a ship goes into orbit. {@code daylight} is how much sunlight there is out there ({@link Daylight}).
+ * {@code airless} tells that it is over a planet without air (M4): there the sky is as in space from the ground up, and
+ * no weather dims the light; {@code night} is how much of a night Minecraft has on the ground there.
  */
-public record Outside(double share, double daylight) {
+public record Outside(double share, double daylight, boolean airless, double night) {
     /** Metres above the datum where the sky begins to turn into space, above all mountains, and where it is space. */
     static final double FROM = 700;
     static final double TO = 1_150;
@@ -27,11 +29,28 @@ public record Outside(double share, double daylight) {
     private static final float STARS = 0.85F;
     private static final Vector3f WHITE = new Vector3f(1, 1, 1);
     public static final Outside NOTHING = new Outside(0, 1);
+    /** Minecraft's sky light goes from day to night between these, in days from noon. */
+    public static final double DUSK = 0.219583;
+    public static final double DARK = 0.2975;
+
+    private Outside(double share, double daylight) {
+        this(share, daylight, false, 0);
+    }
+
+    /** How much of the sky is as in space. */
+    public double bare() {
+        return airless ? 1 : share;
+    }
 
     /** The share of space at {@code altitude} metres above a planet's datum. */
     public static double shareAt(double altitude) {
         double t = Math.clamp((altitude - FROM) / (TO - FROM), 0, 1);
         return t * t * (3 - 2 * t);
+    }
+
+    /** How much of a night Minecraft has, {@code days} before or after noon: 0 to 1. */
+    public static double nightAt(double days) {
+        return Math.clamp((days - DUSK) / (DARK - DUSK), 0, 1);
     }
 
     /** What it is like at {@code position}. */
@@ -41,11 +60,8 @@ public record Outside(double share, double daylight) {
             return ship.berthed() ? new Outside(1, ship.daylight()) : NOTHING;
         }
         double altitude = position.y - LevelShape.SEA_LEVEL;
-        if (!(altitude > FROM)) {
-            return NOTHING;
-        }
         LocalSkies.Place place = LocalSkies.at(position.x, position.z);
-        if (place == null) {
+        if (place == null || place.planet().hasAir() && !(altitude > FROM)) {
             return NOTHING;
         }
         long time = level.dimensionType().defaultClock()
@@ -56,39 +72,45 @@ public record Outside(double share, double daylight) {
         double up = Math.cos(place.sky().latitude()) * Math.cos(hour); // towards the sun
         double away = radius + altitude;
         return new Outside(shareAt(altitude),
-                Daylight.at(away * up, away * Math.sqrt(Math.max(0, 1 - up * up)), 0, radius));
+                Daylight.at(away * up, away * Math.sqrt(Math.max(0, 1 - up * up)), 0, radius),
+                !place.planet().hasAir(), nightAt(Math.acos(Math.cos(hour)) / (2 * Math.PI)));
     }
 
     /** Has the sky and the light of the universe level turn into those of space with height, whatever the weather. */
     public static void addLayers(EnvironmentAttributeSystem.Builder builder, Level level) {
         builder.addPositionalLayer(EnvironmentAttributes.SKY_COLOR, (color, position, biomes) -> {
-            double share = at(level, position).share;
+            double share = at(level, position).bare();
             return share == 0 ? color : new Vector3f(color).mul((float) (1 - share));
         });
         builder.addPositionalLayer(EnvironmentAttributes.FOG_COLOR, (color, position, biomes) -> {
-            double share = at(level, position).share;
+            double share = at(level, position).bare();
             return share == 0 ? color : new Vector3f(color).mul((float) (1 - share));
         });
         builder.addPositionalLayer(EnvironmentAttributes.CLOUD_COLOR, (color, position, biomes) -> {
-            double share = at(level, position).share;
+            double share = at(level, position).bare();
             return share == 0 ? color : new Vector4f(color.x(), color.y(), color.z(), color.w() * (float) (1 - share));
         });
         builder.addPositionalLayer(EnvironmentAttributes.SUNRISE_SUNSET_COLOR, (color, position, biomes) -> {
-            double share = at(level, position).share;
+            double share = at(level, position).bare();
             return share == 0 ? color : new Vector4f(color.x(), color.y(), color.z(), color.w() * (float) (1 - share));
         });
         builder.addPositionalLayer(EnvironmentAttributes.STAR_BRIGHTNESS, (stars, position, biomes) ->
-                stars + (STARS - stars) * (float) at(level, position).share);
+                stars + (STARS - stars) * (float) at(level, position).bare());
         builder.addPositionalLayer(EnvironmentAttributes.SKY_LIGHT_FACTOR, (light, position, biomes) -> {
             Outside there = at(level, position);
+            float ground = there.airless ? 1 + (Timelines.NIGHT_SKY_LIGHT_FACTOR - 1) * (float) there.night : light;
             float sun = Timelines.NIGHT_SKY_LIGHT_FACTOR + (1 - Timelines.NIGHT_SKY_LIGHT_FACTOR) * (float) there.daylight;
-            return light + (sun - light) * (float) there.share;
+            return ground + (sun - ground) * (float) there.share;
         });
         builder.addPositionalLayer(EnvironmentAttributes.SKY_LIGHT_COLOR, (color, position, biomes) -> {
             Outside there = at(level, position);
-            return there.share == 0 ? color : new Vector3f(color).lerp(
-                    ARGB.vector3fFromRGB24(Timelines.NIGHT_SKY_LIGHT_COLOR).lerp(WHITE, (float) there.daylight),
-                    (float) there.share);
+            if (there == NOTHING) {
+                return color;
+            }
+            Vector3f night = ARGB.vector3fFromRGB24(Timelines.NIGHT_SKY_LIGHT_COLOR);
+            Vector3f ground = there.airless ? new Vector3f(WHITE).lerp(night, (float) there.night)
+                    : new Vector3f(color);
+            return ground.lerp(night.lerp(WHITE, (float) there.daylight, new Vector3f()), (float) there.share);
         });
     }
 }

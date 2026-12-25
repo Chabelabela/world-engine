@@ -48,6 +48,11 @@ public record PlanetSpec(String name, long seedSalt, PlanetKind kind, PlanetLayo
         return LocalTime.localTicks(clockTicks + dayOffset, longitude, dayTicks);
     }
 
+    /** Whether there is air round it. Without, its sky is black by day too, and it has no weather. */
+    public boolean hasAir() {
+        return kind == PlanetKind.TERRESTRIAL;
+    }
+
     /** Blocks per face edge. */
     public int cells() {
         return layout.cells();

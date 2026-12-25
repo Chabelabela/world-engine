@@ -34,7 +34,7 @@ public class SkyClientGameTest implements FabricClientGameTest {
             expectNoonSun(context, 0.0F, 1.0F, 0.0F, "at spawn");
             Path spawnNoon = context.takeScreenshot("worldengine-spawn-noon-south-up");
             expectSunAt(spawnNoon, 0.25F, 0.0F, "at spawn, noon");
-            goTo(context, singleplayer, "time set 300", "tp @a 0 400 0 -90 -10");
+            goTo(context, singleplayer, "time set 1200", "tp @a 0 400 0 -90 -10");
             Path spawnSunrise = context.takeScreenshot("worldengine-spawn-sunrise-east");
             expectSunAt(spawnSunrise, 0.5F, 0.25F, "at spawn, sunrise");
             // Just over North's edge with E1, 45 degrees north: the noon sun stands 45 degrees high, due south.

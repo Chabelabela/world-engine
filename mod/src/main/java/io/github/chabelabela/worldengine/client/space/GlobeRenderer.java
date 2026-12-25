@@ -103,8 +103,11 @@ public final class GlobeRenderer {
         return BALLS.containsKey(body);
     }
 
-    /** Draws what {@code view} has of planets. {@code clear} is how little the weather hides them, 0 to 1. */
-    public static void draw(RenderPass pass, SpaceView view, float clear) {
+    /**
+     * Draws what {@code view} has of planets. {@code clear} is how little the weather hides them, 0 to 1; {@code aired}
+     * tells whether the air is drawn over them, or else they only add their light to a sky that is there already.
+     */
+    public static void draw(RenderPass pass, SpaceView view, float clear, boolean aired) {
         for (SpaceView.Globe globe : view.globes()) {
             Ball ball = BALLS.get(globe.body());
             float share = (float) view.share();
@@ -112,7 +115,7 @@ public final class GlobeRenderer {
                 continue;
             }
             // The planet one is at comes into sight with height; all others shine through the sky.
-            draw(pass, ball, globe, globe.own() ? share : clear, share);
+            draw(pass, ball, globe, !globe.own() ? clear : aired ? 1 : share, aired ? 1 : share);
         }
     }
 

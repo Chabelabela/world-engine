@@ -5,6 +5,8 @@ import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import io.github.chabelabela.worldengine.client.air.AirRenderer;
+import io.github.chabelabela.worldengine.client.air.SkyFlash;
 import io.github.chabelabela.worldengine.client.far.FarRenderer;
 import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
@@ -19,6 +21,7 @@ import net.minecraft.client.renderer.state.level.SkyRenderState;
 import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.FogType;
+import org.joml.Vector3fc;
 import org.joml.Vector4fc;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,7 +33,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * The sky over the camera's place on its planet, or out in space ({@link SpaceView}; M1f, M3c): Minecraft's sun, stars
- * and sunrise glow, turned to stand as they do there, and the planets and the moon as they really are.
+ * and sunrise glow, turned to stand as they do there, and the planets and the moon as they really are. The sky's colours
+ * are those of the air before them (M4, {@link AirRenderer}).
  */
 @Mixin(SkyRenderer.class)
 abstract class SkyRendererMixin {
@@ -47,19 +51,51 @@ abstract class SkyRendererMixin {
                 ? SpaceView.at(level, camera.position(), partialTick) : null;
         worldengine$view = view;
         FarTerrain.look(view);
-        if (view != null && view.share() > 0) {
-            float share = (float) view.share();
-            state.sunAngle += share * worldengine$between(state.sunAngle, view.sunAngle());
-            state.starAngle += share * worldengine$between(state.starAngle, view.sunAngle());
-            state.rainBrightness += share * (1 - state.rainBrightness);
-            state.shouldRenderDarkDisc = false;
+        if (view != null) {
+            // Minecraft's sun hurries at some hours and dawdles at others; the air is lit by the real one.
+            state.sunAngle = view.sunAngle();
+            state.starAngle = view.sunAngle();
+            state.rainBrightness += (float) view.bare() * (1 - state.rainBrightness);
+            AirRenderer.prepare(level, camera.position(), partialTick,
+                    ((SkyFlash) level).worldengine$skyFlashTime() > 0);
         }
     }
 
-    /** The way from one angle to another, the shorter way round. */
+    /** Whether the sky is drawn as the air makes it look, and not as Minecraft's: not from under water. */
     @Unique
-    private static float worldengine$between(float from, float to) {
-        return (float) Math.IEEEremainder(to - from, 2 * Math.PI);
+    private boolean worldengine$aired() {
+        return worldengine$view != null && worldengine$camera().fogType == FogType.NONE;
+    }
+
+    @Unique
+    private static CameraRenderState worldengine$camera() {
+        return Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState.cameraRenderState;
+    }
+
+    @Inject(method = "render", at = @At("HEAD"))
+    private void worldengine$blackSky(GpuBufferSlice skyFog, SkyRenderState state, CallbackInfo ci) {
+        if (worldengine$aired()) {
+            AirRenderer.blacken(renderTarget);
+        }
+    }
+
+    @WrapWithCondition(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/SkyRenderer;renderSkyDisc(Lcom/mojang/renderpearl/api/commands/RenderPass;Lorg/joml/Vector3fc;)V"))
+    private boolean worldengine$noSkyDisc(SkyRenderer renderer, RenderPass pass, Vector3fc color) {
+        return !worldengine$aired();
+    }
+
+    @WrapWithCondition(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/SkyRenderer;renderSunriseAndSunset(Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/blaze3d/vertex/PoseStack;FLorg/joml/Vector4fc;)V"))
+    private boolean worldengine$noSunriseGlow(SkyRenderer renderer, RenderPass pass, PoseStack poseStack,
+            float sunAngle, Vector4fc color) {
+        return !worldengine$aired();
+    }
+
+    @WrapWithCondition(method = "render", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/SkyRenderer;renderDarkDisc(Lcom/mojang/renderpearl/api/commands/RenderPass;)V"))
+    private boolean worldengine$noDarkDisc(SkyRenderer renderer, RenderPass pass) {
+        return !worldengine$aired() && (worldengine$view == null || worldengine$view.share() == 0);
     }
 
     @Inject(method = "renderSunMoonAndStars", at = @At(value = "INVOKE",
@@ -84,18 +120,18 @@ abstract class SkyRendererMixin {
     private void worldengine$globes(RenderPass pass, PoseStack poseStack, float sunAngle, float moonAngle,
             float starAngle, MoonPhase moonPhase, float rainBrightness, float starBrightness, CallbackInfo ci) {
         if (worldengine$view != null) {
-            GlobeRenderer.draw(pass, worldengine$view, rainBrightness);
+            GlobeRenderer.draw(pass, worldengine$view, rainBrightness, worldengine$aired());
         }
     }
 
-    /** The planets' ground, beyond the chunks and in the sky (M4). */
+    /** The planets' ground, beyond the chunks and in the sky, and then the air before it all (M4). */
     @Inject(method = "render", at = @At("TAIL"))
     private void worldengine$farTerrain(GpuBufferSlice skyFog, SkyRenderState state, CallbackInfo ci) {
-        CameraRenderState camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState
-                .cameraRenderState;
-        if (camera.fogType == FogType.NONE) {
+        if (worldengine$aired()) {
+            CameraRenderState camera = worldengine$camera();
             FarRenderer.draw(renderTarget, worldengine$view, camera.pos, camera.projectionMatrix,
                     state.rainBrightness);
+            AirRenderer.draw(renderTarget, worldengine$view, camera);
         }
     }
 

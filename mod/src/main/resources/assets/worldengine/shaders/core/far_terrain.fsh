@@ -20,7 +20,8 @@ vec3 lightOnGround(vec3 place) {
     float height = dot(place, Pole.xyz);
     float equator = sqrt(max(1.0 - height * height, 1.0e-8));
     float hour = acos(clamp(dot(place, Sun.xyz) / equator, -1.0, 1.0)) / 6.2831853;
-    vec3 light = Ambient.rgb + mix(Day.rgb, Night.rgb, clamp((hour - DUSK) / (DARK - DUSK), 0.0, 1.0));
+    float night = clamp((hour - DUSK) / (DARK - DUSK), 0.0, 1.0);
+    vec3 light = Ambient.rgb + Sky.x * mix(1.0, Sky.y, night) * mix(vec3(1.0), Night.rgb, night);
     light = mix(light, light * vec3(0.7, 0.6, 0.6), Dim.y);
     light = clamp(light - vec3(Dim.x), 0.0, 1.0);
     float most = max(max(light.r, light.g), max(light.b, 1.0e-4));
@@ -44,5 +45,5 @@ void main() {
 #endif
     vec3 place = normalize(up);
     vec3 light = mix(lightOnGround(place), vec3(lightInSpace(place)), Sun.w);
-    fragColor = vec4(color * light * Dim.z, Dim.w);
+    fragColor = vec4(color * light * Dim.z, 1.0);
 }

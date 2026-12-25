@@ -31,12 +31,14 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 /**
- * What the camera sees of space (M3c). {@code share} is how much of the sky is as in space ({@link Outside}),
+ * What the camera sees of space (M3c). {@code share} is how much of what is around is as in space ({@link Outside}),
+ * {@code bare} how much of the sky is, which is all of it where there is no air (M4),
  * {@code tilt} turns Minecraft's sky into the one here, {@code sunAngle} is how far that sky has turned since noon as it
  * really stands (Minecraft's own hurries at some hours and dawdles at others), {@code globes} are the planets and
  * moons in sight, the farthest first, and {@code sights} are all of them, by index, as the far terrain needs them (M4).
  */
-public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe> globes, List<Sight> sights) {
+public record SpaceView(double share, double bare, Matrix4f tilt, float sunAngle, List<Globe> globes,
+        List<Sight> sights) {
     /** Planets are drawn this far away, whatever their distance, and as much smaller. */
     private static final double DRAWN_AT = 100;
     /** Minecraft's sky turns the sun, which stands overhead at noon, about the z axis after a quarter turn. */
@@ -78,7 +80,7 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
         SpacePlace place = ClientShips.inSpace(camera, partialTick);
         if (place != null) {
             Quaterniond toLevel = place.turn().conjugate(new Quaterniond());
-            return new SpaceView(1, matrix(toLevel.mul(NOON, new Quaterniond())), 0,
+            return new SpaceView(1, 1, matrix(toLevel.mul(NOON, new Quaterniond())), 0,
                     globes(orbits, place, toLevel, Double.NEGATIVE_INFINITY), sights(core, place, toLevel));
         }
         LocalSkies.Place here = LocalSkies.exactly(camera.x, camera.z);
@@ -102,7 +104,8 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
         place = new SpacePlace(body, up.add(SpacePlace.centre(orbits, body, clock.planets())),
                 toLevel.conjugate(new Quaterniond()), clock);
         double horizon = -Math.acos(planet.radius() / (planet.radius() + Math.max(altitude, 0)));
-        return new SpaceView(Outside.shareAt(altitude), matrix(tilt), (float) turned,
+        double share = Outside.shareAt(altitude);
+        return new SpaceView(share, planet.hasAir() ? share : 1, matrix(tilt), (float) turned,
                 globes(orbits, place, toLevel, horizon), sights(core, place, toLevel));
     }
 

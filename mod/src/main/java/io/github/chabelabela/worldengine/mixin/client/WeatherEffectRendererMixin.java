@@ -17,7 +17,7 @@ abstract class WeatherEffectRendererMixin {
             target = "Lnet/minecraft/client/multiplayer/ClientLevel;getRainLevel(F)F"))
     private float worldengine$aboveTheClouds(float rain, @Local(argsOnly = true) ClientLevel level,
             @Local(argsOnly = true) Vec3 camera) {
-        return rain > 0 && UniverseTime.isUniverse(level) ? rain * (float) (1 - Outside.at(level, camera).share())
+        return rain > 0 && UniverseTime.isUniverse(level) ? rain * (float) (1 - Outside.at(level, camera).bare())
                 : rain;
     }
 }
