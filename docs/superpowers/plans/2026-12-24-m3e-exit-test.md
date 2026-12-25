@@ -107,6 +107,7 @@ In a new world with World Type **World Engine**, in creative mode.
 ## Known limits of M3
 
 - **Below 1.2 km**, those aboard feel only how the ship moves up and down, not how it speeds up or turns sideways.
+- **A server can stand still for 2 to 4 seconds** as a fast ship comes out of orbit, while Minecraft loads the land where it arrives; and for about 2 seconds at its start, while it reads the ships and the land around them. Seen on 4 cores that also ran both players' games. Everyone keeps their place aboard.
 - **Planets from afar are a stand-in** made of coarse cells until M4, and from 700 m up the real ground and the globe behind it don't match at the edge of the view.
 - **Nothing brakes a ship but its engines** and nothing uses fuel until M5. An orbit just above the ground is possible.
 - **Ships in orbit don't see or touch each other**, and don't dock until M7.

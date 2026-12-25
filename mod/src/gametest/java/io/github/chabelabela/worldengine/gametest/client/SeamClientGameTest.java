@@ -47,12 +47,12 @@ public class SeamClientGameTest extends AboardClientGameTest {
                 });
             });
             command("time set 18000"); // day, over there
-            land(); // it was built in mid-air, and has been falling since
+            land(5); // it was built in mid-air, and has been falling since
             put(new Vec3(2.5, 2, -2.5), "150 18");
             context.waitTicks(40); // the land beyond the seam comes in the meantime
             waitAboard();
             fly("deck", new Vec3(-45, 20, 0));
-            land();
+            land(25);
             sitDown();
             // Back: it came in over E0's north edge, going south.
             fly("seat", new Vec3(0, 24, -60));
@@ -126,13 +126,13 @@ public class SeamClientGameTest extends AboardClientGameTest {
         context.takeScreenshot("worldengine-seam-" + name + "-3-beyond");
     }
 
-    /** Keeps the ship over the land, always as high: from further up, less of the land is in view to be drawn. */
-    private void land() {
+    /** Throws the ship up a little from {@code height} over the land: from further up, less of that is in view. */
+    private void land(int height) {
         server.runOnServer(s -> {
             ShipMotion m = ship(s).motion();
             Vec3 at = ship(s).frame().toWorld(Vec3.ZERO);
             int top = s.overworld().getHeight(Heightmap.Types.MOTION_BLOCKING, Mth.floor(at.x), Mth.floor(at.z));
-            ShipHost.of(s.overworld()).setMotion(id, new ShipMotion(m.x(), top + 25, m.z(), 0, m.qy(),
+            ShipHost.of(s.overworld()).setMotion(id, new ShipMotion(m.x(), top + height, m.z(), 0, m.qy(),
                     0, m.qw(), 0, 12, 0, 0, 0, 0));
         });
     }
