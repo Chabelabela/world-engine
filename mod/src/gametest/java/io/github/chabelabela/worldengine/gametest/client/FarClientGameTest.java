@@ -178,7 +178,7 @@ public class FarClientGameTest implements FabricClientGameTest {
     /**
      * Pixels of sky that aren't part of the one above, if that is in the picture. What is within {@link #NOTCH} of it is:
      * a gap in a ridge may be narrower than a pixel, and be seen in some rows only. Where there are {@code trees}, so is
-     * what is close under it.
+     * what is close under it. Raindrops in front of the sky don't end it.
      */
     private static int holes(Path picture, boolean above, boolean trees) {
         BufferedImage image = read(picture);
@@ -193,7 +193,7 @@ public class FarClientGameTest implements FabricClientGameTest {
             int at = next.remove();
             int x = at % width;
             int y = at / width;
-            if (seen[at] || !sky(image, x, y)) {
+            if (seen[at] || !sky(image, x, y) && !drop(image.getRGB(x, y))) {
                 continue;
             }
             seen[at] = true;
@@ -217,6 +217,11 @@ public class FarClientGameTest implements FabricClientGameTest {
             count += ridge ? 0 : 1;
         }
         return count;
+    }
+
+    /** Whether a pixel of a {@link #marked} picture has much of {@link #MARK} in it, behind something clear. */
+    private static boolean drop(int color) {
+        return Math.min(color >> 16 & 0xFF, color & 0xFF) > (color >> 8 & 0xFF) + 48;
     }
 
     /** Whether nothing is drawn at a pixel of a {@link #marked} picture. */

@@ -331,6 +331,8 @@ The sizes below are **rough planning ranges for one experienced developer workin
 
 **Exit:** a recorded ascent from the ground to 10 km with no visible pop or seam. Each body is visible from the other. Rendering stays within budget: ≤ 3 ms GPU at 1080p on the reference mid-range GPU (a GeForce RTX 3060). [Overview plan](superpowers/plans/2026-12-25-m4-overview.md).
 
+**Met on 2026-12-25**, but for the time on the GPU: no such GPU was at hand, so only the work per frame has been checked against its limits. F3 shows the time on any machine. [Record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
+
 ### M5 — Spacecraft engineering and the Ultimate Test
 **Goal:** Pass the North Star test.
 - Parts: fuel and oxidizer tanks, engines with thrust and specific impulse (Isp) that differ between sea level and vacuum, RCS, decouplers and staging, landing legs, parachutes, heat shield, wings and control surfaces.
@@ -416,9 +418,9 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 
 | Mod | Expected status |
 |---|---|
-| Sodium | Required to work from M2 |
-| Iris | Best effort from M4 |
-| Distant Horizons, Voxy | Overlap with the M4 far terrain. Detect them, then integrate or step aside. |
+| Sodium | Works; required since M2 |
+| Iris | Works without a shaderpack. With one, best effort: from about 260 m up the planet, air and clouds are World Engine's ([what it overrides](superpowers/plans/2026-12-25-m4f-exit-test.md)). |
+| Distant Horizons, Voxy | Can be installed. They pause where World Engine draws the planet round. |
 | Valkyrien Skies, Create: Aeronautics | Declared incompatible, because each also turns blocks into rigid bodies |
 | Create | Expected to work for factories on planets. Inside ships is later. |
 
@@ -483,4 +485,5 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 16. ~~Plan M3 (planetary system), and decide whether ships stay capped at 400 m/s.~~ Done on 2026-12-24: the [M3 overview](superpowers/plans/2026-12-24-m3-overview.md). They may go 2,000 m/s, and nothing in orbit is capped.
 17. ~~Carry out M3, phase by phase (M3a to M3e).~~ Done (2026-12-24): its exit test passes, and two players flew into orbit and back on a dedicated server ([record](superpowers/plans/2026-12-24-m3e-exit-test.md)). How it looks and feels on a real graphics card is still to be checked. **M3's code is complete.**
 18. ~~Plan M4 (planetary rendering).~~ Done on 2026-12-25: the [M4 overview](superpowers/plans/2026-12-25-m4-overview.md).
-19. Carry out M4, phase by phase (M4a to M4f).
+19. ~~Carry out M4, phase by phase (M4a to M4f).~~ Done on 2026-12-25: the [record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
+20. Plan M5 (spacecraft engineering and the Ultimate Test).
