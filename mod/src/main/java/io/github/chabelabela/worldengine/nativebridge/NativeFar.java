@@ -12,6 +12,8 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The far terrain (M4): the core's {@code far.rs}. Stateless and thread-safe. Get it from {@link NativeCore#far}.
@@ -22,10 +24,15 @@ public final class NativeFar {
     /** Bytes a quad takes. */
     public static final int QUAD_BYTES = 16;
     /** Keep equal to {@code WE_FAR_MAX_QUADS}. */
-    private static final int MAX_QUADS = FarColumns.TILE * FarColumns.TILE * 5;
+    private static final int MAX_QUADS = FarColumns.TILE * FarColumns.TILE * 10;
+    /** Keep equal to {@code WE_TREE_INTS}. */
+    private static final int TREE_INTS = 5;
+    /** The most blocks a crown reaches from its trunk. */
+    private static final int MAX_CROWN = 3;
     private static final int COLUMNS = FarColumns.ACROSS * FarColumns.ACROSS;
 
     private final MethodHandle tileFn;
+    private final MethodHandle treesFn;
     private final MethodHandle quadsFn;
     private final MethodHandle directionsFn;
 
@@ -37,26 +44,61 @@ public final class NativeFar {
         }
     }
 
+    /**
+     * A tree: the column of its trunk on its face, how high the ground is there, how many blocks the tree is tall, and the
+     * biome it belongs to.
+     */
+    public record Tree(int x, int z, int ground, int tall, PlanetBiome biome) {
+    }
+
     NativeFar(SymbolLookup lib) {
         tileFn = NativeCore.handle(lib, "we_far_tile", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_INT,
-                JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-        quadsFn = NativeCore.handle(lib, "we_far_quads", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS,
-                ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
+                JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+        treesFn = NativeCore.handle(lib, "we_trees_over", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT,
+                JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT));
+        quadsFn = NativeCore.handle(lib, "we_far_quads", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS,
+                ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
         directionsFn = NativeCore.handle(lib, "we_sphere_directions",
                 FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     }
 
     /**
      * The columns of tile ({@code x}, {@code z}) of {@code level} on {@code face}, as generated from {@code seed}, with
-     * trees that stand for the real ones except within {@code bare} blocks of the face's edges.
+     * trees that stand for the real ones.
      */
-    public FarColumns tile(long seed, int cells, PlanetKind kind, int face, int level, int x, int z, int bare) {
+    public FarColumns tile(long seed, int cells, PlanetKind kind, int face, int level, int x, int z) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment heights = arena.allocate(JAVA_SHORT, COLUMNS);
             MemorySegment cover = arena.allocate(JAVA_BYTE, COLUMNS);
-            NativeCore.check((int) tileFn.invokeExact(seed, cells, kind.id(), face, level, x, z, bare, heights, cover),
+            MemorySegment hollow = arena.allocate(JAVA_BYTE, COLUMNS);
+            NativeCore.check((int) tileFn.invokeExact(seed, cells, kind.id(), face, level, x, z, heights, cover, hollow),
                     "we_far_tile");
-            return new FarColumns(heights.toArray(JAVA_SHORT), cover.toArray(JAVA_BYTE));
+            return new FarColumns(heights.toArray(JAVA_SHORT), cover.toArray(JAVA_BYTE), hollow.toArray(JAVA_BYTE));
+        } catch (Throwable t) {
+            throw NativeCore.wrap(t);
+        }
+    }
+
+    /**
+     * All trees with leaves over the {@code across} by {@code across} columns of {@code face} from ({@code x}, {@code z})
+     * on: the ones that the finest tiles show. They only depend on the place.
+     */
+    public List<Tree> treesOver(long seed, int cells, PlanetKind kind, int face, int x, int z, int across) {
+        // One in every four by four blocks at most, of one kind.
+        int most = Math.ceilDiv(across + 2 * MAX_CROWN, 4) + 1;
+        int capacity = 4 * most * most;
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_INT, (long) capacity * TREE_INTS);
+            int count = (int) treesFn.invokeExact(seed, cells, kind.id(), face, x, z, across, out, capacity);
+            NativeCore.check(count, "we_trees_over");
+            List<Tree> trees = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                int at = i * TREE_INTS;
+                trees.add(new Tree(out.getAtIndex(JAVA_INT, at), out.getAtIndex(JAVA_INT, at + 1),
+                        out.getAtIndex(JAVA_INT, at + 2), out.getAtIndex(JAVA_INT, at + 3),
+                        PlanetBiome.fromId(out.getAtIndex(JAVA_INT, at + 4))));
+            }
+            return trees;
         } catch (Throwable t) {
             throw NativeCore.wrap(t);
         }
@@ -64,20 +106,22 @@ public final class NativeFar {
 
     /**
      * The quads to draw a tile with, {@link #QUAD_BYTES} each, as the shader {@code core/far_terrain} reads them.
-     * {@code own} are the tile's columns ({@link FarColumns#ACROSS} squared), {@code parent} those of the next coarser
-     * level over the same ground and one more on every side ({@link #PARENT_ACROSS} squared).
+     * {@code own} are the columns of a tile of {@code level} ({@link FarColumns#ACROSS} squared), {@code hollow} how hollow they are
+     * ({@link FarColumns#hollow}); {@code parent} are the columns of the next coarser level over the same ground and one
+     * more on every side ({@link #PARENT_ACROSS} squared).
      */
-    public byte[] quads(Surface own, Surface parent) {
-        if (own.heights.length != COLUMNS || parent.heights.length != PARENT_ACROSS * PARENT_ACROSS) {
+    public byte[] quads(int level, Surface own, byte[] hollow, Surface parent) {
+        if (own.heights.length != COLUMNS || hollow.length != COLUMNS || parent.heights.length != PARENT_ACROSS * PARENT_ACROSS) {
             throw new NativeCoreException("Wrong number of columns: " + own.heights.length + " and "
                     + parent.heights.length);
         }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate((long) MAX_QUADS * QUAD_BYTES, Integer.BYTES);
-            int count = (int) quadsFn.invokeExact(arena.allocateFrom(JAVA_SHORT, own.heights),
+            int count = (int) quadsFn.invokeExact(level, arena.allocateFrom(JAVA_SHORT, own.heights),
                     arena.allocateFrom(JAVA_INT, own.tops), arena.allocateFrom(JAVA_INT, own.sides),
-                    arena.allocateFrom(JAVA_SHORT, parent.heights), arena.allocateFrom(JAVA_INT, parent.tops),
-                    arena.allocateFrom(JAVA_INT, parent.sides), out, MAX_QUADS);
+                    arena.allocateFrom(JAVA_BYTE, hollow), arena.allocateFrom(JAVA_SHORT, parent.heights),
+                    arena.allocateFrom(JAVA_INT, parent.tops), arena.allocateFrom(JAVA_INT, parent.sides), out,
+                    MAX_QUADS);
             NativeCore.check(count, "we_far_quads");
             return out.asSlice(0, (long) count * QUAD_BYTES).toArray(JAVA_BYTE);
         } catch (Throwable t) {

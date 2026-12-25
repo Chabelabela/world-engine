@@ -57,7 +57,8 @@ public class FarGameTests {
                     FarPayloads.Tile back = FarPayloads.Tile.CODEC.decode(buf);
                     helper.assertTrue(back.key() == key.pack() && back.tile().looks().equals(tile.looks())
                             && Arrays.equals(back.tile().cells(), tile.cells())
-                            && Arrays.equals(back.tile().heights(), tile.heights()), "the same after the wire: " + key);
+                            && Arrays.equals(back.tile().heights(), tile.heights())
+                            && Arrays.equals(back.tile().hollow(), tile.hollow()), "the same after the wire: " + key);
                 }
             }
         }

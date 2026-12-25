@@ -34,6 +34,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.WorldPresetTags;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
@@ -160,6 +161,63 @@ public class UniverseGameTests {
             }
         }
         helper.succeed();
+    }
+
+    /** What grows in a band is what grows on the strip it copies: trees, grass and snow, block for block. */
+    @GameTest
+    public void plantsAreAlikeInBands(GameTestHelper helper) {
+        Universe u = universe(helper);
+        int logs = 0;
+        int leaves = 0;
+        int snow = 0;
+        int grass = 0;
+        for (SeamBand band : PlanetTerrain.bands().all()) {
+            if (band.planet() != Planets.HOME) {
+                continue;
+            }
+            for (int i = 0; i < 24; i++) {
+                // Chunks along the band, and here and there across it.
+                boolean alongX = band.maxX() - band.minX() > band.maxZ() - band.minZ();
+                int along = 1_000 + 617 * i;
+                int across = 16 * (i % 8);
+                int x = band.minX() + (alongX ? along : across);
+                int z = band.minZ() + (alongX ? across : along);
+                ProtoChunk chunk = planted(u, x, z);
+                int[] twin = band.twinBlock(x, z);
+                ProtoChunk twinChunk = planted(u, twin[0], twin[1]);
+                int minX = chunk.getPos().getMinBlockX();
+                int minZ = chunk.getPos().getMinBlockZ();
+                PlanetTerrain.ChunkTerrain ground = PlanetTerrain.chunk(minX, minZ, u.seed());
+                for (int column = 0; column < 256; column++) {
+                    BlockPos.MutableBlockPos here = new BlockPos.MutableBlockPos(minX + column % 16, 0,
+                            minZ + column / 16);
+                    int[] there = band.twinBlock(here.getX(), here.getZ());
+                    int height = LevelShape.surfaceY(ground.height(column % 16, column / 16));
+                    for (int y = height; y < Math.max(height, LevelShape.SEA_LEVEL) + 20; y++) {
+                        BlockState state = chunk.getBlockState(here.setY(y));
+                        BlockState other = twinChunk.getBlockState(new BlockPos(there[0], y, there[1]));
+                        if (state != other) {
+                            helper.fail(band.face() + " " + band.side() + " band block " + here + " is " + state
+                                    + ", its twin " + other);
+                        }
+                        logs += state.is(BlockTags.LOGS) ? 1 : 0;
+                        leaves += state.is(BlockTags.LEAVES) ? 1 : 0;
+                        snow += state.is(Blocks.SNOW) ? 1 : 0;
+                        grass += state.is(Blocks.SHORT_GRASS) ? 1 : 0;
+                    }
+                }
+            }
+        }
+        WorldEngineMod.LOGGER.info("In bands: {} logs, {} leaves, {} snow, {} grass", logs, leaves, snow, grass);
+        check(helper, logs > 500 && leaves > 3 * logs && snow > 500 && grass > 200, "something grows in bands: " + logs
+                + " logs, " + leaves + " leaves, " + snow + " snow, " + grass + " grass");
+        helper.succeed();
+    }
+
+    private static ProtoChunk planted(Universe u, int x, int z) {
+        ProtoChunk chunk = u.generate(new ChunkPos(x >> 4, z >> 4));
+        u.generator().applyBiomeDecoration(u.level(), chunk, null);
+        return chunk;
     }
 
     /** Vanilla decoration stays out of bands, the strips they copy and a chunk around them. */

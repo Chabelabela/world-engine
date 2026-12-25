@@ -23,36 +23,61 @@ class NativeFarTest {
 
     @Test
     void tilesAreTheTerrainsColumns() {
-        FarColumns tile = core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 2, 0, 10, 20, CELLS);
+        FarColumns tile = core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 2, 0, 10, 20);
         TerrainColumns real = core.terrainColumns(42, CELLS, PlanetKind.TERRESTRIAL, 2, 639, 1_279, 66, 66);
         assertEquals(66 * 66, tile.heights().length);
         for (int i = 0; i < tile.heights().length; i++) {
-            assertEquals(real.heights()[i], tile.heights()[i]);
-            assertEquals(real.biomes()[i], tile.cover()[i]);
+            boolean leaves = (tile.cover()[i] & FarColumns.LEAVES) != 0;
+            int above = tile.heights()[i] - real.heights()[i];
+            assertEquals(above, tile.hollow()[i]);
+            assertTrue(leaves ? above >= 2 && above <= 12 : above == 0);
+            assertEquals(real.biomes()[i], tile.cover()[i] & ~FarColumns.LEAVES);
         }
     }
 
     @Test
     void thereIsNoTileOffAFace() {
         assertThrows(NativeCoreException.class,
-                () -> core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 2, 8, 1, 0, 0));
+                () -> core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 2, 8, 1, 0));
         assertThrows(NativeCoreException.class,
-                () -> core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 6, 0, 0, 0, 0));
+                () -> core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 6, 0, 0, 0));
+    }
+
+    @Test
+    void treesStandWhereTilesShowLeaves() {
+        int found = 0;
+        for (int tile = 0; tile < 256; tile++) {
+            FarColumns columns = core.far().tile(42, CELLS, PlanetKind.TERRESTRIAL, 2, 0, tile, 0);
+            for (NativeFar.Tree tree : core.far().treesOver(42, CELLS, PlanetKind.TERRESTRIAL, 2, 64 * tile, 0, 64)) {
+                int i = tree.x() - 64 * tile;
+                if (i < 0 || i >= 64 || tree.z() >= 64) {
+                    continue;
+                }
+                int index = (tree.z() + 1) * FarColumns.ACROSS + i + 1;
+                assertEquals(tree.biome().id() | FarColumns.LEAVES, columns.cover()[index]);
+                assertTrue(columns.heights()[index] >= tree.ground() + tree.tall());
+                found++;
+            }
+        }
+        assertTrue(found > 100, "trees: " + found);
+        assertThrows(NativeCoreException.class,
+                () -> core.far().treesOver(42, CELLS, PlanetKind.TERRESTRIAL, 2, CELLS - 15, 0, 16));
     }
 
     @Test
     void quadsHaveTheColoursTheyWereGiven() {
         NativeFar.Surface own = new NativeFar.Surface(FarColumns.ACROSS);
         NativeFar.Surface parent = new NativeFar.Surface(NativeFar.PARENT_ACROSS);
+        byte[] hollow = new byte[own.heights().length];
         java.util.Arrays.fill(own.tops(), 0x123456);
         java.util.Arrays.fill(parent.tops(), 0xABCDEF);
-        ByteBuffer flat = ByteBuffer.wrap(core.far().quads(own, parent)).order(ByteOrder.nativeOrder());
+        ByteBuffer flat = ByteBuffer.wrap(core.far().quads(2, own, hollow, parent)).order(ByteOrder.nativeOrder());
         assertEquals(16 * NativeFar.QUAD_BYTES, flat.capacity(), "level ground is a quad for each 16 x 16 cells");
         assertEquals(0x123456, flat.getInt(8) & 0xFFFFFF);
         assertEquals(0xABCDEF, flat.getInt(12) & 0xFFFFFF);
         own.heights()[33 * FarColumns.ACROSS + 33] = 5;
-        assertTrue(core.far().quads(own, parent).length > flat.capacity());
-        assertThrows(NativeCoreException.class, () -> core.far().quads(parent, parent));
+        assertTrue(core.far().quads(2, own, hollow, parent).length > flat.capacity());
+        assertThrows(NativeCoreException.class, () -> core.far().quads(2, parent, hollow, parent));
     }
 
     @Test

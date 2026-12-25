@@ -50,7 +50,7 @@ All in `client/far`:
 ## Faults found on the way
 
 - **Three million quads** in the first picture. Woods as canopies, rounded heights, leaving out what faces away and what is out of the picture made it 0.7 million at worst.
-- **Dots of sky in the ground,** first because long quads bent otherwise than the short ones beside them, then because the GPU rounds positions to 1/256 of a pixel. Now quads overlap by a bit more than that, however far away they are.
+- **Dots of sky in the ground,** first because long quads bent otherwise than the short ones beside them, then because the GPU rounds positions to 1/256 of a pixel. Now quads overlap by a bit more than that. (That wasn't enough at flat angles: see [M4b-2](2026-12-25-m4b2-edges-of-faces.md).)
 - **A hole below the camera** when flying at 800 m and at 70 m over a wood: Minecraft leaves out what is more than its view distance below, and leaves hid the ground from our reckoning.
 - **Neighbours that weren't there:** the four faces along the equator lie side by side in the level, without a band between them, and so were taken for round.
 
@@ -69,6 +69,7 @@ Without a GPU, a frame takes one to two seconds here. So other client tests run 
 
 ## Limits
 
+- The strips along the edges of the cube's faces have no trees. *(Solved by M4b-2.)*
 - Under water, in lava and in powder snow the far ground isn't drawn; fog hides it there.
 - Borders between biomes can look very straight from above. They are: moisture changes that slowly over a planet.
 - Near the poles, ground light follows longitude (as since M1f).

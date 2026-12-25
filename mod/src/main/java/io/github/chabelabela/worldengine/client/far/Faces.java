@@ -6,7 +6,7 @@ import java.nio.ByteOrder;
 
 /**
  * Which of a tile's quads can be seen from where. They come sorted by where they face (we_planet::quads::Facing::ORDER):
- * north, east, up, west and south. Whoever is east of a wall that faces west needn't draw it.
+ * north, east, up, west, south, and last what is under the ground. Whoever is east of a wall that faces west needn't draw it.
  */
 final class Faces {
     static final int NORTH = 1;
@@ -14,11 +14,17 @@ final class Faces {
     static final int UP = 4;
     static final int WEST = 8;
     static final int SOUTH = 16;
-    static final int ALL = 31;
+    /** What is there to be seen, unless a chunk cuts the ground open; and all there is. */
+    static final int OUTSIDE = 31;
+    static final int ALL = 63;
     /** The core's numbers for them, in the order in which they come. */
-    private static final int[] ORDER = {4, 1, 0, 2, 3};
+    private static final int[] ORDER = {4, 1, 0, 2, 3, 5};
+    private static final int UNDER = 5;
     /** Looked at so much along a wall it counts as seen, for what bends between the points looked at. */
     static final double MARGIN = 0.05;
+
+    /** Ways to face. */
+    static final int WAYS = ORDER.length;
 
     private final int[] ends = new int[ORDER.length];
 
@@ -26,7 +32,8 @@ final class Faces {
         ByteBuffer words = ByteBuffer.wrap(quads).order(ByteOrder.nativeOrder());
         int[] counts = new int[ORDER.length];
         for (int i = 0; i < quads.length; i += NativeFar.QUAD_BYTES) {
-            counts[words.getInt(i) >> 20 & 7]++;
+            int word = words.getInt(i);
+            counts[(word >> 24 & 1) != 0 ? UNDER : word >> 20 & 7]++;
         }
         int end = 0;
         for (int i = 0; i < ORDER.length; i++) {

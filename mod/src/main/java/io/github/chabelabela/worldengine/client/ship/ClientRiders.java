@@ -61,6 +61,7 @@ public final class ClientRiders {
         TRACKS.clear();
         told = ShipPayloads.Aboard.NONE;
         placing = null;
+        CameraRoll.clear();
     }
 
     static void riders(ShipPayloads.Riders riders, ClientLevel level) {

@@ -87,7 +87,7 @@ record Charts(double[][] faces, double x, double z, int cells) {
         return out <= 0 ? 0 : 1 - Ground.smooth(beside / out);
     }
 
-    /** How much of a tile is under Minecraft's chunks: 0 for nothing, 2 for all, 1 for some. */
+    /** How much of a tile is under Minecraft's chunks: 0 for nothing, 2 for all, 1 for some, or if one is beside it. */
     int covered(TileKey key, Vec3 camera) {
         if (!has(key.face())) {
             return 0;
@@ -100,6 +100,11 @@ record Charts(double[][] faces, double x, double z, int cells) {
         double az = z(key.face(), x0, z0) + camera.z;
         double bx = x(key.face(), x1, z1) + camera.x;
         double bz = z(key.face(), x1, z1) + camera.z;
-        return ChunkCover.covers(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz));
+        double west = Math.min(ax, bx);
+        double north = Math.min(az, bz);
+        double east = Math.max(ax, bx);
+        double south = Math.max(az, bz);
+        int covered = ChunkCover.covers(west, north, east, south);
+        return covered == 0 ? Math.min(ChunkCover.covers(west - 1, north - 1, east + 1, south + 1), 1) : covered;
     }
 }

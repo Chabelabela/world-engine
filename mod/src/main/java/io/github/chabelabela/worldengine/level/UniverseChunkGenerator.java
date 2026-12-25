@@ -186,13 +186,14 @@ public final class UniverseChunkGenerator extends ChunkGenerator {
     }
 
     /**
-     * Bands, the face strips they copy and a ring of one chunk around them stay undecorated, so a band and its strip
-     * match block for block (M1e-2).
+     * Bands, the face strips they copy and a ring of one chunk around them aren't decorated by Minecraft, so a band and
+     * its strip match block for block (M1e-2). What grows there is planted by {@link EdgePlants}.
      */
     @Override
     public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structures) {
         ChunkPos pos = chunk.getPos();
         if (PlanetTerrain.isUndecorated(pos.getMinBlockX(), pos.getMinBlockZ())) {
+            EdgePlants.plant(chunk, biomes, level.getSeed());
             return;
         }
         super.applyBiomeDecoration(level, chunk, structures);

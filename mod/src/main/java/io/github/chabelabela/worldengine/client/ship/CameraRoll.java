@@ -18,6 +18,11 @@ public final class CameraRoll {
     private CameraRoll() {
     }
 
+    /** Forgets it. In another world time is another, too, and it might never be over. */
+    static void clear() {
+        roll = 0;
+    }
+
     /** The way left of someone who looks {@code yaw} degrees round. */
     private static Vec3 left(float yaw) {
         double angle = Math.toRadians(yaw);

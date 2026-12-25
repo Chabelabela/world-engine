@@ -4,15 +4,19 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.far.FarRenderer;
 import io.github.chabelabela.worldengine.client.far.FarSettings;
 import io.github.chabelabela.worldengine.client.far.FarTerrain;
+import io.github.chabelabela.worldengine.client.ship.CameraRoll;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.resources.Identifier;
 
@@ -21,6 +25,9 @@ import net.minecraft.resources.Identifier;
  * edge and corner. What is left out of the picture because it can't be seen can't: it is the same with all drawn.
  */
 public class FarClientGameTest implements FabricClientGameTest {
+    /** Where to look for sky in the ground in all directions. */
+    private static final Set<String> AROUND = Set.of("edge", "next-face", "seam");
+    private static final int NOTCH = 3;
     private static final int TIMEOUT = 2_400;
     /** Quads in a picture: twice as many triangles. */
     private static final int MOST_QUADS = 1_000_000;
@@ -40,6 +47,7 @@ public class FarClientGameTest implements FabricClientGameTest {
         new View("low", 0, 120, 0, 0, 12),
         new View("edge", 100, 200, -7_900, 170, 15),
         new View("next-face", 8_150, 60, 3_000, -60, 10),
+        new View("seam", 10_300, 110, -8_100, 135, 20),
         new View("corner", 7_800, 400, -7_700, -135, 20),
         new View("down-800", 0, 800, 0, 0, 90),
         new View("down-150", 0, 150, 0, 0, 90),
@@ -68,6 +76,12 @@ public class FarClientGameTest implements FabricClientGameTest {
             singleplayer.getServer().runCommand("time set 4000");
             singleplayer.getServer().runCommand("gamerule advance_time false");
             context.runOnClient(minecraft -> {
+                // What the chat says fades away in between two pictures.
+                minecraft.gui.hud.toggle();
+                minecraft.options.setCameraType(CameraType.FIRST_PERSON);
+                if (CameraRoll.at(1) != 0) {
+                    throw new AssertionError("the camera still leans over as it did in the world before");
+                }
                 FarSettings.set(FarSettings.NORMAL);
                 minecraft.options.cloudStatus().set(CloudStatus.OFF);
             });
@@ -80,7 +94,7 @@ public class FarClientGameTest implements FabricClientGameTest {
                 settle(context, view.name);
                 Path seen = context.takeScreenshot("worldengine-far-" + view.name);
                 if (view.pitch == 90) {
-                    int holes = holes(seen);
+                    int holes = holes(seen, false);
                     WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
                     if (holes > 0) {
                         throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
@@ -91,10 +105,10 @@ public class FarClientGameTest implements FabricClientGameTest {
                     // Drops fall on, and are as blue as the sky.
                     continue;
                 }
-                int cracks = view.commands.length == 0 && view.x < 100_000 ? cracks(seen) : 0;
-                WorldEngineMod.LOGGER.info("Far terrain {}: {} single pixels of sky in the ground", view.name, cracks);
-                if (cracks > 0) {
-                    throw new AssertionError(view.name + ": the sky shows through cracks, " + cracks + " pixels");
+                int holes = view.commands.length == 0 && view.x < 100_000 ? holes(seen, true) : 0;
+                WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
+                if (holes > 0) {
+                    throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
                 }
                 context.runOnClient(minecraft -> FarRenderer.all = true);
                 Path all = context.takeScreenshot("worldengine-far-" + view.name + "-all");
@@ -103,6 +117,9 @@ public class FarClientGameTest implements FabricClientGameTest {
                 WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels differ", view.name, different);
                 if (different > 60) {
                     throw new AssertionError(view.name + ": " + different + " pixels are different with all drawn");
+                }
+                if (AROUND.contains(view.name)) {
+                    lookAround(context, view.name);
                 }
             }
         }
@@ -130,29 +147,59 @@ public class FarClientGameTest implements FabricClientGameTest {
         }
     }
 
-    private static int holes(Path picture) {
-        BufferedImage image = read(picture);
-        int count = 0;
-        for (int y = 0; y < image.getHeight(); y++) {
-            for (int x = 0; x < image.getWidth(); x++) {
-                count += sky(image, x, y) ? 1 : 0;
+    /** Looks for sky in the ground in all directions, from where the client is. */
+    private static void lookAround(ClientGameTestContext context, String where) {
+        for (int i = 0; i < 12; i++) {
+            float yaw = 30 * i + 7;
+            float pitch = 3 + 7 * (i % 4);
+            context.runOnClient(minecraft -> {
+                minecraft.player.setYRot(yaw);
+                minecraft.player.setXRot(pitch);
+                minecraft.player.yRotO = yaw;
+                minecraft.player.xRotO = pitch;
+            });
+            context.waitTicks(2);
+            int holes = holes(context.takeScreenshot("worldengine-far-" + where + "-" + (int) yaw), true);
+            if (holes > 0) {
+                throw new AssertionError(where + ", " + yaw + " round, " + pitch + " down: the sky shows through the "
+                        + "ground, " + holes + " pixels");
             }
         }
-        return count;
+        WorldEngineMod.LOGGER.info("Far terrain {}: no sky in the ground all around", where);
     }
 
-    /** Pixels of sky with none beside them. */
-    private static int cracks(Path picture) {
+    /**
+     * Pixels of sky that aren't part of the one above, if that is in the picture. What is within {@link #NOTCH} of it is:
+     * a gap in a ridge may be narrower than a pixel, and be seen in some rows only.
+     */
+    private static int holes(Path picture, boolean above) {
         BufferedImage image = read(picture);
-        int count = 0;
-        for (int y = 1; y < image.getHeight() - 1; y++) {
-            for (int x = 1; x < image.getWidth() - 1; x++) {
-                int around = 0;
-                for (int i = 0; i < 9; i++) {
-                    around += sky(image, x + i % 3 - 1, y + i / 3 - 1) ? 1 : 0;
-                }
-                count += around == 1 && sky(image, x, y) ? 1 : 0;
+        int width = image.getWidth();
+        int height = image.getHeight();
+        boolean[] seen = new boolean[width * height];
+        ArrayDeque<Integer> next = new ArrayDeque<>();
+        for (int x = 0; above && x < width; x++) {
+            next.add(x);
+        }
+        while (!next.isEmpty()) {
+            int at = next.remove();
+            int x = at % width;
+            int y = at / width;
+            if (seen[at] || !sky(image, x, y)) {
+                continue;
             }
+            seen[at] = true;
+            for (int besideY = Math.max(y - NOTCH, 0); besideY <= Math.min(y + NOTCH, height - 1); besideY++) {
+                for (int besideX = Math.max(x - NOTCH, 0); besideX <= Math.min(x + NOTCH, width - 1); besideX++) {
+                    if (!seen[besideY * width + besideX]) {
+                        next.add(besideY * width + besideX);
+                    }
+                }
+            }
+        }
+        int count = 0;
+        for (int at = 0; at < seen.length; at++) {
+            count += !seen[at] && sky(image, at % width, at / width) ? 1 : 0;
         }
         return count;
     }

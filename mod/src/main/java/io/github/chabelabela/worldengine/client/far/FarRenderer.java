@@ -71,11 +71,15 @@ public final class FarRenderer {
             .withLocation(WorldEngineMod.id("pipeline/far_terrain"))
             .withColorTargetState(ColorTargetState.DEFAULT)
             .build());
-    /** Where some of it is under Minecraft's chunks. */
+    /**
+     * Where some of it is under Minecraft's chunks, or beside them. They may cut trees open, so the insides are drawn
+     * too.
+     */
     private static final RenderPipeline COVERED = RenderPipelines.register(RenderPipeline.builder(SNIPPET)
             .withLocation(WorldEngineMod.id("pipeline/far_terrain_covered"))
             .withColorTargetState(ColorTargetState.DEFAULT)
             .withShaderDefine("COVERED")
+            .withCull(false)
             .build());
     /** A planet in the sky. By day it only adds its light to that of the sky before it. */
     private static final RenderPipeline IN_SKY = RenderPipelines.register(RenderPipeline.builder(SNIPPET)
@@ -217,8 +221,8 @@ public final class FarRenderer {
     /** Draws the quads that face some ways, those that follow each other at once. */
     private static void draw(RenderPass pass, Faces faces, int seen) {
         int from = -1;
-        for (int i = 0; i <= 5; i++) {
-            boolean here = i < 5 && (seen >> i & 1) != 0;
+        for (int i = 0; i <= Faces.WAYS; i++) {
+            boolean here = i < Faces.WAYS && (seen >> i & 1) != 0;
             if (here && from < 0) {
                 from = faces.start(i);
             } else if (!here && from >= 0) {
@@ -268,7 +272,7 @@ public final class FarRenderer {
                 continue;
             }
             drawn.add(new Drawn(node, !sight.own() ? IN_SKY : covered == 1 ? COVERED : GROUND,
-                    all || bent ? Faces.ALL : Faces.seen(laid, places * TILE_NUMBERS), places));
+                    covered == 1 ? Faces.ALL : all || bent ? Faces.OUTSIDE : Faces.seen(laid, places * TILE_NUMBERS), places));
             places++;
         }
         drawn.sort(Comparator.comparing((Drawn one) -> one.pipeline == COVERED ? 0 : 1)

@@ -26,7 +26,7 @@ class FacesTest {
         for (int i = 0; i < own.heights().length; i++) {
             own.heights()[i] = (short) random.nextInt(9);
         }
-        return FAR.quads(own, new Surface(NativeFar.PARENT_ACROSS));
+        return FAR.quads(2, own, new byte[own.heights().length], new Surface(NativeFar.PARENT_ACROSS));
     }
 
     @Test

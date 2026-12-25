@@ -266,7 +266,8 @@ public final class FarTerrain {
             BlockLooks.Colors[] parentColors = parent == null ? null : colors(parent);
             NativeFar far = WorldEngineMod.core().far();
             int level = node.key.level();
-            CompletableFuture.supplyAsync(() -> far.quads(surface(own, colors, level), parent == null
+            CompletableFuture.supplyAsync(() -> far.quads(level, surface(own, colors, level), own.hollow(),
+                    parent == null
                     ? pick(own, colors, level, 0, 0, 2)
                     : pick(parent, parentColors, level + 1, (node.key.x() & 1) * FarColumns.TILE / 2,
                             (node.key.z() & 1) * FarColumns.TILE / 2, 1)),

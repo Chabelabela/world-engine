@@ -15,9 +15,10 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * What a tile of the far terrain looks like (M4): for each of its columns, row by row and one more on every side, how
  * high it is above the datum, in metres, and what is seen of it from above. {@code cells} are indexes into
- * {@code looks}.
+ * {@code looks}. {@code hollow} is how many blocks (unsigned) of a column are the inside of a tree: the ground is that
+ * far below its top.
  */
-public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
+public record FarTile(List<Look> looks, byte[] cells, short[] heights, byte[] hollow) {
     public static final int COLUMNS = FarColumns.ACROSS * FarColumns.ACROSS;
     /** The most different looks a tile has room for. */
     public static final int MOST_LOOKS = 256;
@@ -51,9 +52,10 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
     }
 
     public FarTile {
-        if (cells.length != COLUMNS || heights.length != COLUMNS || looks.isEmpty() || looks.size() > MOST_LOOKS) {
+        if (cells.length != COLUMNS || heights.length != COLUMNS || hollow.length != COLUMNS || looks.isEmpty()
+                || looks.size() > MOST_LOOKS) {
             throw new IllegalArgumentException("Not a tile: " + cells.length + " cells, " + heights.length
-                    + " heights, " + looks.size() + " looks");
+                    + " heights, " + hollow.length + " hollow, " + looks.size() + " looks");
         }
         looks = List.copyOf(looks);
     }
@@ -101,6 +103,7 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
         buf.writeBytes(low);
         buf.writeBytes(high);
         buf.writeBytes(cells);
+        buf.writeBytes(hollow);
     }
 
     private static FarTile read(RegistryFriendlyByteBuf buf) {
@@ -118,9 +121,11 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
         byte[] low = new byte[COLUMNS];
         byte[] high = new byte[COLUMNS];
         byte[] cells = new byte[COLUMNS];
+        byte[] hollow = new byte[COLUMNS];
         buf.readBytes(low);
         buf.readBytes(high);
         buf.readBytes(cells);
+        buf.readBytes(hollow);
         short[] heights = new short[COLUMNS];
         for (int i = 0; i < COLUMNS; i++) {
             int folded = low[i] & 0xFF | (high[i] & 0xFF) << 8;
@@ -129,7 +134,7 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
                 throw new IllegalArgumentException("A tile with a look it doesn't have");
             }
         }
-        return new FarTile(looks, cells, heights);
+        return new FarTile(looks, cells, heights, hollow);
     }
 
     private static int expected(short[] heights, int i) {

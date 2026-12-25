@@ -11,7 +11,6 @@ import io.github.chabelabela.worldengine.planet.Ground;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetLayout;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
-import io.github.chabelabela.worldengine.planet.SeamBands;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,11 +26,6 @@ import net.minecraft.world.level.block.state.BlockState;
  * blocks, and trees and snow about where it would have them. Thread-safe.
  */
 public final class FarTileMaker {
-    /**
-     * No trees and no snow within this many blocks of a face's edge: there the generator doesn't decorate
-     * ({@link PlanetTerrain#isUndecorated}).
-     */
-    static final int BARE = SeamBands.WIDTH + 16;
 
     private final UniverseBiomeSource biomes;
     private final long worldSeed;
@@ -45,7 +39,7 @@ public final class FarTileMaker {
     public FarTile make(TileKey key) {
         PlanetSpec planet = key.planet();
         FarColumns columns = PlanetTerrain.core().far().tile(planet.seed(worldSeed), planet.cells(), planet.kind(),
-                key.face().id(), key.level(), key.x(), key.z(), BARE);
+                key.face().id(), key.level(), key.x(), key.z());
         List<Look> looks = new ArrayList<>();
         Object2IntOpenHashMap<Look> known = new Object2IntOpenHashMap<>();
         known.defaultReturnValue(-1);
@@ -73,9 +67,8 @@ public final class FarTileMaker {
                     heights[index] = FarTile.rounded(height, key.level());
                     pos.set(layout.faceOriginX(key.face()) + x, LevelShape.surfaceY(height) + 1,
                             layout.faceOriginZ(key.face()) + z);
-                    boolean bare = Math.min(Math.min(x, z), planet.cells() - 1 - Math.max(x, z)) < BARE;
                     BlockState ground = top(height, biome, planet.kind());
-                    if (!bare && holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)) {
+                    if (holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)) {
                         look = new Look(Blocks.SNOW_BLOCK.defaultBlockState(), holder);
                     } else if (leaves) {
                         BlockState tree = leaves(biome).defaultBlockState();
@@ -97,7 +90,7 @@ public final class FarTileMaker {
                 cells[index] = (byte) lastIndex;
             }
         }
-        return new FarTile(looks, cells, heights);
+        return new FarTile(looks, cells, heights, columns.hollow());
     }
 
     private static BlockState top(int height, PlanetBiome biome, PlanetKind kind) {
@@ -115,7 +108,7 @@ public final class FarTileMaker {
         };
     }
 
-    private static Block leaves(PlanetBiome biome) {
+    static Block leaves(PlanetBiome biome) {
         return switch (biome) {
             case TAIGA -> Blocks.SPRUCE_LEAVES;
             case JUNGLE -> Blocks.JUNGLE_LEAVES;

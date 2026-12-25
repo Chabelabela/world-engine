@@ -27,18 +27,32 @@ public final class PlanetTerrain {
 
     /** A chunk's 16x16 columns: the planet's kind, and each column's height and biome. */
     public static final class ChunkTerrain {
-        private final PlanetKind kind;
+        private final PlanetHit from;
         private final TerrainColumns columns;
         private final int[] index; // band column dz * 16 + dx -> index into the 16x16 twin sample; null on a face
 
-        private ChunkTerrain(PlanetKind kind, TerrainColumns columns, int[] index) {
-            this.kind = kind;
+        private ChunkTerrain(PlanetHit from, TerrainColumns columns, int[] index) {
+            this.from = from;
             this.columns = columns;
             this.index = index;
         }
 
         public PlanetKind kind() {
-            return kind;
+            return from.planet().kind();
+        }
+
+        /** The north-west cell of the 16x16 whose terrain this is: the chunk's own, or its twin's. */
+        public PlanetHit from() {
+            return from;
+        }
+
+        /** The x on its face of the cell whose terrain column ({@code dx}, {@code dz}) has. */
+        public int cellX(int dx, int dz) {
+            return from.cell().x() + (index == null ? dx : index[dz * 16 + dx] % 16);
+        }
+
+        public int cellZ(int dx, int dz) {
+            return from.cell().z() + (index == null ? dz : index[dz * 16 + dx] / 16);
         }
 
         public int height(int dx, int dz) {
@@ -95,7 +109,7 @@ public final class PlanetTerrain {
     public static ChunkTerrain chunk(int minX, int minZ, long worldSeed) {
         PlanetHit hit = Planets.at(minX, minZ);
         if (hit != null) {
-            return new ChunkTerrain(hit.planet().kind(), sample(hit, worldSeed, 16, 16), null);
+            return new ChunkTerrain(hit, sample(hit, worldSeed, 16, 16), null);
         }
         SeamBand band = bands().at(minX, minZ);
         if (band == null) {
@@ -130,7 +144,7 @@ public final class PlanetTerrain {
             throw new IllegalStateException("World Engine band chunk at (" + minX + ", " + minZ
                     + ") maps off its twin face");
         }
-        return new ChunkTerrain(band.planet().kind(), sample(twin, worldSeed, 16, 16), index);
+        return new ChunkTerrain(twin, sample(twin, worldSeed, 16, 16), index);
     }
 
     /** One column's terrain: its own on a face, its twin's in a band, or null in empty space. */

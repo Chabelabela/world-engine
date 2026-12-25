@@ -22,7 +22,7 @@ class FarTileMakerTest {
         long[] leaves = new long[32];
         for (int i = 0; i < 600; i++) {
             FarColumns tile = far.tile(1, Planets.HOME.cells(), Planets.HOME.kind(), i % PlanetFace.values().length, 0,
-                    3 + i * 37 % 250, 3 + i * 101 % 250, FarTileMaker.BARE);
+                    3 + i * 37 % 250, 3 + i * 101 % 250);
             for (byte cover : tile.cover()) {
                 columns[cover & 31]++;
                 leaves[cover & 31] += cover / FarColumns.LEAVES;
