@@ -1,3 +1,4 @@
+use crate::atmosphere::Atmosphere;
 use crate::clock::Clock;
 use glam::{DMat3, DQuat, DVec3};
 use std::f64::consts::{PI, TAU};
@@ -22,6 +23,8 @@ pub struct Planet {
     pub sphere: CubeSphere,
     pub spin: Spin,
     pub layout: PlanetLayout,
+    /// `None` for a body without air.
+    pub atmosphere: Option<Atmosphere>,
 }
 
 impl Planet {
@@ -36,6 +39,12 @@ impl Planet {
     pub fn level(&self, p: SurfacePoint) -> DVec3 {
         let (x, z) = self.layout.to_level(p.face, p.x, p.z);
         DVec3::new(x, p.y + SEA_LEVEL, z)
+    }
+
+    /// How it moves under something at `place` (along axes that don't turn): its ground, or the air above it.
+    pub fn moves(&self, place: DVec3, clock: Clock) -> DVec3 {
+        let turn = self.spin.rotation_at(clock.planets);
+        (turn * self.turning(clock)).cross(place)
     }
 
     /// How fast it turns, against the ships' clock.
@@ -69,6 +78,16 @@ impl Planet {
         let velocity = turn * velocity - self.turning(clock).cross(place);
         let p = self.sphere.to_surface(place)?;
         Some((p, self.sphere.velocity_to_surface(p, velocity)))
+    }
+
+    /// How many times as fast as in the level something really is that is at `p` and moves at `velocity` there: the
+    /// higher up, the wider apart the grid's lines are.
+    pub fn stretch(&self, p: SurfacePoint, velocity: DVec3) -> f64 {
+        let speed = velocity.length();
+        if speed < 1e-6 {
+            return 1.0;
+        }
+        self.sphere.velocity_to_body(p, velocity).length() / speed
     }
 
     /// How something falls that is at `p` and moves at `velocity` in the level: its gravity in m/s², downwards, and
@@ -125,6 +144,7 @@ impl Reference {
                     phase_at_epoch: phase,
                 },
                 layout: PlanetLayout::new(x, z, sphere),
+                atmosphere: (index == 0).then_some(Atmosphere::HOME),
             }
         };
         let moon = system.body(BodyId(1)).expect("there is a moon");

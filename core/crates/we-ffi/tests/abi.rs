@@ -105,7 +105,7 @@ fn physics_call_sequence() {
             WE_OK
         );
         assert_eq!(
-            we_physics_set_ship_steering(world, 1, 1.0e5, [0.0; 3].as_ptr(), 1),
+            we_physics_set_ship_steering(world, 1, 1.0e5, [0.0; 6].as_ptr(), 1),
             WE_OK
         );
         for _ in 0..200 {

@@ -1,0 +1,858 @@
+//! To the moon and home again (M5's exit test, without the game): one rocket, flown by a script that does what a pilot
+//! would do. It starts from the ground with full tanks, and from there on nothing but its engines, wheels, legs and
+//! parachutes moves it.
+
+use glam::DVec3;
+use std::collections::HashSet;
+use std::f64::consts::FRAC_PI_2;
+use we_frames::{Face, SurfacePoint};
+use we_orbit::{BodyId, Conic, propagate};
+use we_physics::*;
+use we_planet::{PlanetKind, Terrain};
+use we_sim::*;
+
+const HOME: BodyId = BodyId(0);
+const MOON: BodyId = BodyId(1);
+const ID: u32 = 1;
+/// Seconds per call of [`Sim::advance`], as in the game.
+const TICK: f64 = 0.05;
+const NOSE: [f64; 3] = [0.0, 1.0, 0.0];
+
+/// Fuel and oxidizer in one block, in kg.
+const FUEL: f64 = 423.0;
+const OXIDIZER: f64 = 1_141.0;
+
+fn vec(v: [f64; 3]) -> DVec3 {
+    DVec3::from_array(v)
+}
+
+/// The rocket, 3 × 3 blocks wide, from the bottom up: a first stage with two engines, one with an engine for space and
+/// legs, and a capsule with a heat shield, wheels and parachutes.
+struct Rocket {
+    blocks: Vec<ShipBlock>,
+    tanks: Vec<Tank>,
+}
+
+/// Where each stage ends.
+const FIRST_TOP: i32 = 4;
+const SECOND_TOP: i32 = 9;
+
+fn rocket() -> Rocket {
+    let mut blocks = Vec::new();
+    let mut tanks = Vec::new();
+    let mut layer = |y: i32, mass: &dyn Fn(i32, i32) -> f64| {
+        for x in 0..3 {
+            for z in 0..3 {
+                let mass = mass(x, z);
+                if mass > 0.0 {
+                    blocks.push(ShipBlock::full([x, y, z], mass));
+                }
+            }
+        }
+    };
+    let mut fill = |y: i32, holds: Propellant, number: u32| {
+        for x in 0..3 {
+            for z in 0..3 {
+                let capacity = match holds {
+                    Propellant::Fuel => FUEL,
+                    Propellant::Oxidizer => OXIDIZER,
+                };
+                tanks.push(Tank {
+                    pos: [x, y, z],
+                    holds,
+                    tanks: number,
+                    capacity,
+                    amount: capacity,
+                });
+            }
+        }
+    };
+    layer(0, &|x, z| if x != 1 && z == 1 { 3_000.0 } else { 800.0 });
+    layer(1, &|_, _| 150.0);
+    fill(1, Propellant::Fuel, 1);
+    layer(2, &|_, _| 150.0);
+    fill(2, Propellant::Oxidizer, 1);
+    layer(3, &|_, _| 400.0);
+
+    layer(4, &|x, z| if (x, z) == (1, 1) { 2_000.0 } else { 800.0 });
+    layer(5, &|_, _| 150.0);
+    fill(5, Propellant::Fuel, 2);
+    layer(6, &|_, _| 150.0);
+    fill(6, Propellant::Oxidizer, 2);
+    layer(7, &|_, _| 800.0);
+    layer(8, &|_, _| 400.0);
+
+    let wall = |x: i32, z: i32, inside: f64| if (x, z) == (1, 1) { inside } else { 800.0 };
+    layer(9, &|_, _| 1_000.0);
+    layer(10, &|x, z| wall(x, z, 500.0));
+    layer(11, &|x, z| wall(x, z, 0.0));
+    layer(12, &|x, z| wall(x, z, 4_000.0));
+    layer(13, &|x, z| if x == 1 || z == 1 { 500.0 } else { 0.0 });
+    Rocket { blocks, tanks }
+}
+
+/// What the pilot sees of where the ship is and how it moves, along axes that don't turn, about `body`.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    body: BodyId,
+    place: DVec3,
+    velocity: DVec3,
+}
+
+struct Pilot {
+    sim: Sim,
+    terrain: [Terrain; 2],
+    known: HashSet<SectionPos>,
+    blocks: Vec<ShipBlock>,
+    /// 1, 2, or 3 for the capsule alone.
+    stage: u32,
+    power: f64,
+    legs: bool,
+    chutes: bool,
+    heading: Option<Heading>,
+    /// The hardest pull since this was last set to 0, in m/s².
+    worst: f64,
+    speed: Option<(BodyId, bool, DVec3)>,
+    log: bool,
+}
+
+impl Pilot {
+    fn new() -> Self {
+        let sim = Sim::new();
+        let sphere = |i: usize| sim.reference().planets[i].sphere;
+        let terrain = [
+            Terrain::new(42, PlanetKind::Terrestrial, sphere(0)),
+            Terrain::new(43, PlanetKind::Barren, sphere(1)),
+        ];
+        Self {
+            sim,
+            terrain,
+            known: HashSet::new(),
+            blocks: Vec::new(),
+            stage: 1,
+            power: 0.0,
+            legs: false,
+            chutes: false,
+            heading: None,
+            worst: 0.0,
+            speed: None,
+            log: std::env::var_os("MISSION_LOG").is_some(),
+        }
+    }
+
+    fn say(&self, what: &str) {
+        if self.log {
+            let seen = self.seen();
+            let conic = self.conic();
+            let radius = self.radius(seen.body);
+            println!(
+                "{:.1} s {:>4} km {:6.1} m/s, orbit {:.0} to {:.0} m, {:.1} t, {:.0} m/s left: {what}",
+                self.now(),
+                ((seen.place.length() - radius) / 100.0).round() / 10.0,
+                seen.velocity.length(),
+                conic.periapsis - radius,
+                conic.apoapsis - radius,
+                self.mass() / 1_000.0,
+                self.worth(),
+            );
+        }
+    }
+
+    // -------------------------------------------------------------------------------------- what the pilot can see
+
+    fn now(&self) -> f64 {
+        self.sim.clock().ships
+    }
+
+    fn mass(&self) -> f64 {
+        self.sim.world().ship_mass(ID).unwrap().mass
+    }
+
+    fn mu(&self, body: BodyId) -> f64 {
+        self.sim.reference().system.body(body).unwrap().mu
+    }
+
+    fn radius(&self, body: BodyId) -> f64 {
+        self.sim.reference().system.body(body).unwrap().radius
+    }
+
+    fn center(&self) -> DVec3 {
+        vec(self.sim.world().ship_center(ID).unwrap())
+    }
+
+    fn seen(&self) -> Seen {
+        if let Some(now) = self.sim.orbiting(ID) {
+            return Seen {
+                body: now.orbit.body,
+                place: vec(now.orbit.place),
+                velocity: vec(now.orbit.velocity),
+            };
+        }
+        let (planet, p) = self.sim.reference().planet_at(self.center()).unwrap();
+        let velocity = vec(self.sim.world().ship(ID).unwrap().motion.linvel);
+        let (place, velocity) = planet.to_space(p, velocity, self.sim.clock());
+        Seen {
+            body: planet.body,
+            place,
+            velocity,
+        }
+    }
+
+    fn conic(&self) -> Conic {
+        let seen = self.seen();
+        Conic::of(self.mu(seen.body), seen.place, seen.velocity)
+    }
+
+    fn altitude(&self) -> f64 {
+        let seen = self.seen();
+        seen.place.length() - self.radius(seen.body)
+    }
+
+    /// The push of the engines of this stage in a vacuum, in newtons, and how fast their gas leaves, in m/s.
+    fn engine(&self) -> (f64, f64) {
+        match self.stage {
+            1 => (2.5e6, 2_812.5),
+            2 => (4.0e5, 3_380.0),
+            _ => (0.0, 1.0),
+        }
+    }
+
+    fn load(&self) -> f64 {
+        let tanks = self.sim.world().ship_tanks(ID).unwrap();
+        let of = |t: &&Tank| t.tanks == self.stage;
+        tanks.iter().filter(of).map(|t| t.amount).sum()
+    }
+
+    /// How much this stage can still change its speed.
+    fn worth(&self) -> f64 {
+        let mass = self.mass();
+        self.engine().1 * (mass / (mass - self.load())).ln()
+    }
+
+    /// How high the ground is under level coordinates `at`, and whether that is water.
+    fn ground(&self, at: DVec3) -> (i32, bool) {
+        let (planet, p) = self.sim.reference().planet_at(at).unwrap();
+        let sphere = planet.sphere;
+        // Past the edge of a face the ground is that of the next one.
+        let p = sphere.fold(p).map_or(p, |f| f.point);
+        let terrain = self.terrain[planet.body.index()];
+        let height = terrain
+            .sample(sphere.direction(p.face, p.x, p.z))
+            .height_block();
+        let wet = planet.body == HOME && height < 0;
+        (63 + if wet { 0 } else { height }, wet)
+    }
+
+    // -------------------------------------------------------------------------------------- what the pilot can do
+
+    /// Tells the ship what it has at work.
+    fn set(&mut self) {
+        let mut parts = Parts::default();
+        let engine = |x: f64, y: f64, push: f64, dense: f64, flow: f64, tanks: u32| Engine {
+            point: [x, y, 1.5],
+            push: [0.0, push, 0.0],
+            dense,
+            flow,
+            swivel: 0.1,
+            power: self.power,
+            tanks,
+        };
+        let (push, gas) = self.engine();
+        match self.stage {
+            1 => {
+                for x in [0.5, 2.5] {
+                    let flow = push / 2.0 / gas;
+                    parts.engines.push(engine(x, 0.0, push / 2.0, 0.8, flow, 1));
+                }
+                for (point, normal) in [
+                    ([-1.0, 0.5, 1.5], [0.0, 0.0, 1.0]),
+                    ([4.0, 0.5, 1.5], [0.0, 0.0, 1.0]),
+                    ([1.5, 0.5, -1.0], [1.0, 0.0, 0.0]),
+                    ([1.5, 0.5, 4.0], [1.0, 0.0, 0.0]),
+                ] {
+                    parts.surfaces.push(Surface {
+                        point,
+                        normal,
+                        area: 4.0,
+                        turns: 0.0,
+                    });
+                }
+            }
+            2 => parts
+                .engines
+                .push(engine(1.5, 4.0, push, 0.2, push / gas, 2)),
+            _ => {}
+        }
+        if self.legs {
+            for x in [-0.5, 3.5] {
+                for z in [-0.5, 3.5] {
+                    parts.legs.push(Leg {
+                        point: [x, 5.0, z],
+                        way: DVec3::new(x - 1.5, -4.0, z - 1.5).normalize().to_array(),
+                        length: 4.0,
+                        stroke: 1.0,
+                        most: 1.0e6,
+                        rolls: [0.0; 3],
+                        brake: 0.0,
+                    });
+                }
+            }
+        }
+        if self.chutes {
+            for (x, z) in [(0.5, 1.5), (2.5, 1.5), (1.5, 0.5), (1.5, 2.5), (1.5, 1.5)] {
+                parts.chutes.push(Chute {
+                    point: [x, 14.0, z],
+                    area: 1_000.0,
+                    most: 3.0e5,
+                });
+            }
+        }
+        self.sim.world_mut().set_ship_parts(ID, &parts).unwrap();
+        let steering = Steering {
+            torque: 1.0e6,
+            assist: true,
+            ..Steering::NONE
+        };
+        self.sim
+            .world_mut()
+            .set_ship_steering(ID, &steering)
+            .unwrap();
+        self.sim
+            .set_heading(ID, self.heading.map(|heading| (NOSE, heading)))
+            .unwrap();
+    }
+
+    /// One tick, as the game does it: with the ground there where the ship is low, and the frame that fits.
+    fn tick(&mut self, warp: f64) {
+        self.set();
+        if !self.sim.is_orbiting(ID) {
+            self.see_ground();
+        }
+        self.sim.advance(3, warp).unwrap();
+        let altitude = self.altitude();
+        if self.sim.is_orbiting(ID) {
+            if altitude < 1_200.0 {
+                self.sim.leave_orbit(ID).unwrap();
+            }
+        } else if altitude > 1_500.0 {
+            self.sim.enter_orbit(ID).unwrap();
+        } else {
+            // Past the edge of a face it goes on on the next one.
+            let (planet, p) = self.sim.reference().planet_at(self.center()).unwrap();
+            if planet
+                .sphere
+                .fold(p)
+                .is_some_and(|f| f.point.face != p.face)
+            {
+                self.sim.enter_orbit(ID).unwrap();
+                self.sim.leave_orbit(ID).unwrap();
+            }
+        }
+        // What the crew feels: how its speed changes, but for gravity.
+        let seen = self.seen();
+        let frame = (seen.body, self.sim.is_orbiting(ID), seen.velocity);
+        if let Some((body, orbiting, before)) = self.speed
+            && (body, orbiting) == (frame.0, frame.1)
+            && warp == 1.0
+        {
+            let r = seen.place.length();
+            let gravity = seen.place * (-self.mu(body) / r.powi(3));
+            let felt = ((seen.velocity - before) / TICK - gravity).length();
+            self.worst = self.worst.max(felt);
+        }
+        self.speed = Some(frame);
+    }
+
+    /// Puts the ground under the ship into the world, 5 × 5 sections of it.
+    fn see_ground(&mut self) {
+        let at = self.center();
+        if at.y - f64::from(self.ground(at).0) > 60.0 {
+            return;
+        }
+        let section = |v: f64| (v / 16.0).floor() as i32;
+        for sx in section(at.x) - 2..=section(at.x) + 2 {
+            for sz in section(at.z) - 2..=section(at.z) + 2 {
+                let column = SectionPos {
+                    x: sx,
+                    y: i32::MAX,
+                    z: sz,
+                };
+                if !self.known.insert(column) {
+                    continue;
+                }
+                let place = |x: i32, z: i32| {
+                    DVec3::new(
+                        f64::from(sx * 16 + x) + 0.5,
+                        63.0,
+                        f64::from(sz * 16 + z) + 0.5,
+                    )
+                };
+                let columns: Vec<(i32, bool)> = (0..256)
+                    .map(|i| self.ground(place(i % 16, i / 16)))
+                    .collect();
+                let low = columns.iter().map(|c| c.0).min().unwrap() - 24;
+                let high = columns.iter().map(|c| c.0).max().unwrap();
+                for sy in low.div_euclid(16)..=high.div_euclid(16) {
+                    let pos = SectionPos {
+                        x: sx,
+                        y: sy,
+                        z: sz,
+                    };
+                    let mut full = [0; SECTION_WORDS];
+                    let mut water = [0; SECTION_BLOCKS];
+                    for y in 0..16 {
+                        for (i, (top, wet)) in columns.iter().enumerate() {
+                            let index = y as usize * 256 + i;
+                            if sy * 16 + y < *top {
+                                if *wet {
+                                    water[index] = STILL_WATER;
+                                } else {
+                                    full[index / 64] |= 1 << (index % 64);
+                                }
+                            }
+                        }
+                    }
+                    let world = self.sim.world_mut();
+                    world.set_section(pos, &full, &[]).unwrap();
+                    let wet = water.iter().any(|w| *w > 0);
+                    world.set_section_water(pos, wet.then_some(&water)).unwrap();
+                }
+            }
+        }
+    }
+
+    /// Lets go of everything below block `y`.
+    fn split(&mut self, y: i32) {
+        let new = ID + self.stage;
+        let (kept, gone): (Vec<_>, Vec<_>) =
+            self.blocks.iter().cloned().partition(|b| b.pos[1] >= y);
+        self.sim.split_ship(ID, new, &kept, &gone).unwrap();
+        self.sim
+            .world_mut()
+            .set_ship_parts(new, &Parts::default())
+            .unwrap();
+        let state = self.sim.world().ship(new).unwrap();
+        assert!(state.motion.position.iter().all(|v| v.is_finite()));
+        // What is left behind is not looked after any more.
+        self.sim.remove_ship(new).unwrap();
+        self.blocks = kept;
+        self.stage += 1;
+        self.legs = false;
+        self.say("let go of a stage");
+    }
+
+    /// The way its nose points, along axes that don't turn.
+    fn nose(&self) -> DVec3 {
+        let rotation = glam::DQuat::from_array(self.sim.world().ship(ID).unwrap().motion.rotation);
+        let nose = rotation * DVec3::Y;
+        if self.sim.is_orbiting(ID) {
+            return nose;
+        }
+        let (planet, p) = self.sim.reference().planet_at(self.center()).unwrap();
+        planet.attitude(p, self.sim.clock()) * nose
+    }
+
+    /// Coasts until the ships' clock says `until`.
+    fn wait(&mut self, until: f64) {
+        self.power = 0.0;
+        while self.now() < until - TICK / 2.0 {
+            let left = until - self.now();
+            let low = self.sim.orbiting(ID).map_or(0.0, |o| o.until_low);
+            let warp = if low > 20.0 { left / TICK } else { 1.0 };
+            self.tick(warp.clamp(1.0, 100.0));
+        }
+    }
+
+    /// Changes the ship's speed by `gain` when the clock says `at`, on its way there: half of it before, half after.
+    fn burn(&mut self, at: f64, gain: DVec3) {
+        let (push, gas) = self.engine();
+        let mass = self.mass();
+        let seconds = mass * (1.0 - (-gain.length() / gas).exp()) / (push / gas);
+        let start = at - seconds / 2.0;
+        let mut way = gain.normalize();
+        self.heading = Some(Heading::Fixed(way.to_array()));
+        // Time to turn round.
+        self.wait(start - 20.0);
+        while self.now() < start - 1e-6 {
+            self.tick(1.0);
+        }
+        let off = self.nose().angle_between(way);
+        assert!(off < 0.05, "it points the way: {off}");
+        let seen = self.seen();
+        let mu = self.mu(seen.body);
+        let (place, velocity) = propagate(mu, seen.place, seen.velocity, at - self.now());
+        let goal = velocity + gain;
+        loop {
+            let seen = self.seen();
+            let left = propagate(mu, place, goal, self.now() - at).1 - seen.velocity;
+            if left.dot(way) <= 0.0 {
+                break;
+            }
+            if self.load() < 1.0 {
+                assert_eq!(self.stage, 1, "it ran dry");
+                self.split(FIRST_TOP);
+            }
+            // The last bit gently.
+            let step = self.engine().0 / self.mass() * TICK;
+            self.power = (left.length() / step).min(1.0);
+            if left.length() > 3.0 {
+                way = left.normalize();
+                self.heading = Some(Heading::Fixed(way.to_array()));
+            }
+            self.tick(1.0);
+        }
+        self.power = 0.0;
+        self.tick(1.0);
+        self.say(&format!("burnt {:.0} m/s in {seconds:.0} s", gain.length()));
+    }
+
+    /// Up from the ground, over to the east, until its orbit reaches up to `altitude`; then round, at that height.
+    fn ascend(&mut self, altitude: f64, over: f64) {
+        self.power = 1.0;
+        let ground = self.altitude();
+        loop {
+            let seen = self.seen();
+            let up = seen.place.normalize();
+            let east = DVec3::Y.cross(up).normalize();
+            let h = (self.altitude() - ground).max(0.0);
+            let lean = FRAC_PI_2 * ((h - 20.0).max(0.0) / over).sqrt().min(1.0) * 0.97;
+            let way = up * lean.cos() + east * lean.sin();
+            self.heading = Some(Heading::Fixed(way.to_array()));
+            let conic = self.conic();
+            let to_go = altitude + self.radius(seen.body) - conic.apoapsis;
+            if to_go <= 0.0 {
+                break;
+            }
+            self.power = (to_go / 100.0).clamp(0.05, 1.0);
+            self.tick(1.0);
+            if self.stage == 1 && self.load() < 1.0 {
+                self.split(FIRST_TOP);
+            }
+        }
+        self.power = 0.0;
+        self.say("its orbit is high enough");
+        // Out of the air first, which slows it a little.
+        while self.altitude() < 2_400.0 && self.seen().body == HOME {
+            self.tick(1.0);
+        }
+        let conic = self.conic();
+        let at = self.now() + conic.until_apoapsis().unwrap();
+        let seen = self.seen();
+        let (place, velocity) = propagate(conic.mu, seen.place, seen.velocity, at - self.now());
+        let along = velocity - place * (velocity.dot(place) / place.length_squared());
+        let round = along.normalize() * (conic.mu / place.length()).sqrt();
+        self.burn(at, round - velocity);
+    }
+
+    /// What orbit about `into` a ship gets on that coasts from `seen` on at `from`, and when it gets there; `None` if it
+    /// doesn't within `horizon` seconds.
+    fn arrival(&self, seen: Seen, from: f64, into: BodyId, horizon: f64) -> Option<(Conic, f64)> {
+        let mut sim = Sim::new();
+        let start = ShipMotion::at([0.0, 5_000.0, 0.0]);
+        let world = sim.world_mut();
+        world
+            .add_ship(ID, &start, &[ShipBlock::full([0; 3], 1.0)])
+            .unwrap();
+        let clock = self.sim.clock();
+        sim.set_clock(Clock {
+            ships: from,
+            planets: clock.planets_at(from),
+            ..clock
+        })
+        .unwrap();
+        let orbit = Orbit {
+            body: seen.body,
+            place: seen.place.to_array(),
+            velocity: seen.velocity.to_array(),
+        };
+        sim.put_in_orbit(ID, &orbit, [0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            .unwrap();
+        while sim.clock().ships < from + horizon {
+            sim.advance(1, 600.0).unwrap();
+            let now = sim.orbiting(ID).unwrap();
+            if now.orbit.body == into {
+                let mu = self.mu(into);
+                let conic = Conic::of(mu, now.orbit.place.into(), now.orbit.velocity.into());
+                return Some((conic, sim.clock().ships));
+            }
+        }
+        None
+    }
+
+    /// Finds when, on this orbit, `gain` m/s along the way takes the ship to `into` so that its lowest point there is
+    /// `radius` from the middle; and the change of speed.
+    fn find(&self, into: BodyId, radius: f64, gains: &[f64], horizon: f64) -> (f64, DVec3) {
+        let seen = self.seen();
+        let mu = self.mu(seen.body);
+        let period = self.conic().period();
+        let low = |after: f64, gain: f64| {
+            let (place, velocity) = propagate(mu, seen.place, seen.velocity, after);
+            let velocity = velocity + velocity.normalize() * gain;
+            let then = Seen {
+                place,
+                velocity,
+                ..seen
+            };
+            let (conic, _) = self.arrival(then, self.now() + after, into, horizon)?;
+            Some(conic.periapsis)
+        };
+        let steps = 72;
+        let time = |i: u32| 60.0 + period * f64::from(i) / f64::from(steps);
+        for &gain in gains {
+            let lows: Vec<Option<f64>> = (0..=steps).map(|i| low(time(i), gain)).collect();
+            for i in 0..steps {
+                let (Some(a), Some(b)) = (lows[i as usize], lows[i as usize + 1]) else {
+                    continue;
+                };
+                if (a - radius) * (b - radius) > 0.0 {
+                    continue;
+                }
+                // Between the two.
+                let (mut from, mut to) = (time(i), time(i + 1));
+                for _ in 0..12 {
+                    let middle = (from + to) / 2.0;
+                    match low(middle, gain) {
+                        Some(m) if (m - radius) * (a - radius) > 0.0 => from = middle,
+                        Some(_) => to = middle,
+                        None => break,
+                    }
+                }
+                let after = (from + to) / 2.0;
+                let velocity = propagate(mu, seen.place, seen.velocity, after).1;
+                return (self.now() + after, velocity.normalize() * gain);
+            }
+        }
+        panic!("no way there");
+    }
+
+    /// Corrects the course by a little so that the lowest point at `into` is `radius` from its middle.
+    fn correct(&mut self, into: BodyId, radius: f64, horizon: f64) {
+        let at = self.now() + 40.0;
+        let seen = self.seen();
+        let mu = self.mu(seen.body);
+        let (place, velocity) = propagate(mu, seen.place, seen.velocity, at - self.now());
+        let along = velocity.normalize();
+        let aside = place.cross(velocity).normalize().cross(along);
+        let off = |gain: DVec3| {
+            let then = Seen {
+                body: seen.body,
+                place,
+                velocity: velocity + gain,
+            };
+            if seen.body == into {
+                return Some(Conic::of(mu, place, then.velocity).periapsis - radius);
+            }
+            let (conic, _) = self.arrival(then, at, into, horizon)?;
+            Some(conic.periapsis - radius)
+        };
+        let mut best = (f64::INFINITY, DVec3::ZERO);
+        for i in -40..=40 {
+            for way in [along, aside] {
+                let gain = way * f64::from(i) * 0.25;
+                if let Some(off) = off(gain) {
+                    let cost = off.abs() + 20.0 * gain.length();
+                    if cost < best.0 {
+                        best = (cost, gain);
+                    }
+                }
+            }
+        }
+        if best.1.length() > 0.2 {
+            self.burn(at, best.1);
+        }
+    }
+
+    /// Down to the ground on the engine, which begins as late as it safely can.
+    fn land(&mut self) {
+        self.heading = Some(Heading::Retrograde);
+        self.legs = true;
+        self.worst = 0.0;
+        let mut braking = false;
+        while self.sim.is_orbiting(ID) {
+            self.tick(1.0);
+        }
+        loop {
+            self.tick(1.0);
+            assert!(!self.sim.is_orbiting(ID), "it went up again");
+            let motion = self.sim.world().ship(ID).unwrap().motion;
+            let velocity = vec(motion.linvel);
+            let at = self.center();
+            // The feet reach 4 m below the engine.
+            let height = at.y - 7.0 - f64::from(self.ground(at).0);
+            let most = self.engine().0 / self.mass();
+            let speed = velocity.length();
+            let gravity = 1.62;
+            if height < 0.6 && speed < 2.0 {
+                break;
+            }
+            assert!(self.load() > 1.0, "it ran dry at {height} m");
+            if speed > 6.0 && height > 6.0 {
+                let sinking = (-velocity.y).max(0.1) / speed;
+                let path = (height - 5.0).max(1.0) / sinking;
+                let wanted = speed * speed / (2.0 * path) + gravity * sinking;
+                braking |= wanted > 0.6 * most;
+                self.heading = Some(Heading::Retrograde);
+                self.power = if braking {
+                    (wanted / most).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+            } else {
+                // The last metres straight down, leaning against what is left of the way along.
+                braking = true;
+                let wanted = -(0.15 * height).clamp(1.0, 5.0);
+                let up = gravity + 1.5 * (wanted - velocity.y);
+                let aside = DVec3::new(velocity.x, 0.0, velocity.z) * -0.5;
+                let push = DVec3::Y * up.max(0.3) + aside.clamp_length_max(0.3 * gravity);
+                let (planet, p) = self.sim.reference().planet_at(at).unwrap();
+                let way = planet.attitude(p, self.sim.clock()) * push.normalize();
+                self.heading = Some(Heading::Fixed(way.to_array()));
+                self.power = (push.length() / most).clamp(0.0, 1.0);
+            }
+        }
+        self.power = 0.0;
+        self.heading = None;
+        self.say("it stands");
+        for _ in 0..30 * 20 {
+            self.tick(1.0);
+        }
+    }
+
+    fn upright(&self) -> f64 {
+        let motion = self.sim.world().ship(ID).unwrap().motion;
+        (glam::DQuat::from_array(motion.rotation) * DVec3::Y).y
+    }
+}
+
+#[test]
+fn to_the_moon_and_home_again() {
+    let mut pilot = Pilot::new();
+    let Rocket { blocks, tanks } = rocket();
+
+    // On land, near the equator, where the ground is even.
+    let home = pilot.sim.reference().planets[0];
+    let level = |x: f64, z: f64| {
+        let face = Face::E1;
+        home.level(SurfacePoint { face, x, y: 0.0, z })
+    };
+    let pad = (0..4_000)
+        .map(|i| level(1_000.0 + 3.0 * f64::from(i), 8_192.0))
+        .find(|at| {
+            let spots = [-3.0, 0.0, 3.0].map(|d| pilot.ground(*at + DVec3::new(d, 0.0, d)));
+            spots.iter().all(|s| !s.1 && s.0 == spots[0].0)
+        })
+        .expect("there is land");
+    let start = pad + DVec3::Y * (f64::from(pilot.ground(pad).0) - pad.y);
+    let world = pilot.sim.world_mut();
+    world
+        .add_ship(ID, &ShipMotion::at(start.to_array()), &blocks)
+        .unwrap();
+    world.set_ship_tanks(ID, &tanks).unwrap();
+    pilot.sim.set_over_planet(ID, true).unwrap();
+    pilot.blocks = blocks;
+    for _ in 0..100 {
+        pilot.tick(1.0);
+    }
+    assert!(pilot.upright() > 0.999, "it stands on its pad");
+    let full = pilot.mass();
+    pilot.say("on the pad");
+
+    // Into orbit.
+    pilot.worst = 0.0;
+    pilot.ascend(2_970.0, 1_800.0);
+    assert!(pilot.worst < 40.0, "{} m/s²", pilot.worst);
+    let conic = pilot.conic();
+    let radius = pilot.radius(HOME);
+    assert!(conic.periapsis > radius + 2_500.0, "{conic:?}");
+    assert_eq!(pilot.stage, 2);
+
+    // To the moon.
+    let low = pilot.radius(MOON) + 1_000.0;
+    let (at, gain) = pilot.find(MOON, low, &[78.0, 80.0, 82.0, 85.0], 1_500.0);
+    pilot.burn(at, gain);
+    pilot.wait(pilot.now() + 100.0);
+    pilot.correct(MOON, low, 1_500.0);
+    while pilot.seen().body == HOME {
+        pilot.wait(pilot.now() + 10.0);
+    }
+    pilot.say("at the moon");
+    let conic = pilot.conic();
+    let at = pilot.now() + conic.until_periapsis().unwrap();
+    let seen = pilot.seen();
+    let (place, velocity) = propagate(conic.mu, seen.place, seen.velocity, at - pilot.now());
+    let round = velocity.normalize() * (conic.mu / place.length()).sqrt();
+    pilot.burn(at, round - velocity);
+    let conic = pilot.conic();
+    assert!(conic.apoapsis < low + 500.0 && conic.periapsis > low - 500.0);
+
+    // Down.
+    let seen = pilot.seen();
+    let (r, v) = (seen.place.length(), seen.velocity.length());
+    let to = pilot.radius(MOON) - 300.0;
+    let slower = (2.0 * conic.mu * (1.0 / r - 1.0 / (r + to))).sqrt();
+    let at = pilot.now() + 60.0;
+    let there = propagate(conic.mu, seen.place, seen.velocity, 60.0).1;
+    pilot.burn(at, there.normalize() * (slower - v));
+    pilot.land();
+    let state = pilot.sim.world().ship(ID).unwrap();
+    assert!(pilot.upright() > 0.9, "it stands: {state:?}");
+    let speed = vec(state.motion.linvel).length();
+    assert!(speed < 0.05, "it stands still: {state:?}");
+    assert_eq!(pilot.seen().body, MOON);
+    pilot.say("on the moon");
+    assert!(pilot.worst < 60.0, "{} m/s²", pilot.worst);
+
+    // And home.
+    pilot.legs = false;
+    pilot.ascend(900.0, 400.0);
+    let entry = radius + 500.0;
+    let gains: Vec<f64> = (0..20).map(|i| 24.0 + 2.0 * f64::from(i)).collect();
+    let (at, gain) = pilot.find(HOME, entry, &gains, 1_500.0);
+    pilot.burn(at, gain);
+    while pilot.seen().body == MOON {
+        pilot.wait(pilot.now() + 10.0);
+    }
+    pilot.say("homewards");
+    pilot.correct(HOME, entry, 0.0);
+    let conic = pilot.conic();
+    let at = pilot.now() + conic.until_radius(radius + 3_500.0, false).unwrap();
+    pilot.wait(at);
+    pilot.split(SECOND_TOP);
+    pilot.heading = Some(Heading::Retrograde);
+    pilot.worst = 0.0;
+    let mut fastest: f64 = 0.0;
+    let mut hit = None;
+    for _ in 0..600 * 20 {
+        pilot.tick(1.0);
+        let state = pilot.sim.world().ship(ID).unwrap();
+        fastest = fastest.max(pilot.seen().velocity.length());
+        if pilot.sim.is_orbiting(ID) {
+            continue;
+        }
+        let speed = vec(state.motion.linvel).length();
+        if !pilot.chutes && pilot.altitude() < 700.0 && speed < 160.0 {
+            pilot.say(&format!("chutes out at {speed:.0} m/s"));
+            pilot.chutes = true;
+        }
+        let at = pilot.center();
+        if at.y - f64::from(pilot.ground(at).0) < 4.0 && hit.is_none() {
+            hit = Some((speed, pilot.now()));
+            pilot.say(&format!("down at {speed:.1} m/s, {:.0} m/s²", pilot.worst));
+            pilot.worst = 0.0;
+        }
+        if hit.is_some_and(|(_, at)| pilot.now() > at + 20.0) {
+            break;
+        }
+        assert!(hit.is_some() || pilot.worst < 60.0, "{} m/s²", pilot.worst);
+    }
+    let (speed, _) = hit.expect("it came down");
+    pilot.say(&format!(
+        "home: {fastest:.0} m/s at most, {:.0} m/s² on touchdown; {:.0} t at the start",
+        pilot.worst,
+        full / 1_000.0
+    ));
+    assert!(pilot.chutes && speed < 8.0, "{speed} m/s");
+    assert!(fastest > 300.0, "{fastest}");
+    let rest = vec(pilot.sim.world().ship(ID).unwrap().motion.linvel).length();
+    assert!(rest < 1.0, "{rest}");
+}

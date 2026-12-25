@@ -72,6 +72,8 @@ pub(crate) struct Skin {
     /// Outwards, as water that flows past the stepped blocks sees it.
     pub normal: [f64; 3],
     pub area: f64,
+    /// The share of it that nothing of the ship stands in front of, looking straight out.
+    pub open: f64,
 }
 
 pub(crate) struct Hull {
@@ -247,6 +249,12 @@ impl Grid {
         } else {
             None
         }
+    }
+
+    /// Which of the rows along `axis` the cell `c` is in.
+    fn beside(&self, c: [usize; 3], axis: usize) -> usize {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        c[u] * self.size[v] + c[v]
     }
 
     fn place(&self, c: [usize; 3]) -> [f64; 3] {
@@ -640,8 +648,10 @@ impl Hull {
     fn find_skins(&mut self, grid: &Grid, partial: &HashMap<usize, Vec<Part>>) {
         // What water flows around: the blocks, and the air they keep.
         let body: Vec<bool> = self.cells.iter().map(|&c| c != OUTSIDE).collect();
+        let front = fronts(grid, &body);
         struct Patch {
             area: f64,
+            open: f64,
             at: [f64; 3],
             min: [f64; 3],
             max: [f64; 3],
@@ -658,7 +668,7 @@ impl Hull {
             if !body[at] {
                 return;
             }
-            for side in 0..6 {
+            for (side, front) in front.iter().enumerate() {
                 if grid.next(c, side).is_some_and(|n| body[grid.index(n)]) {
                     continue;
                 }
@@ -674,6 +684,7 @@ impl Hull {
                     .entry((side as u8, [0, 1, 2].map(|i| patch(c[i], grid.size[i]))))
                     .or_insert(Patch {
                         area: 0.0,
+                        open: 0.0,
                         at: [0.0; 3],
                         min: [f64::INFINITY; 3],
                         max: [f64::NEG_INFINITY; 3],
@@ -681,6 +692,9 @@ impl Hull {
                     });
                 let seen = area * normal[axis].abs();
                 patch.area += seen;
+                if front[grid.beside(c, axis)] == c[axis] {
+                    patch.open += seen;
+                }
                 for i in 0..3 {
                     let half = if i == axis { 0.0 } else { 0.5 };
                     patch.at[i] += seen * place[i];
@@ -701,6 +715,7 @@ impl Hull {
                     size: [0, 1, 2].map(|i| p.max[i] - p.min[i]),
                     normal: p.normal.map(|v| v / length),
                     area: p.area,
+                    open: p.open / p.area,
                 }
             })
             .collect();
@@ -776,6 +791,27 @@ fn view_out(grid: &Grid, cells: &mut [u32], partial: &HashMap<usize, Vec<Part>>)
             *c = OUTSIDE;
         }
     }
+}
+
+/// For each of the six ways out, how far the outermost cell of `body` is in each row that way ([`Grid::beside`]).
+fn fronts(grid: &Grid, body: &[bool]) -> [Vec<usize>; 6] {
+    let mut fronts = [0, 1, 2, 3, 4, 5].map(|side: usize| {
+        let axis = side / 2;
+        let rows = grid.size[(axis + 1) % 3] * grid.size[(axis + 2) % 3];
+        vec![if side % 2 == 1 { 0 } else { usize::MAX }; rows]
+    });
+    grid.each(|c| {
+        if body[grid.index(c)] {
+            for axis in 0..3 {
+                let row = grid.beside(c, axis);
+                let low = &mut fronts[2 * axis][row];
+                *low = (*low).min(c[axis]);
+                let high = &mut fronts[2 * axis + 1][row];
+                *high = (*high).max(c[axis]);
+            }
+        }
+    });
+    fronts
 }
 
 /// Which patch the block `i` of a row of `n` belongs to. They are laid out from the middle: a hull that is the same on

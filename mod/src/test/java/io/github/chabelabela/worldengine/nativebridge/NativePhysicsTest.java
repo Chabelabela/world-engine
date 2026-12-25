@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.nativebridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +78,66 @@ class NativePhysicsTest {
             ShipMotion m = world.ships().get(0).motion();
             assertEquals(0.01, m.wz(), 1e-9); // 1,000 N x 1.5 m / 2,500 kg m² / 60 s
             assertEquals(1000.0 / 3000 / 60, m.vy(), 1e-9);
+        }
+    }
+
+    @Test
+    void aRocketBurnsItsTanksAndComesApart() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            ShipBlocks blocks = new ShipBlocks();
+            for (int y = 0; y < 4; y++) {
+                blocks.full(0, y, 0, 1000);
+            }
+            world.addShip(1, ShipMotion.at(0, 500, 0), blocks);
+            world.setShipGravity(1, 0);
+            assertEquals(0, world.ships().get(0).tanks().length);
+            world.setShipTanks(1, List.of(new ShipTank(0, 1, 0, false, 5, 423, 400),
+                    new ShipTank(0, 2, 0, true, 5, 1141, 1000)));
+            world.setShipParts(1, new FlightParts()
+                    .engine(0.5, 0, 0.5, 0, 40_000, 0, 1, 40, 0.1, 1, 5)
+                    .jet(0.5, 3.5, 0.5, 100, 1, FlightParts.ENDLESS)
+                    .surface(0.5, 0.5, 1.5, 1, 0, 0, 2, 0.1)
+                    .chute(0.5, 4, 0.5, 10, 1e5)
+                    .leg(0.5, 0, 0.5, 0, -1, 0, 2, 1, 1e5, 0, 0, 0, 0));
+            assertEquals(5400, world.ships().get(0).mass(), 1e-9);
+            world.step(60);
+            ShipState ship = world.ships().get(0);
+            assertEquals(7.44, ship.motion().vy(), 0.02);
+            assertEquals(1360, ship.tanks()[0] + ship.tanks()[1], 1e-6);
+            assertSame(ShipAir.NONE, ship.air());
+
+            assertThrows(IllegalArgumentException.class, () -> world.splitShip(1, 2, blocks, new boolean[3]));
+            world.splitShip(1, 2, blocks, new boolean[] {true, true, false, false});
+            List<ShipState> two = world.ships();
+            assertEquals(List.of(1, 2), two.stream().map(ShipState::id).toList());
+            assertEquals(1, two.get(0).tanks().length);
+            assertEquals(ship.tanks()[1], two.get(0).tanks()[0]);
+            assertEquals(ship.tanks()[0], two.get(1).tanks()[0]);
+            assertEquals(ship.motion().y(), two.get(1).motion().y(), 1e-9, "in the same frame");
+            // What it has left to burn is worth nothing without the rest.
+            world.step(60);
+            assertEquals(ship.tanks()[0], world.ships().get(1).tanks()[0]);
+        }
+    }
+
+    @Test
+    void aShipHoldsADirectionAndFeelsTheAir() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            world.addShip(1, new ShipMotion(0, 500, 0, 0, 0, 0, 1, 60, 0, 0, 0, 0, 0), rod());
+            world.setShipOverPlanet(1, true);
+            world.setShipSteering(1, 1e5, 0, 0, 0, true);
+            world.setShipHeading(1, Heading.UP, 1, 0, 0, 0, 0, 0);
+            world.step(180);
+            ShipState ship = world.ships().get(0);
+            // Its x axis points up.
+            ShipMotion m = ship.motion();
+            assertEquals(1, 2 * (m.qx() * m.qy() + m.qw() * m.qz()), 1e-3);
+            assertTrue(ship.air().density() > 0.3 && ship.air().temperature() > 200, ship.air().toString());
+            assertEquals(Math.sqrt(m.vx() * m.vx() + m.vy() * m.vy() + m.vz() * m.vz()), ship.air().speed(), 1e-6);
+            assertTrue(m.vx() < 59, "the air slows it");
+            assertThrows(NativeCoreException.class,
+                    () -> world.setShipHeading(1, Heading.FIXED, 1, 0, 0, 0, 0, 0));
+            world.setShipHeading(1, Heading.NONE, 1, 0, 0, 0, 0, 0);
         }
     }
 

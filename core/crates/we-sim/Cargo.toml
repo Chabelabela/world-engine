@@ -10,3 +10,6 @@ glam.workspace = true
 we-frames.workspace = true
 we-orbit.workspace = true
 we-physics.workspace = true
+
+[dev-dependencies]
+we-planet.workspace = true

@@ -3,8 +3,10 @@
 use crate::blocks::ShipBlock;
 use crate::hull::{Hull, OUTSIDE, Opening, Space};
 use crate::level::{self, Below};
+use crate::six::Six;
 use crate::water::{Surface, Water};
 use rapier3d_f64::prelude::{Pose, Vector};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Kilograms per cubic metre.
@@ -26,85 +28,6 @@ const WAVES: f64 = 0.6;
 const HEAVES: f64 = 3.0;
 /// Levels nearer than this are the same, in blocks.
 const SAME: f64 = 1e-6;
-
-/// A symmetric 6 × 6 matrix over (velocity, spin), such as a mass.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Six(pub [[f64; 6]; 6]);
-
-impl Six {
-    pub const ZERO: Self = Self([[0.0; 6]; 6]);
-
-    /// Adds `k` along `n` at `arm` from the centre of mass.
-    fn along(&mut self, n: Vector, arm: Vector, k: f64) {
-        let t = arm.cross(n);
-        let j = [n.x, n.y, n.z, t.x, t.y, t.z];
-        for (row, a) in self.0.iter_mut().zip(j) {
-            for (v, b) in row.iter_mut().zip(j) {
-                *v += k * a * b;
-            }
-        }
-    }
-
-    /// Adds `k` against turning about `axis`, times the square of its length.
-    fn about(&mut self, axis: Vector, k: f64) {
-        let a = [axis.x, axis.y, axis.z];
-        for i in 0..3 {
-            for j in 0..3 {
-                self.0[3 + i][3 + j] += k * a[i] * a[j];
-            }
-        }
-    }
-
-    /// Adds `k` every way at `arm`, as a point mass does.
-    fn point(&mut self, arm: Vector, k: f64) {
-        for n in [Vector::X, Vector::Y, Vector::Z] {
-            self.along(n, arm, k);
-        }
-    }
-
-    pub fn times(&self, v: [f64; 6]) -> [f64; 6] {
-        self.0
-            .map(|row| row.iter().zip(v).map(|(a, b)| a * b).sum())
-    }
-
-    /// `self + other · k`.
-    pub fn plus(mut self, other: &Self, k: f64) -> Self {
-        for (row, o) in self.0.iter_mut().zip(&other.0) {
-            for (v, b) in row.iter_mut().zip(o) {
-                *v += k * b;
-            }
-        }
-        self
-    }
-
-    /// The x for which `self · x = b`, if `self` is positive definite.
-    pub fn solve(&self, mut b: [f64; 6]) -> Option<[f64; 6]> {
-        // Cholesky: self = l · lᵀ.
-        let mut l = [[0.0; 6]; 6];
-        for i in 0..6 {
-            for j in 0..=i {
-                let sum: f64 = (0..j).map(|k| l[i][k] * l[j][k]).sum();
-                let v = self.0[i][j] - sum;
-                if i != j {
-                    l[i][j] = v / l[j][j];
-                } else if v > 0.0 && v.is_finite() {
-                    l[i][i] = v.sqrt();
-                } else {
-                    return None;
-                }
-            }
-        }
-        for i in 0..6 {
-            let sum: f64 = (0..i).map(|k| l[i][k] * b[k]).sum();
-            b[i] = (b[i] - sum) / l[i][i];
-        }
-        for i in (0..6).rev() {
-            let sum: f64 = (i + 1..6).map(|k| l[k][i] * b[k]).sum();
-            b[i] = (b[i] - sum) / l[i][i];
-        }
-        Some(b)
-    }
-}
 
 /// A propeller, in the ship's frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -302,7 +225,7 @@ fn next_number() -> u32 {
 
 /// The hull of a ship that has met water, and the water in it.
 struct Wet {
-    hull: Hull,
+    hull: Arc<Hull>,
     /// In each space, in m³.
     water: Vec<f64>,
     // What follows is worked out anew each step.
@@ -320,8 +243,9 @@ struct Wet {
 
 /// How a ship meets water.
 pub(crate) struct Floating {
-    /// The ship's blocks, until it first meets water.
+    /// The ship's blocks, until its hull is asked for.
     blocks: Vec<ShipBlock>,
+    hull: Option<Arc<Hull>>,
     /// The box around them, in the ship's frame.
     center: [f64; 3],
     size: [f64; 3],
@@ -346,6 +270,7 @@ impl Floating {
         }
         Self {
             blocks: blocks.to_vec(),
+            hull: None,
             center: [0, 1, 2].map(|i| (min[i] + max[i]) / 2.0),
             size: [0, 1, 2].map(|i| max[i] - min[i]),
             wet: None,
@@ -359,6 +284,14 @@ impl Floating {
 
     pub fn afloat(&self) -> Afloat {
         self.afloat
+    }
+
+    /// How water, and air, meet the ship: worked out when it is first asked for.
+    pub fn hull(&mut self) -> Arc<Hull> {
+        let blocks = &mut self.blocks;
+        self.hull
+            .get_or_insert_with(|| Arc::new(Hull::new(&std::mem::take(blocks))))
+            .clone()
     }
 
     /// How far the ship reaches from its middle.
@@ -448,15 +381,15 @@ impl Floating {
         !matches!(self.surface, Surface::None)
     }
 
-    /// The ship's blocks are `new` now: takes over what water there was, cell by cell, at `pose`.
-    pub fn rebuild(&mut self, new: &[ShipBlock], pose: &Pose, water: &Water) {
-        let mut next = Self::new(new);
-        next.fittings = std::mem::take(&mut self.fittings);
-        next.start = std::mem::take(&mut self.start);
+    /// The same for the part of the ship at `pose` that is made of `blocks`: the water in there is where it was.
+    pub fn part(&mut self, blocks: &[ShipBlock], pose: &Pose, water: &Water) -> Self {
+        let mut next = Self::new(blocks);
+        next.fittings = self.fittings.clone();
+        next.start = self.start.clone();
         if let Some(old) = &mut self.wet {
             next.look(pose, water);
             old.tilt(&Tilt::of(pose));
-            let hull = Hull::new(new);
+            let hull = next.hull();
             next.afloat = Afloat {
                 capacity: hull.capacity(),
                 hull: next_number(),
@@ -464,7 +397,7 @@ impl Floating {
             };
             next.wet = Some(Wet::after(hull, old, pose, &next.surface));
         }
-        *self = next;
+        next
     }
 
     /// What the water does to the ship at `pose` over the next `dt` seconds; `None` if there is none.
@@ -481,7 +414,7 @@ impl Floating {
             if !near && self.start.is_empty() && self.fittings.ballast.is_empty() {
                 return None;
             }
-            let hull = Hull::new(&std::mem::take(&mut self.blocks));
+            let hull = self.hull();
             self.afloat.capacity = hull.capacity();
             self.afloat.hull = next_number();
             let mut wet = Wet::new(hull);
@@ -502,11 +435,8 @@ impl Floating {
         let pumped = wet.pump(&self.fittings.pumps, dt);
         let flowed = wet.flow(&self.surface, pose, &tilt, gravity, dt);
         let mut effect = Effect {
-            force: Vector::ZERO,
-            torque: Vector::ZERO,
-            mass: Six::ZERO,
-            drag: Six::ZERO,
             still: pumped + flowed < 1e-5 && !self.fittings.drives(),
+            ..Effect::NOTHING
         };
         let displaced = wet.lift(&self.surface, pose, moving, &tilt, gravity, &mut effect);
         for b in &self.fittings.ballast {
@@ -529,6 +459,14 @@ impl Floating {
 }
 
 impl Effect {
+    pub const NOTHING: Self = Self {
+        force: Vector::ZERO,
+        torque: Vector::ZERO,
+        mass: Six::ZERO,
+        drag: Six::ZERO,
+        still: true,
+    };
+
     /// Adds a mass that moves with the ship and weighs on it at `arm`.
     fn carry(&mut self, arm: Vector, mass: f64, gravity: f64) {
         let weight = Vector::NEG_Y * (mass * gravity);
@@ -537,14 +475,14 @@ impl Effect {
         self.mass.point(arm, mass);
     }
 
-    fn push(&mut self, arm: Vector, force: Vector) {
+    pub fn push(&mut self, arm: Vector, force: Vector) {
         self.force += force;
         self.torque += arm.cross(force);
     }
 }
 
 impl Wet {
-    fn new(hull: Hull) -> Self {
+    fn new(hull: Arc<Hull>) -> Self {
         let n = hull.spaces.len();
         Self {
             hull,
@@ -558,7 +496,7 @@ impl Wet {
     }
 
     /// The hull that `old` has become: each cell has as much water as it had. Where a block was, there is none.
-    fn after(hull: Hull, old: &Self, pose: &Pose, surface: &Surface) -> Self {
+    fn after(hull: Arc<Hull>, old: &Self, pose: &Pose, surface: &Surface) -> Self {
         let mut wet = Self::new(hull);
         let tilt = Tilt::of(pose);
         for (s, w) in wet.hull.spaces.iter().zip(&mut wet.water) {

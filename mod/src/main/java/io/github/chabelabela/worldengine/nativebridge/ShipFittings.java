@@ -1,37 +1,14 @@
 package io.github.chabelabela.worldengine.nativebridge;
 
-import java.util.Arrays;
-
 /** What a ship has to work with in the water, all in its frame, for {@link NativeCore.PhysicsWorld#setShipFittings}. */
 public final class ShipFittings {
     /** Most parts a ship may have here; keep equal to {@code we_physics::MAX_SHIP_FITTINGS}. */
     public static final int MOST = 4096;
 
-    /** Records of one kind, {@code width} numbers each. */
-    private static final class Kind {
-        final int width;
-        double[] values = new double[0];
-        int count;
-
-        Kind(int width) {
-            this.width = width;
-        }
-
-        void add(double... record) {
-            if (record.length != width) {
-                throw new IllegalArgumentException(width + " numbers, not " + record.length);
-            }
-            if (width * (count + 1) > values.length) {
-                values = Arrays.copyOf(values, Math.max(4 * width, 2 * values.length));
-            }
-            System.arraycopy(record, 0, values, width * count++, width);
-        }
-    }
-
-    private final Kind propellers = new Kind(6);
-    private final Kind rudders = new Kind(7);
-    private final Kind ballast = new Kind(4);
-    private final Kind pumps = new Kind(4);
+    private final Records propellers = new Records(6);
+    private final Records rudders = new Records(7);
+    private final Records ballast = new Records(4);
+    private final Records pumps = new Records(4);
 
     private void requireRoom() {
         if (size() == MOST) {
@@ -68,22 +45,16 @@ public final class ShipFittings {
     }
 
     public int size() {
-        return propellers.count + rudders.count + ballast.count + pumps.count;
+        return propellers.count() + rudders.count() + ballast.count() + pumps.count();
     }
 
     /** How many propellers, rudders, tanks and pumps there are. */
     int[] counts() {
-        return new int[] {propellers.count, rudders.count, ballast.count, pumps.count};
+        return new int[] {propellers.count(), rudders.count(), ballast.count(), pumps.count()};
     }
 
     /** All of them, in that order. */
     double[] values() {
-        double[] all = new double[0];
-        for (Kind kind : new Kind[] {propellers, rudders, ballast, pumps}) {
-            int at = all.length;
-            all = Arrays.copyOf(all, at + kind.width * kind.count);
-            System.arraycopy(kind.values, 0, all, at, kind.width * kind.count);
-        }
-        return all;
+        return Records.all(propellers, rudders, ballast, pumps);
     }
 }

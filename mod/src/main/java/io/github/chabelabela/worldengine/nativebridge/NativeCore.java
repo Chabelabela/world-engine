@@ -27,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 15;
+    public static final int EXPECTED_ABI_VERSION = 16;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -35,9 +35,11 @@ public final class NativeCore {
     private static final int SEAM_NOT_FOLDABLE = 1;
     /**
      * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, how it lies in the
-     * water and its hull's number, its orbit, and how much of its weight something holds up.
+     * water and its hull's number, its orbit, how much of its weight something holds up, its mass, the air around it and
+     * how it moves through that.
      */
-    private static final int SHIP_RECORD = 25;
+    private static final int SHIP_RECORD = 32;
+    private static final double[] NO_TANKS = new double[0];
 
     private final MethodHandle abiVersionFn;
     private final MethodHandle terrainColumnsFn;
@@ -54,6 +56,11 @@ public final class NativeCore {
     private final MethodHandle setShipGravityFn;
     private final MethodHandle setShipControlsFn;
     private final MethodHandle setShipSteeringFn;
+    private final MethodHandle setShipHeadingFn;
+    private final MethodHandle setShipPartsFn;
+    private final MethodHandle setShipTanksFn;
+    private final MethodHandle readShipTanksFn;
+    private final MethodHandle splitShipFn;
     private final MethodHandle setShipOverPlanetFn;
     private final MethodHandle enterOrbitFn;
     private final MethodHandle leaveOrbitFn;
@@ -94,6 +101,14 @@ public final class NativeCore {
         setShipGravityFn = handle(lib, "we_physics_set_ship_gravity", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE));
         setShipControlsFn = handle(lib, "we_physics_set_ship_controls", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
         setShipSteeringFn = handle(lib, "we_physics_set_ship_steering", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS, JAVA_INT));
+        setShipHeadingFn = handle(lib, "we_physics_set_ship_heading",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS));
+        setShipPartsFn = handle(lib, "we_physics_set_ship_parts", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT,
+                ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT));
+        setShipTanksFn = handle(lib, "we_physics_set_ship_tanks",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        splitShipFn = handle(lib, "we_physics_split_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT,
+                ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
         FunctionDescriptor ofShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
         setShipOverPlanetFn = handle(lib, "we_physics_set_ship_over_planet",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT));
@@ -117,6 +132,7 @@ public final class NativeCore {
         setShipWaterFn = handle(lib, "we_physics_set_ship_water", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
         FunctionDescriptor readOfShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
         readShipWaterFn = handle(lib, "we_physics_read_ship_water", readOfShip);
+        readShipTanksFn = handle(lib, "we_physics_read_ship_tanks", readOfShip);
         readShipSpacesFn = handle(lib, "we_physics_read_ship_spaces", readOfShip);
         readShipLevelsFn = handle(lib, "we_physics_read_ship_levels", readOfShip);
         orbits = new NativeOrbits(lib);
@@ -372,6 +388,63 @@ public final class NativeCore {
             }
         }
 
+        /**
+         * Ship {@code id}, made of {@code blocks}, comes apart: those for which {@code gone} is true are ship {@code
+         * other} from now on. Both go on as they moved, in the same frame, each with the water, parts and tanks at its
+         * blocks.
+         */
+        public void splitShip(int id, int other, ShipBlocks blocks, boolean[] gone) {
+            MemorySegment h = live();
+            if (gone.length != blocks.size()) {
+                throw new IllegalArgumentException(blocks.size() + " blocks, but " + gone.length + " to choose from");
+            }
+            byte[] flags = new byte[gone.length];
+            for (int i = 0; i < gone.length; i++) {
+                flags[i] = (byte) (gone[i] ? 1 : 0);
+            }
+            try (Arena arena = Arena.ofConfined()) {
+                int[] codes = blocks.blockArray();
+                MemorySegment b = codes.length == 0 ? MemorySegment.NULL : arena.allocateFrom(JAVA_INT, codes);
+                MemorySegment masses = doubles(arena, blocks.massArray());
+                MemorySegment boxes = doubles(arena, blocks.boxArray());
+                MemorySegment goes = arena.allocateFrom(JAVA_BYTE, flags);
+                checkShip((int) splitShipFn.invokeExact(h, id, other, b, masses, goes, blocks.size(), boxes,
+                        blocks.boxCount()), "we_physics_split_ship", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** What ship {@code id} has to fly with from now on, instead of what it had. */
+        public void setShipParts(int id, FlightParts parts) {
+            MemorySegment h = live();
+            int[] n = parts.counts();
+            try (Arena arena = Arena.ofConfined()) {
+                checkShip((int) setShipPartsFn.invokeExact(h, id, doubles(arena, parts.values()), n[0], n[1], n[2],
+                        n[3], n[4]), "we_physics_set_ship_parts", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /**
+         * The tanks ship {@code id} has from now on. One that it had already, in the same block for the same thing, keeps
+         * what is in it by now, whatever {@code tanks} says.
+         */
+        public void setShipTanks(int id, List<ShipTank> tanks) {
+            MemorySegment h = live();
+            Records records = new Records(7);
+            for (ShipTank t : tanks) {
+                records.add(t.x(), t.y(), t.z(), t.oxidizer() ? 1 : 0, t.number(), t.capacity(), t.amount());
+            }
+            try (Arena arena = Arena.ofConfined()) {
+                checkShip((int) setShipTanksFn.invokeExact(h, id, doubles(arena, Records.all(records)), tanks.size()),
+                        "we_physics_set_ship_tanks", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
         /** What ship {@code id} has to work with in the water from now on, instead of what it had. */
         public void setShipFittings(int id, ShipFittings fittings) {
             MemorySegment h = live();
@@ -410,6 +483,13 @@ public final class NativeCore {
                 checkShip(count, name, id);
                 return out.asSlice(0, (long) Double.BYTES * width * Math.min(count, most)).toArray(JAVA_DOUBLE);
             }
+        }
+
+        /** How much is in each of ship {@code id}'s tanks. */
+        private double[] tanks(int id) throws Throwable {
+            int count = (int) readShipTanksFn.invokeExact(live(), id, MemorySegment.NULL, 0);
+            checkShip(count, "we_physics_read_ship_tanks", id);
+            return count == 0 ? NO_TANKS : readOfShip(readShipTanksFn, "we_physics_read_ship_tanks", id, 1, count);
         }
 
         /** What is in ship {@code id}'s holds, {@code hull} being their number; {@code before} is what was. */
@@ -503,17 +583,41 @@ public final class NativeCore {
         }
 
         /**
-         * What ship {@code id}'s reaction wheels do from now on: they give at most {@code torque} N m about each axis
-         * of the ship, and the pilot turns it by ({@code cx}, {@code cy}, {@code cz}), each from -1 to 1, about them.
-         * With {@code assist} they turn it at a steady rate while a command is given, and hold the way it points while
-         * none is; without, a command is plain torque.
+         * How ship {@code id} is steered from now on: its pilot turns it by ({@code cx}, {@code cy}, {@code cz}), each
+         * from -1 to 1, about its axes. Reaction wheels do that, with at most {@code torque} N m about each, along with
+         * its engines, jets and control surfaces. With {@code assist} they turn it at a steady rate while a command is
+         * given, and hold the way it points while none is; without, a command is plain torque. Jets also push it by
+         * ({@code px}, {@code py}, {@code pz}), each from -1 to 1, along its axes.
          */
-        public void setShipSteering(int id, double torque, double cx, double cy, double cz, boolean assist) {
+        public void setShipSteering(int id, double torque, double cx, double cy, double cz, boolean assist, double px,
+                double py, double pz) {
             MemorySegment h = live();
             try (Arena arena = Arena.ofConfined()) {
-                MemorySegment command = arena.allocateFrom(JAVA_DOUBLE, cx, cy, cz);
+                MemorySegment command = arena.allocateFrom(JAVA_DOUBLE, cx, cy, cz, px, py, pz);
                 checkShip((int) setShipSteeringFn.invokeExact(h, id, torque, command, assist ? 1 : 0),
                         "we_physics_set_ship_steering", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** The same for a ship that jets don't push. */
+        public void setShipSteering(int id, double torque, double cx, double cy, double cz, boolean assist) {
+            setShipSteering(id, torque, cx, cy, cz, assist, 0, 0, 0);
+        }
+
+        /**
+         * Where ship {@code id} holds its nose, the unit vector ({@code nx}, {@code ny}, {@code nz}) in its frame, from
+         * now on while its assist is on and its pilot doesn't turn it. The unit vector ({@code wx}, {@code wy}, {@code
+         * wz}) is where to for {@link Heading#FIXED}, along axes that don't turn.
+         */
+        public void setShipHeading(int id, Heading heading, double nx, double ny, double nz, double wx, double wy,
+                double wz) {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment vectors = arena.allocateFrom(JAVA_DOUBLE, nx, ny, nz, wx, wy, wz);
+                checkShip((int) setShipHeadingFn.invokeExact(h, id, heading.ordinal(), vectors),
+                        "we_physics_set_ship_heading", id);
             } catch (Throwable t) {
                 throw wrap(t);
             }
@@ -651,7 +755,9 @@ public final class NativeCore {
                     ships.add(new ShipState(id, ShipMotion.fromArray(r, o + 1), asleep,
                             new Afloat(r[o + 15], r[o + 16], r[o + 17], r[o + 18], r[o + 19]), holds,
                             r[o + 21] < 0 ? null
-                                    : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23]), r[o + 24]));
+                                    : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23]), r[o + 24],
+                            r[o + 25], r[o + 26] == 0 ? ShipAir.NONE : new ShipAir(r[o + 26], r[o + 27], r[o + 28],
+                                    r[o + 29], r[o + 30], r[o + 31]), tanks(id)));
                 }
                 last.clear();
                 ships.forEach(ship -> last.put(ship.id(), ship));

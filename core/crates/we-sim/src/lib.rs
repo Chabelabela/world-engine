@@ -9,12 +9,14 @@
 //! [`Sim`] has both, and hands ships from one to the other. In both, ships are where they are: their centres of mass
 //! go on with the same place, speed, attitude and spin.
 
+mod atmosphere;
 mod clock;
 mod flight;
 mod planet;
 mod sim;
 
+pub use atmosphere::Atmosphere;
 pub use clock::Clock;
 pub use flight::{Crossing, next_crossing};
 pub use planet::{Planet, Reference, SEA_LEVEL};
-pub use sim::{BERTH_HEIGHT, LOW, MAX_WARP, Orbit, OrbitError, Orbiting, Sim};
+pub use sim::{BERTH_HEIGHT, Heading, LOW, MAX_WARP, Orbit, OrbitError, Orbiting, Sim};

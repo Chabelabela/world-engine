@@ -7,7 +7,7 @@
 //!   how fast the second runs against the first.
 //! - **orbit**: a body's index and a motion whose position is that of the
 //!   ship's centre of mass, all about that body along axes that don't turn.
-//! - **ship record**, 25 doubles: the id, the motion, 1 if asleep or 0, then
+//! - **ship record**, 32 doubles: the id, the motion, 1 if asleep or 0, then
 //!   how it lies in the water (`we_physics::Afloat`): how high the water
 //!   around it stands (−∞ for none), what it displaces and could displace,
 //!   the water inside it, all in m³, what its pumps throw out in m³/s, and
@@ -15,8 +15,10 @@
 //!   orbits, or −1 on a surface; how often it left the path it coasted on; and
 //!   the seconds until it gets below `we_sim::LOW` if it coasts (infinite if
 //!   it won't, 0 if that isn't known yet); then how much of its weight something
-//!   holds up (`we_physics::ShipState::weight`; 1 in orbit). In orbit, its motion
-//!   is an orbit's.
+//!   holds up (`we_physics::ShipState::weight`; 1 in orbit); then its mass, with
+//!   what is in its tanks; the density (kg/m³), pressure (Pa) and temperature (K)
+//!   of the air around it, all 0 for none, and how it moves through that (x, y, z)
+//!   in its own frame. In orbit, its motion is an orbit's.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
@@ -26,6 +28,15 @@
 //! - **fittings**: propellers of 6 doubles (point, push in newtons), rudders of
 //!   7 (point, unit normal, area in m²), ballast of 4 (point, mass) and pumps
 //!   of 4 (the middle of the pump's block, m³/s), all in the ship's frame.
+//! - **parts** (`we_physics::Parts`), all in the ship's frame: engines of 11
+//!   doubles (point, push in newtons, the share of that left at sea level, kg/s,
+//!   swivel in radians, power from 0 to 1, the number of its tanks or −1 for one
+//!   that needs none); gas jets of 6 (point, newtons, kg/s, tanks); surfaces of 8
+//!   (point, unit normal, m², how far they turn in radians); parachutes of 5
+//!   (point, m², most newtons); legs of 13 (point, unit way, length, stroke, most
+//!   newtons, the unit way its wheel rolls or 0 for a foot, brake from 0 to 1).
+//! - **tank**, 7 doubles: its block (x, y, z), 0 for fuel or 1 for oxidizer, its
+//!   number, how much fits in and how much is in, in kg.
 //! - **water aboard**, 4 doubles: a point in the ship's frame, then m³.
 //! - **mass**, 13 doubles: the mass, the centre of mass (x, y, z) in the
 //!   ship's frame, then the inertia tensor about it, row by row.
@@ -37,11 +48,12 @@ use crate::{WE_ERR_BAD_INDEX, WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use we_orbit::BodyId;
 use we_physics::{
-    Ballast, BlockShape, Cuboid, Fittings, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, MAX_SHIP_FITTINGS,
-    MAX_SHIP_FORCES, PhysicsError, Propeller, Pump, Rudder, SECTION_BLOCKS, SECTION_WORDS,
-    SectionPos, ShipBlock, ShipForce, ShipMotion, Steering,
+    Ballast, BlockShape, Chute, Cuboid, ENDLESS, Engine, Fittings, Jet, Leg, MAX_BLOCK_BOXES,
+    MAX_SHIP_BLOCKS, MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_SHIP_PARTS, Parts, PhysicsError,
+    Propellant, Propeller, Pump, Rudder, SECTION_BLOCKS, SECTION_WORDS, SectionPos, ShipBlock,
+    ShipForce, ShipMotion, Steering, Surface, Tank,
 };
-use we_sim::{Clock, Orbit, OrbitError, Sim};
+use we_sim::{Clock, Heading, Orbit, OrbitError, Sim};
 
 /// A block's shape code for a full cube.
 pub const WE_PHYSICS_SHAPE_FULL: i32 = -1;
@@ -54,7 +66,7 @@ pub const WE_ERR_NO_PLANET: i32 = -6;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 25;
+pub const WE_PHYSICS_SHIP_LEN: usize = 32;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
@@ -447,13 +459,13 @@ pub unsafe extern "C" fn we_physics_set_ship_controls(
 }
 
 /// What ship `id`'s reaction wheels do until set again: at most `torque` N·m
-/// about each axis of the ship; `command`, 3 doubles from −1 to 1, how hard
-/// the pilot turns it about each; `assist`, not 0 for wheels that hold its
+/// about each axis of the ship; `command`, 6 doubles from −1 to 1, how hard
+/// the pilot turns it about each and has gas jets push it along each; `assist`, not 0 for wheels that hold its
 /// attitude and turn it at a steady rate (`we_physics::Steering`).
 ///
 /// # Safety
 /// `world` must be null or live; `command` must be null or valid for reading
-/// 3 doubles.
+/// 6 doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_set_ship_steering(
     world: *mut WePhysics,
@@ -469,11 +481,12 @@ pub unsafe extern "C" fn we_physics_set_ship_steering(
         return WE_ERR_NULL;
     }
     guard(|| {
-        let c = unsafe { read(command, 3) };
+        let c = unsafe { read(command, 6) };
         let steering = Steering {
             torque,
             command: [c[0], c[1], c[2]],
             assist: assist != 0,
+            push: [c[3], c[4], c[5]],
         };
         status(world.0.world_mut().set_ship_steering(id, &steering))
     })
@@ -543,6 +556,265 @@ pub unsafe extern "C" fn we_physics_set_ship_fittings(
                 .collect(),
         };
         status(world.0.world_mut().set_ship_fittings(id, &fittings))
+    })
+}
+
+/// The number of the tanks that −1 stands for: none.
+fn tanks_from(v: f64) -> Option<u32> {
+    if v == -1.0 {
+        Some(ENDLESS)
+    } else {
+        (0.0..f64::from(ENDLESS)).contains(&v).then_some(v as u32)
+    }
+}
+
+/// What ship `id` has to fly with until set again: `values` holds its `engines` engines, then its gas jets, its
+/// surfaces, its parachutes that are out and its legs that are.
+///
+/// # Safety
+/// `world` must be null or live; `values` must be valid for reading
+/// `11 · engines + 6 · jets + 8 · surfaces + 5 · chutes + 13 · legs` doubles (or null if there are none).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_parts(
+    world: *mut WePhysics,
+    id: u32,
+    values: *const f64,
+    engines: u32,
+    jets: u32,
+    surfaces: u32,
+    chutes: u32,
+    legs: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    let counts = [engines, jets, surfaces, chutes, legs].map(|n| n as usize);
+    if values.is_null() && counts != [0; 5] {
+        return WE_ERR_NULL;
+    }
+    if counts.iter().any(|&n| n > MAX_SHIP_PARTS) {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let widths = [11, 6, 8, 5, 13];
+        let all: usize = counts.iter().zip(widths).map(|(n, w)| n * w).sum();
+        let v = unsafe { read(values, all) };
+        let (engines, v) = v.split_at(widths[0] * counts[0]);
+        let (jets, v) = v.split_at(widths[1] * counts[1]);
+        let (surfaces, v) = v.split_at(widths[2] * counts[2]);
+        let (chutes, legs) = v.split_at(widths[3] * counts[3]);
+        let at = |v: &[f64], i: usize| [v[i], v[i + 1], v[i + 2]];
+        let engines = engines.chunks_exact(widths[0]).map(|e| {
+            Some(Engine {
+                point: at(e, 0),
+                push: at(e, 3),
+                dense: e[6],
+                flow: e[7],
+                swivel: e[8],
+                power: e[9],
+                tanks: tanks_from(e[10])?,
+            })
+        });
+        let jets = jets.chunks_exact(widths[1]).map(|j| {
+            Some(Jet {
+                point: at(j, 0),
+                push: j[3],
+                flow: j[4],
+                tanks: tanks_from(j[5])?,
+            })
+        });
+        let (Some(engines), Some(jets)) = (engines.collect(), jets.collect()) else {
+            return WE_ERR_INVALID;
+        };
+        let parts = Parts {
+            engines,
+            jets,
+            surfaces: surfaces
+                .chunks_exact(widths[2])
+                .map(|s| Surface {
+                    point: at(s, 0),
+                    normal: at(s, 3),
+                    area: s[6],
+                    turns: s[7],
+                })
+                .collect(),
+            chutes: chutes
+                .chunks_exact(widths[3])
+                .map(|c| Chute {
+                    point: at(c, 0),
+                    area: c[3],
+                    most: c[4],
+                })
+                .collect(),
+            legs: legs
+                .chunks_exact(widths[4])
+                .map(|l| Leg {
+                    point: at(l, 0),
+                    way: at(l, 3),
+                    length: l[6],
+                    stroke: l[7],
+                    most: l[8],
+                    rolls: at(l, 9),
+                    brake: l[12],
+                })
+                .collect(),
+        };
+        status(world.0.world_mut().set_ship_parts(id, &parts))
+    })
+}
+
+/// Ship `id` has the `count` tanks of `values` (7 doubles each) from now on. One that it had already, in the same block
+/// for the same thing, keeps what is in it by now, whatever `values` says.
+///
+/// # Safety
+/// `world` must be null or live; `values` must be valid for reading `7 · count` doubles (or null if `count` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_tanks(
+    world: *mut WePhysics,
+    id: u32,
+    values: *const f64,
+    count: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if values.is_null() && count > 0 {
+        return WE_ERR_NULL;
+    }
+    if count as usize > MAX_SHIP_BLOCKS {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let v = unsafe { read(values, 7 * count as usize) };
+        let tanks = v.chunks_exact(7).map(|t| {
+            Some(Tank {
+                pos: [t[0] as i32, t[1] as i32, t[2] as i32],
+                holds: match t[3] {
+                    0.0 => Propellant::Fuel,
+                    1.0 => Propellant::Oxidizer,
+                    _ => return None,
+                },
+                tanks: tanks_from(t[4])?,
+                capacity: t[5],
+                amount: t[6],
+            })
+        });
+        match tanks.collect::<Option<Vec<_>>>() {
+            Some(tanks) => status(world.0.world_mut().set_ship_tanks(id, &tanks)),
+            None => WE_ERR_INVALID,
+        }
+    })
+}
+
+/// Writes how much is in each of ship `id`'s tanks, in kg, in the order they were given in, to `out`: up to `capacity`
+/// doubles. After a split, a ship has those of its tanks that are at its blocks, in the same order. Returns how many
+/// there are, or `WE_ERR_BAD_INDEX` if there is no such ship.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be valid for writing `capacity` doubles (or null if `capacity` is 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_read_ship_tanks(
+    world: *const WePhysics,
+    id: u32,
+    out: *mut f64,
+    capacity: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_ref() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() && capacity > 0 {
+        return WE_ERR_NULL;
+    }
+    guard(|| match world.0.world().ship_tanks(id) {
+        Some(tanks) => {
+            let amounts: Vec<_> = tanks.iter().map(|t| [t.amount]).collect();
+            unsafe { write_all(out, capacity, &amounts) }
+        }
+        None => WE_ERR_BAD_INDEX,
+    })
+}
+
+/// The direction that ship `id` holds its nose in while its assist is on and its pilot doesn't turn it, until set again.
+/// `kind` is 0 for none, 1 for the way it moves, 2 for back, 3 and 4 for square to its orbit (north if it goes east, or
+/// south), 5 and 6 for square to the way it moves, away from what it orbits or towards it, 7 for up, and 8 for the last
+/// three of the 6 doubles of `vectors`, along axes that don't turn; the first three are its nose, in its frame. Both are
+/// unit vectors.
+///
+/// # Safety
+/// `world` must be null or live; `vectors` must be null or valid for reading 6 doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_set_ship_heading(
+    world: *mut WePhysics,
+    id: u32,
+    kind: u32,
+    vectors: *const f64,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if vectors.is_null() {
+        return WE_ERR_NULL;
+    }
+    guard(|| {
+        let v = unsafe { read(vectors, 6) };
+        let heading = match kind {
+            0 => return status(world.0.set_heading(id, None)),
+            1 => Heading::Prograde,
+            2 => Heading::Retrograde,
+            3 => Heading::Normal,
+            4 => Heading::Antinormal,
+            5 => Heading::Outwards,
+            6 => Heading::Inwards,
+            7 => Heading::Up,
+            8 => Heading::Fixed([v[3], v[4], v[5]]),
+            _ => return WE_ERR_INVALID,
+        };
+        status(world.0.set_heading(id, Some(([v[0], v[1], v[2]], heading))))
+    })
+}
+
+/// Ship `id` comes apart: those of its blocks that `gone` has a 1 for, instead of 0, are ship `new` from now on. All
+/// blocks are given as for [`we_physics_add_ship`]. Both go on as they moved, in the same frame, each with its water,
+/// parts and tanks. `WE_ERR_EXISTS` if there is a ship `new`.
+///
+/// # Safety
+/// As for [`we_physics_add_ship`]; `gone` must be valid for reading `block_count` bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn we_physics_split_ship(
+    world: *mut WePhysics,
+    id: u32,
+    new: u32,
+    blocks: *const i32,
+    masses: *const f64,
+    gone: *const u8,
+    block_count: u32,
+    boxes: *const f64,
+    box_count: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if blocks.is_null() || masses.is_null() || gone.is_null() || boxes.is_null() && box_count > 0 {
+        return WE_ERR_NULL;
+    }
+    let (block_count, box_count) = (block_count as usize, box_count as usize);
+    if block_count > MAX_SHIP_BLOCKS || box_count > MAX_SHIP_BLOCKS * MAX_BLOCK_BOXES {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let codes = unsafe { read(blocks, 4 * block_count) };
+        let masses = unsafe { read(masses, block_count) };
+        let gone = unsafe { read(gone, block_count) };
+        let boxes = unsafe { read(boxes, 6 * box_count) };
+        let Some(ship) = ship_blocks(&codes, &masses, &boxes) else {
+            return WE_ERR_INVALID;
+        };
+        let (mut stays, mut goes) = (Vec::new(), Vec::new());
+        for (block, gone) in ship.into_iter().zip(gone) {
+            if gone == 0 { &mut stays } else { &mut goes }.push(block);
+        }
+        status(world.0.split_ship(id, new, &stays, &goes))
     })
 }
 
@@ -823,7 +1095,7 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `25 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `32 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -871,6 +1143,12 @@ pub unsafe extern "C" fn we_physics_read_ships(
                         a.pumped,
                         f64::from(a.hull),
                     ]);
+                }
+                let world = world.0.world();
+                record[25] = world.ship_mass(s.id).map_or(0.0, |m| m.mass);
+                if let Some((air, flow)) = world.ship_air(s.id) {
+                    record[26..29].copy_from_slice(&[air.density, air.pressure, air.temperature]);
+                    record[29..32].copy_from_slice(&flow);
                 }
                 record
             })
@@ -1059,10 +1337,124 @@ mod tests {
     }
 
     #[test]
+    fn a_rocket_burns_its_tanks_points_and_comes_apart() {
+        let w = world();
+        // An engine's block, fuel and oxidizer on top of each other, and one more.
+        let mut blocks = Vec::new();
+        for y in 0..4 {
+            blocks.extend([0, y, 0, WE_PHYSICS_SHAPE_FULL]);
+        }
+        let masses = [1_000.0; 4];
+        #[rustfmt::skip]
+        let parts = [
+            0.5, 0.0, 0.5, 0.0, 40_000.0, 0.0, 1.0, 40.0, 0.0, 1.0, 5.0,
+            // A gas jet that needs no tanks, a fin, a parachute, and a leg.
+            0.5, 3.5, 0.5, 100.0, 1.0, -1.0,
+            0.5, 0.5, 1.5, 1.0, 0.0, 0.0, 2.0, 0.1,
+            0.5, 4.0, 0.5, 10.0, 1.0e5,
+            0.5, 0.0, 0.5, 0.0, -1.0, 0.0, 2.0, 1.0, 1.0e5, 0.0, 0.0, 0.0, 0.0,
+        ];
+        #[rustfmt::skip]
+        let tanks = [
+            0.0, 1.0, 0.0, 0.0, 5.0, 400.0, 400.0,
+            0.0, 2.0, 0.0, 1.0, 5.0, 1_100.0, 1_000.0,
+        ];
+        let read = |id: u32| {
+            let mut out = [0.0; 2];
+            let n = unsafe { we_physics_read_ship_tanks(w.0, id, out.as_mut_ptr(), 2) };
+            (n, out)
+        };
+        unsafe {
+            let set = we_physics_add_ship(
+                w.0,
+                1,
+                AT_REST.as_ptr(),
+                blocks.as_ptr(),
+                masses.as_ptr(),
+                4,
+                std::ptr::null(),
+                0,
+            );
+            assert_eq!(set, WE_OK);
+            assert_eq!(we_physics_set_ship_gravity(w.0, 1, 0.0), WE_OK);
+            assert_eq!(we_physics_set_ship_tanks(w.0, 1, tanks.as_ptr(), 2), WE_OK);
+            let set = we_physics_set_ship_parts(w.0, 1, parts.as_ptr(), 1, 1, 1, 1, 1);
+            assert_eq!(set, WE_OK);
+            assert_eq!(records(&w)[0][25], 5_400.0);
+            assert_eq!(we_physics_advance(w.0, 60, 1.0), WE_OK);
+        }
+        let (n, left) = read(1);
+        assert_eq!(n, 2);
+        assert!((left[0] + left[1] - 1_360.0).abs() < 1e-6, "{left:?}");
+        let r = records(&w)[0];
+        assert!((r[9] - 7.44).abs() < 0.02, "{r:?}");
+        assert!((r[25] - 5_360.0).abs() < 1.0, "{r:?}");
+        assert_eq!(r[26..32], [0.0; 6], "no planet, no air");
+
+        // Straight up it goes already; along x it has to turn, for which it has a wheel.
+        let command = [0.0; 6];
+        let sideways = [0.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+        unsafe {
+            let off = we_physics_set_ship_parts(w.0, 1, std::ptr::null(), 0, 0, 0, 0, 0);
+            assert_eq!(off, WE_OK);
+            let steer = we_physics_set_ship_steering(w.0, 1, 1.0e5, command.as_ptr(), 1);
+            assert_eq!(steer, WE_OK);
+            let head = |kind| we_physics_set_ship_heading(w.0, 1, kind, sideways.as_ptr());
+            assert_eq!(head(9), WE_ERR_INVALID);
+            assert_eq!(head(8), WE_OK);
+            assert_eq!(we_physics_set_ship_over_planet(w.0, 1, 1), WE_OK);
+            assert_eq!(we_physics_enter_orbit(w.0, 1), WE_OK);
+            assert_eq!(we_physics_advance(w.0, 600, 1.0), WE_OK);
+        }
+        let r = records(&w)[0];
+        // Its y axis points along x: the quaternion (0, 0, −√½, √½), or turned about that.
+        let up_x = 2.0 * (r[4] * r[5] - r[6] * r[7]);
+        assert!((up_x - 1.0).abs() < 1e-3, "{r:?}");
+        // It is in the air of the home planet, which goes east with the ground.
+        assert!(r[26] > 3.0 && r[27] > 2.5e5 && r[28] > 280.0, "{r:?}");
+
+        let gone = [1u8, 1, 0, 0];
+        let split = |new: u32| unsafe {
+            we_physics_split_ship(
+                w.0,
+                1,
+                new,
+                blocks.as_ptr(),
+                masses.as_ptr(),
+                gone.as_ptr(),
+                4,
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_eq!(split(1), WE_ERR_EXISTS);
+        assert_eq!(split(2), WE_OK);
+        assert_eq!((read(1).0, read(2).0, read(3).0), (1, 1, WE_ERR_BAD_INDEX));
+        let two = records(&w);
+        assert_eq!(two.len(), 2);
+        let apart: f64 = (1..4).map(|i| (two[0][i] - two[1][i]).powi(2)).sum();
+        assert!((1.0..3.0).contains(&apart.sqrt()), "{two:?}");
+
+        // Nonsense is refused.
+        let mut bad = parts;
+        bad[10] = -2.0;
+        unsafe {
+            let set = we_physics_set_ship_parts(w.0, 1, bad.as_ptr(), 1, 0, 0, 0, 0);
+            assert_eq!(set, WE_ERR_INVALID);
+            let set = we_physics_set_ship_parts(w.0, 1, std::ptr::null(), 1, 0, 0, 0, 0);
+            assert_eq!(set, WE_ERR_NULL);
+            let mut water = tanks;
+            water[3] = 2.0;
+            let set = we_physics_set_ship_tanks(w.0, 1, water.as_ptr(), 1);
+            assert_eq!(set, WE_ERR_INVALID);
+        }
+    }
+
+    #[test]
     fn steering_reaches_the_ship() {
         let w = world();
         assert_eq!(add_cube(&w, 1, &AT_REST), WE_OK);
-        let command = [0.0, 1.0, 0.0];
+        let command = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
         unsafe {
             assert_eq!(we_physics_set_ship_gravity(w.0, 1, 0.0), WE_OK);
             assert_eq!(

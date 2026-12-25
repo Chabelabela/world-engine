@@ -898,6 +898,7 @@ dependencies = [
  "we-frames",
  "we-orbit",
  "we-physics",
+ "we-planet",
 ]
 
 [[package]]

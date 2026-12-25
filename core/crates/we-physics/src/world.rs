@@ -1,10 +1,14 @@
 //! A physics world: terrain sections and ships, stepped at a fixed rate.
 
+use crate::air::Air;
 use crate::blocks::{
     self, BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass,
 };
-use crate::floating::{Afloat, Fittings, Floating, Moving, Six};
-use crate::steering::{self, Steering};
+use crate::floating::{Afloat, Effect, Fittings, Floating, Moving};
+use crate::flying::{Flying, Found, Orders};
+use crate::parts::{Parts, Tank};
+use crate::six::{Six, halves, six};
+use crate::steering::{self, Aim, Steering};
 use crate::sweep::Feelers;
 use crate::water::{STILL_WATER, Water};
 use crate::{SECTION_BLOCKS, SECTION_SIZE, SECTION_WORDS};
@@ -28,6 +32,8 @@ pub const MAX_SPEED: f64 = 2000.0;
 pub const MAX_SHIP_FORCES: usize = 4096;
 /// Most parts one ship may have to work with in the water ([`Fittings::len`]).
 pub const MAX_SHIP_FITTINGS: usize = 4096;
+/// Most parts one ship may fly with ([`Parts`]).
+pub const MAX_SHIP_PARTS: usize = 4096;
 /// What water does to a ship is worked out this much of a step ahead of it. Within a step, Rapier moves a body only
 /// 5/8 as far as it would have to for a spring to neither gain nor lose energy (it takes four small steps, and moves
 /// it at the end of each), and to a ship water is a spring: it would rock harder and harder.
@@ -114,7 +120,10 @@ struct Section {
 
 struct Ship {
     body: RigidBodyHandle,
+    /// With what is in its tanks.
     mass: ShipMass,
+    /// Without.
+    dry: MassProperties,
     forces: Vec<ShipForce>,
     torque: [f64; 3],
     /// What pulls on every part of it besides its gravity, in m/s².
@@ -122,6 +131,9 @@ struct Ship {
     steering: Steering,
     /// The attitude the wheels hold, if they do.
     held: Option<Rotation>,
+    /// The way it is to point, if there is one.
+    aim: Option<Aim>,
+    flying: Flying,
     floating: Floating,
     feelers: Feelers,
     /// How it moved in the last step in the water: velocity and spin.
@@ -175,23 +187,36 @@ type Push = (Vector, Vector);
 impl Ship {
     /// True if something pushes or turns the ship whatever it does, so it can't sleep.
     fn is_driven(&self) -> bool {
+        let steers = self.steering.torque > 0.0 || self.flying.steers();
         !self.forces.is_empty()
             || self.torque != [0.0; 3]
-            || self.steering.is_commanded()
+            || self.steering.is_commanded() && steers
+            || self.steering.push != [0.0; 3] && !self.flying.parts().jets.is_empty()
+            || self.flying.is_driven()
             || self.floating.is_driven()
     }
 
-    /// Sets the forces and torques on the ship's body for one step: what its parts do, and the water.
-    fn drive(&mut self, body: &mut RigidBody, water: &Water) {
+    /// Sets the forces and torques on the ship's body for one step: what its parts do, the air, the water and, through
+    /// its legs, the ground.
+    fn drive(
+        &mut self,
+        body: &mut RigidBody,
+        colliders: &ColliderSet,
+        water: &Water,
+        ground: impl Fn(Vector, Vector, f64) -> Option<Found>,
+    ) {
         let driven = self.is_driven();
         if !driven && body.is_sleeping() {
             return;
         }
+        self.flying.burn(STEP_SECONDS);
+        self.weigh(body, colliders);
         let parts = self.parts(body);
-        let (push, moves) = match self.water(body, water, parts.unwrap_or_default()) {
+        let (push, slow) = parts.unwrap_or_default();
+        let (push, moves) = match self.around(body, water, ground, push, slow) {
             Some((push, rests)) => (push, !rests),
             None => match parts {
-                Some(push) => (push, false),
+                Some((push, _)) => (push, false),
                 None => {
                     // What the last step set must not go on.
                     body.reset_forces(false);
@@ -206,12 +231,27 @@ impl Ship {
         body.add_torque(push.1, driven || moves);
     }
 
-    /// What thrusters and wheels do this step, if there are any.
-    fn parts(&mut self, body: &RigidBody) -> Option<Push> {
-        let pushed = !self.forces.is_empty() || self.torque != [0.0; 3];
-        if !pushed && !self.steering.is_active() && self.pull == Vector::ZERO {
-            return None;
+    /// Gives the ship's body the mass it has by now, if that has changed.
+    fn weigh(&mut self, body: &mut RigidBody, colliders: &ColliderSet) {
+        let Some(now) = self.flying.weigh(&self.dry, self.mass.mass) else {
+            return;
+        };
+        let mass = blocks::from_rapier(&now);
+        // Its centre is another point of the ship now, which moves differently if the ship turns.
+        let way = *body.rotation() * (vector(mass.center) - vector(self.mass.center));
+        let faster = body.angvel().cross(way);
+        self.mass = mass;
+        body.set_additional_mass_properties(now, false);
+        body.recompute_mass_properties_from_colliders(colliders);
+        if faster != Vector::ZERO {
+            body.set_linvel(body.linvel() + faster, false);
+            self.scales.velocity += faster;
         }
+    }
+
+    /// What thrusters, engines, wheels and the air do this step, if there are any: a force and a torque, and what slows
+    /// the ship the faster it goes through the air, if anything. In the world's frame.
+    fn parts(&mut self, body: &RigidBody) -> Option<(Push, Option<Six>)> {
         // The forces turn with the ship, so they are put in world terms every step.
         let rotation = *body.rotation();
         let mut force = Vector::ZERO;
@@ -221,24 +261,44 @@ impl Ship {
             force += vector(f.force);
             torque += (vector(f.point) - center).cross(vector(f.force));
         }
-        if self.steering.is_active() {
-            let spin = rotation.inverse() * body.angvel();
-            torque += steering::torque(
-                &self.steering,
-                &mut self.held,
-                &self.mass,
-                rotation,
-                spin,
-                torque,
-            );
+        let spin = rotation.inverse() * body.angvel();
+        let floating = &mut self.floating;
+        let flown = self.flying.step(
+            &self.mass,
+            rotation,
+            body.linvel(),
+            spin,
+            (force, torque),
+            Orders {
+                steering: &self.steering,
+                aim: self.aim.as_ref(),
+                held: &mut self.held,
+            },
+            || floating.hull(),
+            STEP_SECONDS,
+        );
+        let pushed = !self.forces.is_empty() || self.torque != [0.0; 3];
+        if !pushed && !flown.any && flown.drag.is_none() && self.pull == Vector::ZERO {
+            return None;
         }
         let pull = self.pull * self.mass.mass;
-        Some((rotation * force + pull, rotation * torque))
+        Some((
+            (rotation * flown.force + pull, rotation * flown.torque),
+            flown.drag.map(|drag| drag.turned(rotation)),
+        ))
     }
 
-    /// What acts on the ship this step if it is in the water, or has some aboard: `parts`, and the water. True if it
-    /// is at rest.
-    fn water(&mut self, body: &RigidBody, water: &Water, parts: Push) -> Option<(Push, bool)> {
+    /// What acts on the ship this step if there is something around it that slows it: `parts`, the air (`slow`, against
+    /// its motion through it), the water it is in or has aboard, parachutes and the ground its legs stand on. True if
+    /// it is at rest.
+    fn around(
+        &mut self,
+        body: &RigidBody,
+        water: &Water,
+        ground: impl Fn(Vector, Vector, f64) -> Option<Found>,
+        parts: Push,
+        slow: Option<Six>,
+    ) -> Option<(Push, bool)> {
         let dt = STEP_SECONDS;
         let (velocity, spin) = (body.linvel(), body.angvel());
         let local = vector(self.mass.center);
@@ -252,9 +312,25 @@ impl Ship {
             velocity,
             spin,
         };
-        let effect = self
+        let wet = self
             .floating
-            .step(&pose, &moving, water, gravity.max(0.0), dt)?;
+            .step(&pose, &moving, water, gravity.max(0.0), dt);
+        let mut any = wet.is_some() || slow.is_some();
+        let mut effect = wet.unwrap_or(Effect::NOTHING);
+        if let Some(slow) = slow {
+            let wind = self.flying.air.map_or(Vector::ZERO, |air| vector(air.wind));
+            let blows = halves(slow.times(six(wind, Vector::ZERO)));
+            effect.force += blows.0;
+            effect.torque += blows.1;
+            effect.drag = effect.drag.plus(&slow, 1.0);
+        }
+        any |= self.flying.hang(&pose, &moving, dt, &mut effect);
+        any |= self
+            .flying
+            .stand(&pose, &moving, &self.mass, ground, dt, &mut effect);
+        if !any {
+            return None;
+        }
         let mut own = Six::ZERO;
         for (i, row) in own.0.iter_mut().take(3).enumerate() {
             row[i] = self.mass.mass;
@@ -291,14 +367,11 @@ impl Ship {
     }
 }
 
-fn six(a: Vector, b: Vector) -> [f64; 6] {
-    [a.x, a.y, a.z, b.x, b.y, b.z]
-}
-
 /// A ship's blocks, checked and summed up.
 struct Build {
     full: Vec<IVector>,
     boxes: Vec<(Pose, SharedShape)>,
+    /// Without what is in its tanks.
     properties: MassProperties,
     mass: ShipMass,
 }
@@ -434,6 +507,97 @@ fn section_at(p: Vector) -> SectionPos {
         y: at(p.y),
         z: at(p.z),
     }
+}
+
+/// The first ground of `sections` that is met from `from` on, looking the unit vector `way` for at most `far`: how far
+/// it is, and which way is up from it.
+fn look(
+    sections: &HashMap<SectionPos, Section>,
+    colliders: &ColliderSet,
+    from: Vector,
+    way: Vector,
+    far: f64,
+) -> Option<Found> {
+    let mut best: Option<Found> = None;
+    let nearer = |best: &Option<Found>, t: f64| best.is_none_or(|(b, _)| t < b);
+    let step = |v: f64| if v > 0.0 { 1.0 } else { -1.0 };
+    let steps = Vector::new(step(way.x), step(way.y), step(way.z));
+    // From block to block. When the next side of a block is reached, for each axis:
+    let to_side = |at: f64, way: f64| {
+        if way == 0.0 {
+            f64::INFINITY
+        } else if way > 0.0 {
+            (at.floor() + 1.0 - at) / way
+        } else {
+            (at - at.floor()) / -way
+        }
+    };
+    let mut next = Vector::new(
+        to_side(from.x, way.x),
+        to_side(from.y, way.y),
+        to_side(from.z, way.z),
+    );
+    let each = Vector::new(1.0 / way.x.abs(), 1.0 / way.y.abs(), 1.0 / way.z.abs());
+    let mut block = from.floor();
+    let mut t = 0.0;
+    let mut up = -way;
+    let mut last = None;
+    loop {
+        let pos = section_at(block + Vector::splat(0.5));
+        if let Some(section) = sections.get(&pos) {
+            let local = block - section_origin(pos);
+            let index = local.y as usize * 256 + local.z as usize * 16 + local.x as usize;
+            if nearer(&best, t) && section.full[index / 64] >> (index % 64) & 1 == 1 {
+                best = Some((t, up));
+            }
+            if last != Some(pos) {
+                last = Some(pos);
+                if let Some(partial) = section.partial {
+                    let collider = &colliders[partial];
+                    let hit = collider.shape().cast_ray_and_get_normal(
+                        collider.position(),
+                        &Ray::new(from, way),
+                        far,
+                        true,
+                    );
+                    if let Some(hit) = hit.filter(|hit| nearer(&best, hit.time_of_impact)) {
+                        best = Some((hit.time_of_impact, hit.normal));
+                    }
+                }
+            }
+        }
+        if best.is_some_and(|(b, _)| b <= t) {
+            return best;
+        }
+        if next.x <= next.y && next.x <= next.z {
+            t = next.x;
+            next.x += each.x;
+            block.x += steps.x;
+            up = Vector::X * -steps.x;
+        } else if next.y <= next.z {
+            t = next.y;
+            next.y += each.y;
+            block.y += steps.y;
+            up = Vector::Y * -steps.y;
+        } else {
+            t = next.z;
+            next.z += each.z;
+            block.z += steps.z;
+            up = Vector::Z * -steps.z;
+        }
+        if t > far {
+            return best;
+        }
+    }
+}
+
+/// A body that is where `old` is, turns and falls as it does, and goes on if it does.
+fn after(old: &RigidBody) -> RigidBodyBuilder {
+    RigidBodyBuilder::dynamic()
+        .pose(*old.position())
+        .angvel(old.angvel())
+        .gravity_scale(old.gravity_scale())
+        .enabled(old.is_enabled())
 }
 
 fn motion_pose(motion: &ShipMotion) -> Result<Pose, PhysicsError> {
@@ -624,15 +788,16 @@ impl World {
         let asleep: Vec<RigidBodyHandle> = self
             .ships
             .values()
-            .map(|s| s.body)
-            .filter(|&h| {
-                let body = &self.physics.bodies[h];
+            .filter(|ship| {
+                let body = &self.physics.bodies[ship.body];
+                let near = near.loosened(ship.flying.reach());
                 body.is_sleeping()
                     && body
                         .colliders()
                         .iter()
                         .any(|&c| self.physics.colliders[c].compute_aabb().intersects(&near))
             })
+            .map(|ship| ship.body)
             .collect();
         for handle in asleep {
             self.physics.wake_up(handle, true);
@@ -669,11 +834,14 @@ impl World {
             Ship {
                 body: handle,
                 mass: build.mass,
+                dry: build.properties,
                 forces: Vec::new(),
                 pull: Vector::ZERO,
                 torque: [0.0; 3],
                 steering: Steering::NONE,
                 held: None,
+                aim: None,
+                flying: Flying::default(),
                 floating: Floating::new(blocks),
                 feelers: build.feelers(),
                 moved: [0.0; 6],
@@ -693,20 +861,65 @@ impl World {
         // The centre of mass is another point of the ship now, which moves differently if the ship turns.
         let way = pose.rotation * (vector(build.mass.center) - vector(ship.mass.center));
         let faster = old.angvel().cross(way);
-        let builder = RigidBodyBuilder::dynamic()
-            .pose(pose)
-            .linvel(old.linvel() + faster)
-            .angvel(old.angvel())
-            .gravity_scale(old.gravity_scale());
+        let builder = after(old).linvel(old.linvel() + faster);
         self.physics.remove_body(ship.body);
         let handle = self.insert_body(&build, builder);
         let ship = self.ships.get_mut(&id).expect("found above");
         ship.body = handle;
         ship.mass = build.mass;
+        ship.dry = build.properties;
+        ship.flying.reshape();
+        ship.weigh(&mut self.physics.bodies[handle], &self.physics.colliders);
         ship.scales.velocity += faster;
-        ship.floating.rebuild(blocks, &pose, &self.water);
+        ship.floating = ship.floating.part(blocks, &pose, &self.water);
         ship.feelers = build.feelers();
         Ok(())
+    }
+
+    /// Ship `id` comes apart: it is made of `kept` from now on, and `gone` is a new ship `new`. Both move on as they did
+    /// as one, in the same frame, and each keeps the water, the parts and the tanks that are in it. Nobody steers `new`.
+    pub fn split_ship(
+        &mut self,
+        id: u32,
+        new: u32,
+        kept: &[ShipBlock],
+        gone: &[ShipBlock],
+    ) -> Result<(), PhysicsError> {
+        if self.ships.contains_key(&new) {
+            return Err(PhysicsError::DuplicateShip(new));
+        }
+        let ship = self.ships.get(&id).ok_or(PhysicsError::UnknownShip(id))?;
+        Build::of(kept)?;
+        let build = Build::of(gone)?;
+        let old = &self.physics.bodies[ship.body];
+        let pose = *old.position();
+        let way = pose.rotation * (vector(build.mass.center) - vector(ship.mass.center));
+        let velocity = old.linvel() + old.angvel().cross(way);
+        let builder = after(old).linvel(velocity);
+        let handle = self.insert_body(&build, builder);
+
+        let blocks: HashSet<[i32; 3]> = gone.iter().map(|b| b.pos).collect();
+        let ship = self.ships.get_mut(&id).expect("found above");
+        let mut part = Ship {
+            body: handle,
+            mass: build.mass,
+            dry: build.properties,
+            forces: Vec::new(),
+            pull: ship.pull,
+            torque: [0.0; 3],
+            steering: Steering::NONE,
+            held: None,
+            aim: None,
+            flying: ship.flying.split(|pos| blocks.contains(&pos)),
+            floating: ship.floating.part(gone, &pose, &self.water),
+            feelers: build.feelers(),
+            moved: [0.0; 6],
+            scales: Scales::new(velocity),
+        };
+        part.scales.weight = ship.scales.weight;
+        part.weigh(&mut self.physics.bodies[handle], &self.physics.colliders);
+        self.ships.insert(new, part);
+        self.rebuild_ship(id, kept)
     }
 
     /// Adds a body with `build`'s shape and mass.
@@ -884,6 +1097,81 @@ impl World {
         Ok(())
     }
 
+    /// What ship `id` has to fly with from now on, until this is set again. Engines draw from the tanks it has been given
+    /// with [`Self::set_ship_tanks`].
+    pub fn set_ship_parts(&mut self, id: u32, parts: &Parts) -> Result<(), PhysicsError> {
+        if parts.len() > MAX_SHIP_PARTS {
+            return Err(PhysicsError::Invalid("too many parts on one ship"));
+        }
+        if !parts.is_valid() {
+            return Err(PhysicsError::Invalid(
+                "parts must be finite, amounts not negative, shares within 0..=1 and directions unit vectors",
+            ));
+        }
+        let ship = self.known(id)?;
+        if ship.flying.fit(parts) {
+            let body = ship.body;
+            self.physics.wake_up(body, true);
+        }
+        Ok(())
+    }
+
+    /// Ship `id` has these tanks from now on. One that it had already keeps what is in it by now, whatever `tanks` says.
+    pub fn set_ship_tanks(&mut self, id: u32, tanks: &[Tank]) -> Result<(), PhysicsError> {
+        if tanks.len() > crate::MAX_SHIP_BLOCKS {
+            return Err(PhysicsError::Invalid("too many tanks on one ship"));
+        }
+        if !tanks.iter().all(Tank::is_valid) {
+            return Err(PhysicsError::Invalid(
+                "a tank holds a finite amount, not negative and no more than fits in",
+            ));
+        }
+        let ship = self.known(id)?;
+        ship.flying.set_tanks(tanks);
+        let handle = ship.body;
+        let ship = self.ships.get_mut(&id).expect("just found");
+        let physics = &mut self.physics;
+        ship.weigh(&mut physics.bodies[handle], &physics.colliders);
+        Ok(())
+    }
+
+    /// Ship `id`'s tanks, with what is in them now.
+    pub fn ship_tanks(&self, id: u32) -> Option<&[Tank]> {
+        Some(self.ships.get(&id)?.flying.tanks())
+    }
+
+    /// The air around ship `id`, until this is set again; `None` where there is none.
+    pub fn set_ship_air(&mut self, id: u32, air: Option<Air>) -> Result<(), PhysicsError> {
+        if !air.is_none_or(|air| air.is_valid()) {
+            return Err(PhysicsError::Invalid("air must be finite and not negative"));
+        }
+        self.known(id)?.flying.air = air;
+        Ok(())
+    }
+
+    /// The air around ship `id`, if there is any, and how the ship moves through it, in its own frame.
+    pub fn ship_air(&self, id: u32) -> Option<(Air, [f64; 3])> {
+        let ship = self.ships.get(&id)?;
+        let air = ship.flying.air?;
+        let body = &self.physics.bodies[ship.body];
+        let flow = body.rotation().inverse() * (body.linvel() - vector(air.wind));
+        Some((air, array(flow)))
+    }
+
+    /// Has ship `id` point some way, until this is set again, while its assist is on and its pilot doesn't turn it.
+    pub fn set_ship_aim(&mut self, id: u32, aim: Option<Aim>) -> Result<(), PhysicsError> {
+        let unit = |v: &[f64; 3]| (0.99..=1.01).contains(&v.iter().map(|x| x * x).sum::<f64>());
+        if !aim.is_none_or(|aim| unit(&aim.nose) && unit(&aim.way)) {
+            return Err(PhysicsError::Invalid("an aim takes two unit vectors"));
+        }
+        self.known(id)?.aim = aim;
+        Ok(())
+    }
+
+    fn known(&mut self, id: u32) -> Result<&mut Ship, PhysicsError> {
+        self.ships.get_mut(&id).ok_or(PhysicsError::UnknownShip(id))
+    }
+
     /// Puts `water` (m³, at places in the ship's frame) into the spaces inside ship `id` that are there, instead of
     /// what they have.
     pub fn set_ship_water(
@@ -946,9 +1234,18 @@ impl World {
         }
         for _ in 0..steps {
             let mut from = Vec::with_capacity(self.ships.len());
-            for ship in self.ships.values_mut() {
-                let body = &mut self.physics.bodies[ship.body];
-                ship.drive(body, &self.water);
+            let Self {
+                physics,
+                sections,
+                ships,
+                water,
+                ..
+            } = self;
+            for ship in ships.values_mut() {
+                let body = &mut physics.bodies[ship.body];
+                let colliders = &physics.colliders;
+                let ground = |from, way, far| look(sections, colliders, from, way, far);
+                ship.drive(body, colliders, water, ground);
                 ship.scales
                     .fall(ship.pull - Vector::Y * body.gravity_scale());
                 from.push(*body.position());

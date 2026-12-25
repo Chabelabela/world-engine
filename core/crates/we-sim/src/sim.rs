@@ -1,11 +1,12 @@
+use crate::atmosphere::Atmosphere;
 use crate::clock::Clock;
 use crate::flight::next_crossing;
-use crate::planet::Reference;
+use crate::planet::{Planet, Reference};
 use glam::{DQuat, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use we_orbit::{BodyId, Conic, propagate};
-use we_physics::{PhysicsError, STEP_SECONDS, ShipBlock, ShipMotion, World};
+use we_physics::{Aim, PhysicsError, STEP_SECONDS, ShipBlock, ShipMotion, World};
 
 /// Where the bodies of ships in orbit wait in the physics world: far above everything, each with room to turn.
 pub const BERTH_HEIGHT: f64 = 1.0e7;
@@ -21,8 +22,11 @@ const NOTHING: f64 = 1e-9;
 const SET: f64 = 1e-3;
 /// Greatest time warp.
 pub const MAX_WARP: f64 = 1_000.0;
-/// Below this altitude in metres a ship is on its way back to the ground, and time should run normally.
+/// Below this altitude in metres a ship is on its way back to the ground, and time should run normally. Where there is
+/// air, that begins at its top.
 pub const LOW: f64 = 1_500.0;
+/// Slower than this, in m/s, a ship has no direction that it moves in.
+const DRIFTING: f64 = 0.5;
 
 /// Where a ship's centre of mass is and how it moves about `body`, along axes that don't turn. Metres and m/s.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +48,25 @@ pub struct Orbiting {
     pub changes: u32,
     /// Seconds until it gets below [`LOW`] if it coasts, infinite if it won't, and 0 while that isn't known yet.
     pub until_low: f64,
+}
+
+/// A direction that a ship can hold.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heading {
+    /// The way it moves: over the ground, through the air, or in orbit.
+    Prograde,
+    /// Back along it.
+    Retrograde,
+    /// Square to its orbit, northwards if that goes eastwards, or the other way.
+    Normal,
+    Antinormal,
+    /// Away from what it orbits, square to the way it moves, or towards it.
+    Outwards,
+    Inwards,
+    /// Straight up.
+    Up,
+    /// A unit vector along axes that don't turn.
+    Fixed([f64; 3]),
 }
 
 /// Why a ship couldn't change its frame.
@@ -104,6 +127,8 @@ pub struct Sim {
     orbiters: BTreeMap<u32, Orbiter>,
     /// Ships that fall as the planet under them has it, rather than with a gravity set by hand.
     over_planets: BTreeSet<u32>,
+    /// What is to point where on ships that hold a direction: a unit vector in the ship's frame.
+    headings: BTreeMap<u32, ([f64; 3], Heading)>,
     warping: bool,
 }
 
@@ -127,14 +152,50 @@ fn berth(id: u32) -> DVec3 {
     DVec3::new(f64::from(column), 0.0, f64::from(row)) * BERTH_ROOM + DVec3::Y * BERTH_HEIGHT
 }
 
+fn aim(nose: [f64; 3], way: DVec3) -> Aim {
+    Aim {
+        nose,
+        way: way.to_array(),
+    }
+}
+
+/// Where `heading` is for something that moves at `velocity` where `up` is up, if there is such a direction. `fixed`
+/// puts vectors along axes that don't turn in the frame of those.
+fn point(
+    heading: Heading,
+    velocity: DVec3,
+    up: DVec3,
+    fixed: impl Fn(DVec3) -> DVec3,
+) -> Option<DVec3> {
+    let along = || (velocity.length() > DRIFTING).then(|| velocity.normalize());
+    let normal = || up.cross(velocity).try_normalize();
+    let outwards = || Some(velocity.cross(up.cross(velocity)).normalize_or(up));
+    match heading {
+        Heading::Prograde => along(),
+        Heading::Retrograde => along().map(|v| -v),
+        Heading::Normal => along().and_then(|_| normal()),
+        Heading::Antinormal => along().and_then(|_| normal()).map(|v| -v),
+        Heading::Outwards => outwards(),
+        Heading::Inwards => outwards().map(|v| -v),
+        Heading::Up => Some(up),
+        Heading::Fixed(way) => fixed(vec(way)).try_normalize(),
+    }
+}
+
 impl Sim {
     pub fn new() -> Self {
+        Self::with(Reference::new())
+    }
+
+    /// Ships among these planets.
+    pub fn with(reference: Reference) -> Self {
         Self {
-            reference: Reference::new(),
+            reference,
             world: World::new(),
             clock: Clock::START,
             orbiters: BTreeMap::new(),
             over_planets: BTreeSet::new(),
+            headings: BTreeMap::new(),
             warping: false,
         }
     }
@@ -199,6 +260,35 @@ impl Sim {
         } else if self.over_planets.remove(&id) && !self.orbiters.contains_key(&id) {
             self.world
                 .set_ship_fall(id, we_physics::STANDARD_GRAVITY, [0.0; 3])?;
+            self.world.set_ship_air(id, None)?;
+        }
+        Ok(())
+    }
+
+    /// Has ship `id` hold its `nose`, a unit vector in its frame, in a direction, until this is set again.
+    pub fn set_heading(
+        &mut self,
+        id: u32,
+        heading: Option<([f64; 3], Heading)>,
+    ) -> Result<(), PhysicsError> {
+        let unit = |v: [f64; 3]| (vec(v).length() - 1.0).abs() < 1e-3;
+        let fine = heading.is_none_or(|(nose, heading)| {
+            unit(nose) && !matches!(heading, Heading::Fixed(way) if !unit(way))
+        });
+        if !fine {
+            return Err(PhysicsError::Invalid("a heading takes unit vectors"));
+        }
+        if self.world.ship(id).is_none() {
+            return Err(PhysicsError::UnknownShip(id));
+        }
+        match heading {
+            Some(heading) => {
+                self.headings.insert(id, heading);
+            }
+            None => {
+                self.headings.remove(&id);
+                self.world.set_ship_aim(id, None)?;
+            }
         }
         Ok(())
     }
@@ -208,6 +298,37 @@ impl Sim {
         self.world.remove_ship(id)?;
         self.orbiters.remove(&id);
         self.over_planets.remove(&id);
+        self.headings.remove(&id);
+        Ok(())
+    }
+
+    /// As [`World::split_ship`], in whichever frame the ship is.
+    pub fn split_ship(
+        &mut self,
+        id: u32,
+        new: u32,
+        kept: &[ShipBlock],
+        gone: &[ShipBlock],
+    ) -> Result<(), PhysicsError> {
+        self.world.split_ship(id, new, kept, gone)?;
+        if self.over_planets.contains(&id) {
+            self.over_planets.insert(new);
+        }
+        if let Some(orbiter) = self.orbiters.get(&id) {
+            let (place, velocity) = self.at(orbiter, self.clock.ships);
+            let orbiter = Orbiter {
+                body: orbiter.body,
+                place,
+                velocity,
+                epoch: self.clock.ships,
+                changes: 0,
+                ahead: None,
+            };
+            self.orbiters.insert(new, orbiter);
+            // Both bodies are at the old one's berth now.
+            self.gather_from(new, berth(id))?;
+            self.gather(id)?;
+        }
         Ok(())
     }
 
@@ -384,10 +505,15 @@ impl Sim {
 
     /// What ship `id`'s body did in its berth, by its engines or because its centre of mass moved, happens to its orbit.
     fn gather(&mut self, id: u32) -> Result<(), PhysicsError> {
+        self.gather_from(id, berth(id))
+    }
+
+    /// The same if its body was at `berth`.
+    fn gather_from(&mut self, id: u32, berth: DVec3) -> Result<(), PhysicsError> {
         let state = self.world.ship(id).ok_or(PhysicsError::UnknownShip(id))?;
         let gained = vec(state.motion.linvel);
         let center = vec(self.world.ship_center(id).expect("it is there"));
-        let moved = center - berth(id);
+        let moved = center - berth;
         // A ship that only turns stays where it is but for rounding.
         if gained.length() < NOTHING && moved.length() < 1e-6 {
             return Ok(());
@@ -405,8 +531,9 @@ impl Sim {
 
     /// Seconds until something that moves so about `body` gets below [`LOW`], if it coasts.
     fn until_low(&self, body: BodyId, place: DVec3, velocity: DVec3) -> f64 {
+        let air = self.reference.planet_of(body).and_then(|p| p.atmosphere);
         let body = self.reference.system.body(body).expect("checked before");
-        let low = body.radius + LOW;
+        let low = body.radius + air.map_or(LOW, |air| air.top.max(LOW));
         if place.length() < low {
             return 0.0;
         }
@@ -507,7 +634,8 @@ impl Sim {
 
     // ------------------------------------------------------------------------------------------------ time
 
-    /// Sets how ship `id` falls from where it is and how it moves: not at all where there is no planet.
+    /// Sets how ship `id` falls from where it is over a planet, and how it moves, and the air there: nothing of it where
+    /// there is no planet. And where it is to point, if it holds a direction.
     fn fall(&mut self, id: u32) -> Result<(), PhysicsError> {
         let Some(state) = self.world.ship(id) else {
             return Err(PhysicsError::UnknownShip(id));
@@ -516,12 +644,62 @@ impl Sim {
             return Ok(());
         }
         let center = vec(self.world.ship_center(id).expect("it is there"));
-        if let Some((planet, p)) = self.reference.planet_at(center) {
-            let (gravity, pull) = planet.fall(p, vec(state.motion.linvel), self.clock);
-            self.world.set_ship_fall(id, gravity, pull.to_array())
-        } else {
-            self.world.set_ship_fall(id, 0.0, [0.0; 3])
+        let Some((planet, p)) = self.reference.planet_at(center) else {
+            self.world.set_ship_air(id, None)?;
+            self.world.set_ship_aim(id, None)?;
+            return self.world.set_ship_fall(id, 0.0, [0.0; 3]);
+        };
+        let velocity = vec(state.motion.linvel);
+        let (gravity, pull) = planet.fall(p, velocity, self.clock);
+        let mut air = planet.atmosphere.and_then(|air| air.at(p.y));
+        if let Some(air) = &mut air {
+            // Drag goes with the square of the real speed, and slows the ship in the grid's terms.
+            air.density *= planet.stretch(p, velocity);
         }
+        if let Some(&(nose, heading)) = self.headings.get(&id) {
+            let fixed = |way| planet.attitude(p, self.clock).inverse() * way;
+            let way = point(heading, velocity, DVec3::Y, fixed);
+            self.world.set_ship_aim(id, way.map(|way| aim(nose, way)))?;
+        }
+        self.world.set_ship_air(id, air)?;
+        self.world.set_ship_fall(id, gravity, pull.to_array())
+    }
+
+    /// Sets the air around ship `id`, which is in orbit, and where it is to point.
+    fn meet_air(&mut self, id: u32) -> Result<(), PhysicsError> {
+        let orbiter = &self.orbiters[&id];
+        let planet = self.reference.planet_of(orbiter.body);
+        let atmosphere = planet.and_then(|planet| Some((planet, planet.atmosphere?)));
+        let heading = self.headings.get(&id);
+        // Most ships just coast, far above.
+        let low = |(planet, air): &(&Planet, Atmosphere)| {
+            let nearest = planet.sphere.radius() + air.top;
+            orbiter
+                .ahead
+                .is_none_or(|ahead| ahead.low <= self.clock.ships)
+                || orbiter.place.length() < nearest
+        };
+        let near = atmosphere.filter(low);
+        if near.is_none() && heading.is_none() {
+            return self.world.set_ship_air(id, None);
+        }
+        let (place, velocity) = self.at(orbiter, self.clock.ships);
+        let mut flow = velocity;
+        let mut air = None;
+        if let Some((planet, atmosphere)) = near {
+            air = atmosphere.at(place.length() - planet.sphere.radius());
+            if let Some(air) = &mut air {
+                // Its body stands still in its berth, and the air goes by.
+                flow = velocity - planet.moves(place, self.clock);
+                air.wind = (-flow).to_array();
+            }
+        }
+        let aim = heading.and_then(|&(nose, heading)| {
+            let way = point(heading, flow, place.normalize(), |way| way)?;
+            Some(aim(nose, way))
+        });
+        self.world.set_ship_aim(id, aim)?;
+        self.world.set_ship_air(id, air)
     }
 
     /// Advances `steps` steps of [`STEP_SECONDS`]. With `warp` above 1, both clocks and the ships in orbit go on that
@@ -545,6 +723,11 @@ impl Sim {
             for id in self.over_planets.clone() {
                 if !self.orbiters.contains_key(&id) {
                     self.fall(id)?;
+                }
+            }
+            if !warping {
+                for &id in &ids {
+                    self.meet_air(id)?;
                 }
             }
             self.world.step(1)?;

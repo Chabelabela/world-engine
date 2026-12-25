@@ -22,26 +22,34 @@
 //! - **Not thread-safe:** a `World` is used by one thread at a time. Results
 //!   are reproducible on one platform but not bit-identical across platforms.
 
+mod air;
 mod blocks;
 mod floating;
+mod flying;
 mod hull;
 mod level;
+mod parts;
+mod six;
 mod steering;
 mod sweep;
 mod water;
 mod world;
 
+pub use air::{Air, SEA_PRESSURE};
 pub use blocks::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass, mass_of,
 };
 pub use floating::{
     Afloat, Ballast, Fittings, PROPELLER_SPEED, Propeller, Pump, Rudder, WATER_DENSITY,
 };
-pub use steering::{Steering, TURN_RATE};
+pub use parts::{
+    Chute, ENDLESS, Engine, Jet, Leg, OXIDIZER_SHARE, Parts, Propellant, Surface, Tank,
+};
+pub use steering::{Aim, Steering, TURN_RATE};
 pub use water::STILL_WATER;
 pub use world::{
-    MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_SPEED, MAX_STEPS, PhysicsError, STANDARD_GRAVITY,
-    STEP_SECONDS, SectionPos, ShipForce, ShipMotion, ShipState, World,
+    MAX_SHIP_FITTINGS, MAX_SHIP_FORCES, MAX_SHIP_PARTS, MAX_SPEED, MAX_STEPS, PhysicsError,
+    STANDARD_GRAVITY, STEP_SECONDS, SectionPos, ShipForce, ShipMotion, ShipState, World,
 };
 
 /// Blocks along each edge of a terrain section.
