@@ -11,6 +11,7 @@ import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -41,11 +42,13 @@ public class AscentClientGameTest extends AboardClientGameTest {
     /** Above this many metres all of Minecraft's own chunks have given way to tiles, at this render distance. */
     private static final double CHUNKS_GONE = 200;
     /**
-     * The most (of 255) that a square of the picture may change at once. A hole changes it by more than 100. The last
-     * chunks to give way are trees with vines and bushes seen from right above, which tiles don't have.
+     * The most (of 255) that a square of the picture may change at once. A hole changes it by more than 100. Chunks
+     * dissolve into tiles, but vines and leaves that hang from trees are there until the chunk goes.
      */
-    private static final double MOST_NEAR = 90;
-    private static final double MOST_FAR = 20;
+    private static final double MOST_NEAR = 80;
+    private static final double MOST_FAR = 12;
+    /** The most that all of the picture may change at once, on average. */
+    private static final double MOST_AT_ONCE = 1;
     /** By what part of it the way someone aboard goes in one tick may differ from the tick before; and metres anyway. */
     private static final double UNEVEN = 0.12;
     private static final double UNEVEN_ANYWAY = 0.1;
@@ -227,15 +230,29 @@ public class AscentClientGameTest extends AboardClientGameTest {
         if (!orbit) {
             throw new AssertionError("the ship isn't in orbit");
         }
-        List<Recording.Pop> pops = recording.pops();
+        List<Recording.Pop> pops = recording.pops(false);
+        List<Recording.Pop> details = recording.pops(true);
         WorldEngineMod.LOGGER.info("Ascent: {} frames, at most {} quads in {} draws, {} tiles missing and {} unmade",
                 recording.frames.size(), most[0], most[1], most[2], most[3]);
         for (int size = 2; size <= 20; size += 2) {
             int least = size;
-            WorldEngineMod.LOGGER.info("Ascent: {} squares pop by more than {} of 255",
-                    pops.stream().filter(pop -> pop.size() > least).count(), size);
+            WorldEngineMod.LOGGER.info("Ascent: {} squares pop by more than {} of 255, {} in detail",
+                    pops.stream().filter(pop -> pop.size() > least).count(), size,
+                    details.stream().filter(pop -> pop.size() > least).count());
         }
+        details.stream().filter(pop -> pop.frame().altitude() >= CHUNKS_GONE).limit(20)
+                .forEach(pop -> WorldEngineMod.LOGGER.info("Ascent: higher up, in detail, a pop of {}", pop));
+        pops.stream().filter(pop -> pop.frame().altitude() >= CHUNKS_GONE).limit(20)
+                .forEach(pop -> WorldEngineMod.LOGGER.info("Ascent: higher up, a pop of {}", pop));
         pops.stream().limit(40).forEach(pop -> WorldEngineMod.LOGGER.info("Ascent: a pop of {}", pop));
+        List<Recording.Frame> jumps = recording.frames.stream()
+                .sorted(Comparator.comparingDouble((Recording.Frame frame) -> -recording.jump(frame.number()))).toList();
+        jumps.stream().limit(8).forEach(frame -> WorldEngineMod.LOGGER.info(
+                "Ascent: all of the picture changes by {} of 255 in frame {} at {} m", recording.jump(frame.number()),
+                frame.number(), frame.altitude()));
+        if (recording.jump(jumps.getFirst().number()) > MOST_AT_ONCE && System.getenv("WORLDENGINE_CLOUDS") == null) {
+            throw new AssertionError("all of the picture changes at once in frame " + jumps.getFirst().number());
+        }
         // Clouds pass by faster than the ground beyond them, which the measure can't tell from a pop.
         pops.stream().filter(pop -> System.getenv("WORLDENGINE_CLOUDS") == null)
                 .filter(pop -> pop.size() > (pop.frame().altitude() < CHUNKS_GONE ? MOST_NEAR : MOST_FAR))

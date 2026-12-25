@@ -18,6 +18,8 @@ const float HEIGHT_OFFSET = 512.0;
 const float GROW = 1.0 / 64.0;
 // How far from its edge, in cells, a side is looked up in the map of chunks: it belongs to the cell it is a side of.
 const float NUDGE = 0.05;
+// By what part of its way it is moved towards the camera where chunks are drawn too.
+const float NEARER = 0.003;
 
 layout(std140) uniform FarTile {
     vec4 At[25]; // where the lattice points are from the camera, at height 0; how far their shape has turned
@@ -109,6 +111,10 @@ void main() {
         float turn = sign(to.x * on.y - to.y * on.x);
         here.xy += turn * GROW * (outwards(to) + outwards(on)) / pixels * here.w;
     }
+#ifdef COVERED
+    // As if it were nearer: before a chunk that it is about to take over from, or has just made way for.
+    here.z += under ? 0.0 : NEARER * ProjMat[3][2];
+#endif
     gl_Position = here;
 
     // A cell's way in the level, east and south.

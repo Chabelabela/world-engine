@@ -84,6 +84,9 @@ public class HorizonClientGameTest implements FabricClientGameTest {
             throw new AssertionError("the GPU is measured though nobody looks");
         }
         context.runOnClient(minecraft -> {
+            if (minecraft.gui.hud.isHidden()) {
+                minecraft.gui.hud.toggle(); // by a test before this one
+            }
             minecraft.debugEntries.setStatus(WorldEngineDebugEntry.ID, DebugScreenEntryStatus.IN_OVERLAY);
             minecraft.debugEntries.setOverlayVisible(true);
         });

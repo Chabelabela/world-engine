@@ -83,7 +83,7 @@ public final class FarRenderer {
             .withCull(false)
             .build());
 
-    private static final int PLANET_BYTES = 4 * 4 * (7 + ChunkCover.ACROSS);
+    private static final int PLANET_BYTES = 4 * 4 * (7 + ChunkCover.MAP.length / 4);
     private static final int TILE_NUMBERS = Ground.NUMBERS * Ground.POINTS;
     private static final int TILE_BYTES = 4 * TILE_NUMBERS;
     /** Blocks beyond the last chunk until the ground begins to look round. */
@@ -346,9 +346,8 @@ public final class FarRenderer {
         builder.putVec4(light.darknessEffectScale, light.bossOverlayWorldDarkening, sight.own() ? 1 : clear, 0);
         builder.putVec4((float) (camera.x - 16.0 * ChunkCover.fromX), (float) (camera.z - 16.0 * ChunkCover.fromZ), 0,
                 0);
-        for (int i = 0; i < ChunkCover.BITS.length; i += 4) {
-            builder.putIVec4(ChunkCover.BITS[i], ChunkCover.BITS[i + 1], ChunkCover.BITS[i + 2],
-                    ChunkCover.BITS[i + 3]);
+        for (int i = 0; i < ChunkCover.MAP.length; i += 4) {
+            builder.putIVec4(ChunkCover.MAP[i], ChunkCover.MAP[i + 1], ChunkCover.MAP[i + 2], ChunkCover.MAP[i + 3]);
         }
     }
 

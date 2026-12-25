@@ -31,9 +31,16 @@ import org.joml.Vector4d;
  * the last frame. What differs then, on average over a square of {@link #SQUARE} pixels, came or went, or stands out of
  * the ground so much that it moves differently. That goes on from frame to frame, while something that pops up does so
  * in one of them. So a pop is how much more a square changes in a frame than in those before and after it.
+ *
+ * <p>Two things are measured: how the square's colour changes, on average over it, and how much its pixels do. The second
+ * is never nothing, as they don't fall on the same places twice, but it shows what the first can't: that a wood or a
+ * slope looks different at once though it is as green as it was. What happens to all of the picture at once, as when it
+ * gets darker or whoever sees it is moved, may be too little to be seen in any one square: that is {@link #jump}.
  */
 final class Recording {
     private static final int SQUARE = 16;
+    /** Numbers for each square: how its three colours change, and how much its pixels do. */
+    private static final int NUMBERS = 4;
 
     /** Where a frame was taken from: on to the screen, and where the planet is. */
     private record Pose(Matrix4d toScreen, Quaterniond toLevel, Vector3d eye) {
@@ -154,11 +161,11 @@ final class Recording {
         }
     }
 
-    /** How much each square's three colours differ from what was there in the last frame. */
+    /** How each square differs from what was there in the last frame. */
     private float[] changes(int[] now, Pose pose) {
         int across = width / SQUARE;
         int down = height / SQUARE;
-        float[] changes = new float[across * down * 3];
+        float[] changes = new float[across * down * NUMBERS];
         Matrix4d back = pose.toScreen.invert(new Matrix4d());
         Quaterniond toPlanet = pose.toLevel.conjugate(new Quaterniond());
         double radius = planet.radius() + ground;
@@ -187,30 +194,38 @@ final class Recording {
                 double right = wasX - left;
                 double below = wasY - above;
                 int i = above * width + left;
-                int at = (y / SQUARE * across + x / SQUARE) * 3;
+                int at = (y / SQUARE * across + x / SQUARE) * NUMBERS;
                 int color = now[y * width + x];
+                double all = 0;
                 for (int shift = 0; shift <= 16; shift += 8) {
                     double was = ((last[i] >> shift & 0xFF) * (1 - right) + (last[i + 1] >> shift & 0xFF) * right)
                             * (1 - below)
                             + ((last[i + width] >> shift & 0xFF) * (1 - right) + (last[i + width + 1] >> shift & 0xFF)
                             * right) * below;
-                    changes[at + shift / 8] += (float) ((color >> shift & 0xFF) - was) / (SQUARE * SQUARE);
+                    double change = ((color >> shift & 0xFF) - was) / (SQUARE * SQUARE);
+                    changes[at + shift / 8] += (float) change;
+                    all += change;
                 }
+                changes[at + 3] += (float) Math.abs(all / 3);
             }
         }
         return changes;
     }
 
-    /** What pops up, the most first. The first frames and the last have none to compare with. */
-    List<Pop> pops() {
+    /**
+     * What pops up, the most first: in colour, or in {@code detail}. The first frames and the last have none to compare
+     * with.
+     */
+    List<Pop> pops(boolean detail) {
         List<Pop> pops = new ArrayList<>();
         int across = width / SQUARE;
         for (int i = 2; i < frames.size() - 1; i++) {
             float[] before = frames.get(i - 1).changes;
             float[] now = frames.get(i).changes;
             float[] after = frames.get(i + 1).changes;
-            for (int square = 0; square < now.length / 3; square++) {
-                double size = size(now, square) - Math.max(size(before, square), size(after, square));
+            for (int square = 0; square < now.length / NUMBERS; square++) {
+                double size = size(now, square, detail)
+                        - Math.max(size(before, square, detail), size(after, square, detail));
                 if (size > 1) {
                     pops.add(new Pop(frames.get(i), size, square % across * SQUARE, square / across * SQUARE));
                 }
@@ -220,8 +235,24 @@ final class Recording {
         return pops;
     }
 
-    private static double size(float[] changes, int square) {
-        return Math.max(Math.abs(changes[3 * square]),
-                Math.max(Math.abs(changes[3 * square + 1]), Math.abs(changes[3 * square + 2])));
+    /** How much more all of the picture changes in a frame than in those before and after it, for the frame's number. */
+    double jump(int number) {
+        return number < 2 || number > frames.size() - 2 ? 0
+                : all(number) - Math.max(all(number - 1), all(number + 1));
+    }
+
+    private double all(int number) {
+        float[] changes = frames.get(number).changes;
+        double sum = 0;
+        for (int square = 0; square < changes.length / NUMBERS; square++) {
+            sum += size(changes, square, false);
+        }
+        return sum / (changes.length / NUMBERS);
+    }
+
+    private static double size(float[] changes, int square, boolean detail) {
+        int at = NUMBERS * square;
+        return detail ? changes[at + 3] : Math.max(Math.abs(changes[at]),
+                Math.max(Math.abs(changes[at + 1]), Math.abs(changes[at + 2])));
     }
 }

@@ -38,9 +38,13 @@ float lightInSpace(vec3 place) {
 void main() {
 #ifdef COVERED
     ivec2 chunk = ivec2(floor((ground + Cover.xy) / 16.0));
-    if (all(greaterThanEqual(chunk, ivec2(0))) && all(lessThan(chunk, ivec2(128)))
-            && ((Chunks[chunk.y][chunk.x >> 5] >> uint(chunk.x & 31)) & 1u) != 0u) {
-        discard;
+    if (all(greaterThanEqual(chunk, ivec2(0))) && all(lessThan(chunk, ivec2(128)))) {
+        uint share = (Chunks[chunk.y * 4 + (chunk.x >> 5)][(chunk.x >> 3) & 3] >> uint(4 * (chunk.x & 7))) & 15u;
+        // Where both are drawn, pixels are scattered evenly between them.
+        float scatter = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+        if (scatter * 15.0 < float(share)) {
+            discard;
+        }
     }
 #endif
     vec3 place = normalize(up);

@@ -10,7 +10,7 @@ layout(std140) uniform FarPlanet {
     vec4 Night;      // the colour it has by night
     vec4 Dim;        // Darkness; a boss's; how bright it is altogether
     vec4 Cover;      // where the camera is on the map of chunks, in blocks
-    uvec4 Chunks[128]; // the map: a bit for each chunk, set where Minecraft draws it
+    uvec4 Chunks[512]; // the map: four bits for each chunk, 0 where Minecraft doesn't draw it, 15 where only it does
 };
 
 #endif

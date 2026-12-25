@@ -18,7 +18,11 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Where Minecraft's own chunks are drawn (M4): there the far terrain isn't, and nowhere else are they. A chunk is drawn
  * once it is built, and while it is within the render distance: that counts upwards too, so with height chunks give way
- * from the outside in. They are gone before the planet begins to look round. Render thread only.
+ * from the outside in. They are gone before the planet begins to look round.
+ *
+ * <p>They don't give way all at once (M4f). On the last part of the way out more and more pixels show the far terrain
+ * over the chunk, until the chunk needn't be drawn any more, and over one that has just been built fewer and fewer do.
+ * Render thread only.
  */
 public final class ChunkCover {
     /** Chunks across the map of them. */
@@ -30,6 +34,11 @@ public final class ChunkCover {
     private static final int TURNS = 16;
     /** Seconds after which a chunk is drawn though not all of it is built: Minecraft doesn't build what is hidden. */
     private static final double PATIENCE = 1;
+    /** On what part of the way out to the render distance a chunk gives way, and seconds in which one takes over. */
+    private static final double GIVES_WAY = 0.2;
+    private static final double TAKES_OVER = 0.5;
+    /** Of a chunk that has taken over altogether. */
+    static final int WHOLLY = 15;
 
     /** A chunk with some ground. */
     private static final class Chunk {
@@ -38,11 +47,16 @@ public final class ChunkCover {
         /** When some of it was first there to be drawn; not a number until then. */
         double since = Double.NaN;
         boolean built;
+        /** Since when it is drawn; not a number while it isn't. */
+        double drawn = Double.NaN;
     }
 
     private static final Long2ObjectOpenHashMap<Chunk> CHUNKS = new Long2ObjectOpenHashMap<>();
-    /** A bit for every chunk that is drawn, row by row, 128 in a row. */
-    static final int[] BITS = new int[ACROSS * ACROSS / 32];
+    /**
+     * Four bits for every chunk, row by row, 128 in a row: 0 if it isn't drawn, and otherwise how much it has taken over
+     * from the far terrain, up to {@link #WHOLLY}.
+     */
+    static final int[] MAP = new int[ACROSS * ACROSS / 8];
     static int fromX;
     static int fromZ;
     private static ClientLevel last;
@@ -56,7 +70,7 @@ public final class ChunkCover {
     static void off() {
         on = false;
         CHUNKS.clear();
-        Arrays.fill(BITS, 0);
+        Arrays.fill(MAP, 0);
     }
 
     /** Finds out which chunks are drawn around {@code camera}. */
@@ -70,7 +84,7 @@ public final class ChunkCover {
         int middleZ = (int) Math.floor(camera.z) >> 4;
         fromX = middleX - ACROSS / 2;
         fromZ = middleZ - ACROSS / 2;
-        Arrays.fill(BITS, 0);
+        Arrays.fill(MAP, 0);
         int renderDistance = Minecraft.getInstance().options.getEffectiveRenderDistance();
         int distance = Math.min(renderDistance + 1, ACROSS / 2 - 1);
         LevelRenderer renderer = Minecraft.getInstance().levelRenderer;
@@ -87,10 +101,16 @@ public final class ChunkCover {
                     }
                     CHUNKS.put(key, chunk);
                 }
-                if (chunk.built && within(renderDistance, camera, x, z, chunk.lowest, chunk.highest)) {
-                    int bit = (z - fromZ) * ACROSS + x - fromX;
-                    BITS[bit >> 5] |= 1 << (bit & 31);
+                double out = chunk.built ? out(renderDistance, camera, x, z, chunk.lowest, chunk.highest) : 1;
+                if (out >= 1) {
+                    chunk.drawn = Double.NaN;
+                    continue;
                 }
+                if (Double.isNaN(chunk.drawn)) {
+                    chunk.drawn = now;
+                }
+                int at = (z - fromZ) * ACROSS + x - fromX;
+                MAP[at >> 3] |= share(out, now - chunk.drawn) << 4 * (at & 7);
             }
         }
         if (turn == 0) {
@@ -99,17 +119,23 @@ public final class ChunkCover {
         }
     }
 
+    /** How much of a chunk is to be seen that is so far {@link #out}, and has been drawn for so many seconds. */
+    static int share(double out, double seconds) {
+        double share = Math.min((1 - out) / GIVES_WAY, seconds / TAKES_OVER);
+        return Math.clamp((int) Math.ceil(share * WHOLLY), 1, WHOLLY);
+    }
+
     /**
-     * Whether a chunk whose surface is between {@code lowest} and {@code highest} is within the render distance (in
-     * chunks). Minecraft itself leaves out what is more than that above or below.
+     * How far a chunk whose surface is between {@code lowest} and {@code highest} is on the way out: from 1 on it isn't
+     * within the render distance (in chunks). Minecraft itself leaves out what is more than that above or below.
      */
-    static boolean within(int renderDistance, Vec3 camera, int chunkX, int chunkZ, int lowest, int highest) {
+    static double out(int renderDistance, Vec3 camera, int chunkX, int chunkZ, int lowest, int highest) {
         double away = Math.hypot(chunkX * 16 + 8 - camera.x, chunkZ * 16 + 8 - camera.z);
         double wide = renderDistance * 16 + 32;
         double up = Math.max(Math.abs(camera.y - lowest), Math.abs(camera.y - highest));
         double high = Math.max(renderDistance - 1, 1) * 16;
         double left = Math.clamp((GONE - (camera.y - LevelShape.SEA_LEVEL)) / (GONE - FULL), 0, 1);
-        return away * away / (wide * wide) + up * up / (high * high) < 1 && away < left * wide;
+        return left == 0 ? Double.POSITIVE_INFINITY : Math.max(Math.hypot(away / wide, up / high), away / (left * wide));
     }
 
     /** Whether Minecraft is to draw what it has built of a chunk. */
@@ -119,8 +145,11 @@ public final class ChunkCover {
         }
         int x = chunkX - fromX;
         int z = chunkZ - fromZ;
-        return x >= 0 && z >= 0 && x < ACROSS && z < ACROSS
-                && (BITS[(z * ACROSS + x) >> 5] >>> (x & 31) & 1) != 0;
+        return x >= 0 && z >= 0 && x < ACROSS && z < ACROSS && share(x, z) != 0;
+    }
+
+    private static int share(int x, int z) {
+        return MAP[(z * ACROSS + x) >> 3] >>> 4 * (x & 7) & 15;
     }
 
     /** {@link #draws} for eight by eight chunks from the given one on, a bit for each, row by row. */
@@ -172,7 +201,7 @@ public final class ChunkCover {
 
     /**
      * How much of the rectangle of blocks from ({@code x0}, {@code z0}) to ({@code x1}, {@code z1}), exclusive, is
-     * covered: 0 for nothing, 2 for all, 1 for some.
+     * covered: 0 for nothing, 2 for all, wholly, 1 for some.
      */
     static int covers(double x0, double z0, double x1, double z1) {
         int left = (int) Math.floor(x0 / 16) - fromX;
@@ -183,15 +212,14 @@ public final class ChunkCover {
         boolean some = false;
         for (int z = Math.max(top, 0); z < Math.min(bottom, ACROSS); z++) {
             for (int x = Math.max(left, 0); x < Math.min(right, ACROSS); x++) {
-                int bit = z * ACROSS + x;
-                boolean covered = (BITS[bit >> 5] >>> (bit & 31) & 1) != 0;
-                all &= covered;
-                some |= covered;
+                int share = share(x, z);
+                all &= share == WHOLLY;
+                some |= share != 0;
                 if (some && !all) {
                     return 1;
                 }
             }
         }
-        return some ? 2 : 0;
+        return some && all ? 2 : some ? 1 : 0;
     }
 }
