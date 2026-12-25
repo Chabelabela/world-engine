@@ -329,7 +329,7 @@ The sizes below are **rough planning ranges for one experienced developer workin
 - Clouds: a 2.5D layer driven by a weather field. Volumetric clouds come in M10.
 - Compatibility: required with Sodium, best effort with Iris shaderpacks (with documentation of what World Engine overrides).
 
-**Exit:** a recorded ascent from the ground to 10 km with no visible pop or seam. Each body is visible from the other. Rendering stays within budget: ≤ 3 ms GPU at 1080p on the reference mid-range GPU (define it in M0).
+**Exit:** a recorded ascent from the ground to 10 km with no visible pop or seam. Each body is visible from the other. Rendering stays within budget: ≤ 3 ms GPU at 1080p on the reference mid-range GPU (a GeForce RTX 3060). [Overview plan](superpowers/plans/2026-12-25-m4-overview.md).
 
 ### M5 — Spacecraft engineering and the Ultimate Test
 **Goal:** Pass the North Star test.
@@ -407,7 +407,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 |---|---|
 | Server: World Engine work per 50 ms tick | ≤ 10 ms with 20 active ships |
 | Physics step | ≤ 8 ms on the worker thread |
-| Client: planet and space rendering | ≤ 3 ms GPU at 1080p on the reference GPU |
+| Client: planet and space rendering | ≤ 3 ms GPU at 1080p on the reference GPU (GeForce RTX 3060) |
 | Network | ≤ 2 KB/s per nearby active ship per player |
 
 **Multiplayer from day one.** Singleplayer runs on an integrated server, so the same server-authoritative code serves both. Bodies on rails are deterministic. Ships stream at 20 Hz near the player and less often far away. Client-side prediction for the pilot is a stretch goal in M5.
@@ -482,4 +482,5 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 15. ~~Plan and execute M2f: floating, boats and submarines.~~ Done (2026-12-24): [design record](superpowers/plans/2026-12-23-m2f-floating.md). All of M2's exit test passes, on a dedicated server too. How it feels on a real graphics card is still to be checked. **M2's code is complete.**
 16. ~~Plan M3 (planetary system), and decide whether ships stay capped at 400 m/s.~~ Done on 2026-12-24: the [M3 overview](superpowers/plans/2026-12-24-m3-overview.md). They may go 2,000 m/s, and nothing in orbit is capped.
 17. ~~Carry out M3, phase by phase (M3a to M3e).~~ Done (2026-12-24): its exit test passes, and two players flew into orbit and back on a dedicated server ([record](superpowers/plans/2026-12-24-m3e-exit-test.md)). How it looks and feels on a real graphics card is still to be checked. **M3's code is complete.**
-18. Plan M4 (planetary rendering).
+18. ~~Plan M4 (planetary rendering).~~ Done on 2026-12-25: the [M4 overview](superpowers/plans/2026-12-25-m4-overview.md).
+19. Carry out M4, phase by phase (M4a to M4f).
