@@ -25,7 +25,7 @@ class FarTileMakerTest {
                     3 + i * 37 % 250, 3 + i * 101 % 250);
             for (byte cover : tile.cover()) {
                 columns[cover & 31]++;
-                leaves[cover & 31] += cover / FarColumns.LEAVES;
+                leaves[cover & 31] += (cover & FarColumns.LEAVES) / FarColumns.LEAVES;
             }
         }
         int found = 0;

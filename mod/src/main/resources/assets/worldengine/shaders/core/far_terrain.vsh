@@ -56,6 +56,8 @@ vec4 corner(int which, out vec4 datum, out vec4 higher) {
     bool second = which >= 2;
     if (facing == 0u) {
         at = vec2(second, which == 1 || which == 2);
+    } else if (facing == 5u) {
+        at = vec2(which == 1 || which == 2, second);
     } else {
         high = which == 1 || which == 2;
         at = facing <= 2u ? vec2(facing == 1u, second == (facing == 1u)) : vec2(second != (facing == 3u), facing == 3u);
@@ -83,10 +85,10 @@ void main() {
     along = vec2(((quad.x >> 12) & 15u) + 1u, ((quad.x >> 16) & 15u) + 1u);
     facing = (quad.x >> 20) & 7u;
     // Under the ground, where only chunks that end let one look.
-    bool under = ((quad.x >> 24) & 1u) != 0u;
+    bool under = ((quad.x >> 24) & 3u) == 2u;
     inwards = facing == 1u ? vec2(-1.0, 0.0) : facing == 2u ? vec2(1.0, 0.0) : facing == 3u ? vec2(0.0, -1.0)
             : facing == 4u ? vec2(0.0, 1.0) : vec2(0.0);
-    if (facing != 0u) {
+    if (inwards != vec2(0.0)) {
         // A side is one cell deep.
         along = max(along * abs(inwards.yx), abs(inwards));
     }
@@ -116,7 +118,7 @@ void main() {
     up = higher.xyz;
     ground = datum.xz + NUDGE * inside;
     // Minecraft shades sides by the level's axes. Where it isn't flat they mean nothing: there all are alike.
-    float shade = facing == 0u ? 1.0
+    float shade = facing == 0u ? 1.0 : facing == 5u ? 0.5
             : mix(dot(vec2(0.6, 0.8), inside * inside) / max(dot(inside, inside), 1.0e-6), 0.7, higher.w);
     color = mix(rgb(quad.z), rgb(quad.w), datum.w) * shade * (under ? 0.5 : 1.0);
 }

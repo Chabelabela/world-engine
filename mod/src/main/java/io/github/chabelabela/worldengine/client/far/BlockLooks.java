@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.client.far;
 import com.mojang.blaze3d.platform.NativeImage;
 import io.github.chabelabela.worldengine.far.FarTile.Look;
 import io.github.chabelabela.worldengine.mixin.client.SpriteContentsAccessor;
+import io.github.chabelabela.worldengine.nativebridge.NativeFar.Surface;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -36,14 +37,28 @@ import net.minecraft.world.level.material.FluidState;
  * as Minecraft shows them from far away. Render thread only.
  */
 final class BlockLooks {
-    /** The colours (0xRRGGBB) of a column's top and of its sides. */
-    record Colors(int top, int side) {
+    /**
+     * How bright it is in a wood by day, where little light gets through the leaves and corners are dark: on the ground,
+     * on trunks and on leaves that others shade. Measured in pictures of the same wood drawn by Minecraft.
+     */
+    private static final float UNDER_TREES = 0.73F;
+    private static final float TRUNKS = 0.6F;
+    private static final float AMONG_LEAVES = 0.93F;
+
+    /** The colours (0xRRGGBB) of a column's top and of its sides, and of what is under a tree. */
+    record Colors(int top, int side, int ground, int groundSide) {
         /**
-         * The side of a column as tiles of {@code level} have it. Theirs stand for slopes of many blocks, on which one
+         * The colour of a side as tiles of {@code level} have it. Theirs stand for slopes of many blocks, on which one
          * sees more of the tops, the farther away they are.
          */
-        int side(int level) {
+        private static int side(int side, int top, int level) {
             return level == 0 ? side : level == 1 ? ARGB.average(side, top) & 0xFF_FFFF : top;
+        }
+
+        /** Paints a column of a tile of {@code level}. It has ground of its own if it is a {@code tree}. */
+        void paint(Surface surface, int column, int level, boolean tree) {
+            int sides = side(side, top, level);
+            surface.paint(column, top, sides, tree ? ground : top, tree ? side(groundSide, ground, level) : sides);
         }
     }
 
@@ -114,17 +129,22 @@ final class BlockLooks {
     private Colors colors(Look look) {
         Mean top = face(look.top(), look.biome(), Direction.UP);
         Mean side = face(look.top(), look.biome(), Direction.NORTH);
-        if (look.depth() > 0 && look.top().is(BlockTags.LEAVES)) {
-            Mean ground = face(look.bed(), look.biome(), Direction.UP);
-            top = top.covering(look.depth() / 100F).over(ground);
-            side = side.covering(look.depth() / 100F).over(ground);
-        } else if (look.depth() > 0) {
+        if (look.depth() == 0) {
+            return new Colors(top.rgb(), side.rgb(), top.rgb(), side.rgb());
+        }
+        Mean ground = face(look.bed(), look.biome(), Direction.UP);
+        if (look.top().getBlock() instanceof LiquidBlock) {
             // As far down there is less light: a level for each block of water, and Minecraft's curve for them.
             float level = Math.max(0, 15 - look.depth()) / 15F;
-            top = top.over(face(look.bed(), look.biome(), Direction.UP).times(level / (4 - 3 * level)));
-            side = top;
+            top = top.over(ground.times(level / (4 - 3 * level)));
+            return new Colors(top.rgb(), top.rgb(), top.rgb(), top.rgb());
         }
-        return new Colors(top.rgb(), side.rgb());
+        ground = ground.times(UNDER_TREES);
+        float light = look.top().is(BlockTags.LEAVES) ? AMONG_LEAVES : 1;
+        top = top.times(light).covering(look.depth() / 100F).over(ground);
+        side = side.times(light).covering(look.depth() / 100F).over(ground);
+        Mean trunk = face(look.bed(), look.biome(), Direction.NORTH).times(TRUNKS);
+        return new Colors(top.rgb(), side.rgb(), ground.rgb(), trunk.rgb());
     }
 
     private Mean face(BlockState state, Holder<Biome> biome, Direction direction) {

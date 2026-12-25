@@ -58,7 +58,8 @@ public class FarGameTests {
                     helper.assertTrue(back.key() == key.pack() && back.tile().looks().equals(tile.looks())
                             && Arrays.equals(back.tile().cells(), tile.cells())
                             && Arrays.equals(back.tile().heights(), tile.heights())
-                            && Arrays.equals(back.tile().hollow(), tile.hollow()), "the same after the wire: " + key);
+                            && Arrays.equals(back.tile().hollow(), tile.hollow())
+                            && Arrays.equals(back.tile().crown(), tile.crown()), "the same after the wire: " + key);
                 }
             }
         }

@@ -29,9 +29,11 @@ class NativeFarTest {
         for (int i = 0; i < tile.heights().length; i++) {
             boolean leaves = (tile.cover()[i] & FarColumns.LEAVES) != 0;
             int above = tile.heights()[i] - real.heights()[i];
-            assertEquals(above, tile.hollow()[i]);
-            assertTrue(leaves ? above >= 2 && above <= 12 : above == 0);
-            assertEquals(real.biomes()[i], tile.cover()[i] & ~FarColumns.LEAVES);
+            boolean trunk = (tile.cover()[i] & FarColumns.TRUNK) != 0;
+            assertTrue(trunk ? tile.hollow()[i] < above : tile.hollow()[i] == above);
+            assertTrue(leaves ? tile.crown()[i] > 0 && tile.crown()[i] <= tile.hollow()[i] : tile.crown()[i] == 0);
+            assertTrue(leaves ? above >= 2 && above <= 12 : above == 0 && !trunk);
+            assertEquals(real.biomes()[i], tile.cover()[i] & ~(FarColumns.LEAVES | FarColumns.TRUNK));
         }
     }
 
@@ -54,7 +56,7 @@ class NativeFarTest {
                     continue;
                 }
                 int index = (tree.z() + 1) * FarColumns.ACROSS + i + 1;
-                assertEquals(tree.biome().id() | FarColumns.LEAVES, columns.cover()[index]);
+                assertEquals(tree.biome().id() | FarColumns.LEAVES | FarColumns.TRUNK, columns.cover()[index]);
                 assertTrue(columns.heights()[index] >= tree.ground() + tree.tall());
                 found++;
             }
@@ -68,16 +70,26 @@ class NativeFarTest {
     void quadsHaveTheColoursTheyWereGiven() {
         NativeFar.Surface own = new NativeFar.Surface(FarColumns.ACROSS);
         NativeFar.Surface parent = new NativeFar.Surface(NativeFar.PARENT_ACROSS);
-        byte[] hollow = new byte[own.heights().length];
-        java.util.Arrays.fill(own.tops(), 0x123456);
-        java.util.Arrays.fill(parent.tops(), 0xABCDEF);
-        ByteBuffer flat = ByteBuffer.wrap(core.far().quads(2, own, hollow, parent)).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < FarColumns.ACROSS * FarColumns.ACROSS; i++) {
+            own.paint(i, 0x111111, 0x222222, 0x123456, 0x444444);
+        }
+        for (int i = 0; i < NativeFar.PARENT_ACROSS * NativeFar.PARENT_ACROSS; i++) {
+            parent.paint(i, 0x555555, 0x666666, 0xABCDEF, 0x777777);
+        }
+        ByteBuffer flat = ByteBuffer.wrap(core.far().quads(2, own, parent)).order(ByteOrder.nativeOrder());
         assertEquals(16 * NativeFar.QUAD_BYTES, flat.capacity(), "level ground is a quad for each 16 x 16 cells");
         assertEquals(0x123456, flat.getInt(8) & 0xFFFFFF);
         assertEquals(0xABCDEF, flat.getInt(12) & 0xFFFFFF);
-        own.heights()[33 * FarColumns.ACROSS + 33] = 5;
-        assertTrue(core.far().quads(2, own, hollow, parent).length > flat.capacity());
-        assertThrows(NativeCoreException.class, () -> core.far().quads(2, parent, hollow, parent));
+        // Leaves in the air: a top, a side from below and four around them more. The ground stays as it is.
+        own.set(33 * FarColumns.ACROSS + 33, 5, 3, 0);
+        ByteBuffer tree = ByteBuffer.wrap(core.far().quads(2, own, parent)).order(ByteOrder.nativeOrder());
+        assertEquals(22 * NativeFar.QUAD_BYTES, tree.capacity());
+        int tops = 0;
+        for (int i = 0; i < tree.capacity(); i += NativeFar.QUAD_BYTES) {
+            tops += (tree.getInt(i + 8) & 0xFFFFFF) == 0x111111 ? 1 : 0;
+        }
+        assertEquals(1, tops);
+        assertThrows(NativeCoreException.class, () -> core.far().quads(2, parent, parent));
     }
 
     @Test

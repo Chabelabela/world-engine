@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.mixin;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import io.github.chabelabela.worldengine.level.FarTiles;
 import io.github.chabelabela.worldengine.level.Outside;
 import io.github.chabelabela.worldengine.level.SeamMirror;
 import io.github.chabelabela.worldengine.ship.ShipHost;
@@ -25,8 +26,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Every block change vanilla sends to clients passes through {@code ServerLevel.sendBlockUpdated}; edits in an
  * overlap band or the face strip it copies are mirrored to the other side from here (M1e-2), and ship hosts hear which
- * terrain changed (M2b). What happens in ships' plots happens where the ships are (M2d, {@link Plots}). No snow
- * falls above the clouds (M4).
+ * terrain changed (M2b). What happens in ships' plots happens where the ships are (M2d, {@link Plots}). Whoever is far
+ * away sees what is built, and no snow falls above the clouds (M4).
  */
 @Mixin(ServerLevel.class)
 abstract class ServerLevelMixin {
@@ -39,8 +40,9 @@ abstract class ServerLevelMixin {
 
     /** Vanilla calls this for every block it sets, whoever is told of it. */
     @Inject(method = "updatePOIOnBlockStateChange", at = @At("HEAD"))
-    private void worldengine$shipChanges(BlockPos pos, BlockState old, BlockState now, CallbackInfo ci) {
+    private void worldengine$changes(BlockPos pos, BlockState old, BlockState now, CallbackInfo ci) {
         ShipHost.onBlockChanged((ServerLevel) (Object) this, pos, old, now);
+        FarTiles.onBlockChanged((ServerLevel) (Object) this, pos);
     }
 
     @ModifyExpressionValue(method = "tickPrecipitation", at = @At(value = "INVOKE",

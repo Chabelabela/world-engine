@@ -29,10 +29,13 @@ public class FarClientGameTest implements FabricClientGameTest {
     /** Where to look for sky in the ground in all directions. */
     private static final Set<String> AROUND = Set.of("edge", "next-face", "seam");
     private static final int NOTCH = 3;
+    /** So many pixels under the sky it can be seen between the trunks of a wood on a ridge, under the leaves. */
+    private static final int TRUNKS = 16;
     private static final int MARK = 0xFF00FF;
     private static final int TIMEOUT = 2_400;
     /** Quads in a picture: twice as many triangles. */
     private static final int MOST_QUADS = 1_000_000;
+    private static final int MOST_DRAWS = 400;
 
     /** The middle of the moon's face E1. */
     private static final int MOON_X = 106_144;
@@ -97,7 +100,7 @@ public class FarClientGameTest implements FabricClientGameTest {
                         + view.yaw + " " + view.pitch);
                 settle(context, view.name);
                 Path seen = context.takeScreenshot("worldengine-far-" + view.name);
-                int holes = holes(marked(context, view.name), view.pitch < 90);
+                int holes = holes(marked(context, view.name), view.pitch < 90, view.x < MOON_X / 2);
                 WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
                 if (holes > 0) {
                     throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
@@ -146,8 +149,8 @@ public class FarClientGameTest implements FabricClientGameTest {
         WorldEngineMod.LOGGER.info("Far terrain {}: settled after {} ms; tiles known, missing, unmade, drawn: {}; "
                 + "in the picture {} tiles, {} quads in {} draws; {} chunks", where,
                 (System.nanoTime() - start) / 1_000_000, Arrays.toString(counts), drawn[0], drawn[1], drawn[2], chunks);
-        if (drawn[1] > MOST_QUADS || drawn[1] < 1_000) {
-            throw new AssertionError(where + ": " + drawn[1] + " quads");
+        if (drawn[1] > MOST_QUADS || drawn[1] < 1_000 || drawn[2] > MOST_DRAWS) {
+            throw new AssertionError(where + ": " + drawn[1] + " quads in " + drawn[2] + " draws");
         }
     }
 
@@ -163,7 +166,7 @@ public class FarClientGameTest implements FabricClientGameTest {
                 minecraft.player.xRotO = pitch;
             });
             context.waitTicks(2);
-            int holes = holes(marked(context, where + "-" + (int) yaw), true);
+            int holes = holes(marked(context, where + "-" + (int) yaw), true, !where.startsWith("moon"));
             if (holes > 0) {
                 throw new AssertionError(where + ", " + yaw + " round, " + pitch + " down: the sky shows through the "
                         + "ground, " + holes + " pixels");
@@ -174,9 +177,10 @@ public class FarClientGameTest implements FabricClientGameTest {
 
     /**
      * Pixels of sky that aren't part of the one above, if that is in the picture. What is within {@link #NOTCH} of it is:
-     * a gap in a ridge may be narrower than a pixel, and be seen in some rows only.
+     * a gap in a ridge may be narrower than a pixel, and be seen in some rows only. Where there are {@code trees}, so is
+     * what is close under it.
      */
-    private static int holes(Path picture, boolean above) {
+    private static int holes(Path picture, boolean above, boolean trees) {
         BufferedImage image = read(picture);
         int width = image.getWidth();
         int height = image.getHeight();
@@ -203,7 +207,14 @@ public class FarClientGameTest implements FabricClientGameTest {
         }
         int count = 0;
         for (int at = 0; at < seen.length; at++) {
-            count += !seen[at] && sky(image, at % width, at / width) ? 1 : 0;
+            if (seen[at] || !sky(image, at % width, at / width)) {
+                continue;
+            }
+            boolean ridge = false;
+            for (int up = 1; trees && up <= TRUNKS && at >= up * width; up++) {
+                ridge |= seen[at - up * width];
+            }
+            count += ridge ? 0 : 1;
         }
         return count;
     }

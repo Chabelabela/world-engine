@@ -128,12 +128,7 @@ final class EdgePlants {
     }
 
     private static Block log(Tree tree) {
-        return switch (tree.biome()) {
-            case TAIGA -> Blocks.SPRUCE_LOG;
-            case JUNGLE -> Blocks.JUNGLE_LOG;
-            case SAVANNA -> Blocks.ACACIA_LOG;
-            default -> birch(tree) ? Blocks.BIRCH_LOG : Blocks.OAK_LOG;
-        };
+        return birch(tree) ? Blocks.BIRCH_LOG : FarTileMaker.log(tree.biome());
     }
 
     private static Block foliage(Tree tree) {

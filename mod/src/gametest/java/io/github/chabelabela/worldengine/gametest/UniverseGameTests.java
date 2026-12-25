@@ -365,8 +365,8 @@ public class UniverseGameTests {
     }
 
     /** The universe preset's generator, bound to the test world's seed as a real level would bind it. */
-    record Universe(UniverseChunkGenerator generator, RandomState randomState, ServerLevel level) {
-        long seed() {
+    public record Universe(UniverseChunkGenerator generator, RandomState randomState, ServerLevel level) {
+        public long seed() {
             return randomState.seed();
         }
 
@@ -380,7 +380,7 @@ public class UniverseGameTests {
         }
     }
 
-    static Universe universe(GameTestHelper helper) {
+    public static Universe universe(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         RegistryAccess registries = level.registryAccess();
         UniverseChunkGenerator generator = (UniverseChunkGenerator) registries.lookupOrThrow(Registries.WORLD_PRESET)

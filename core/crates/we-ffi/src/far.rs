@@ -3,13 +3,13 @@
 use crate::{WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use we_frames::{CubeSphere, Face};
 use we_planet::{
-    CLOUD_BYTES, PARENT_DATA, PlanetKind, Surface, TILE_DATA, Terrain, TileId, fill_tile,
-    tile_quads, trees_over,
+    CLOUD_BYTES, PARENT_DATA, Paint, PlanetKind, Shape, Surface, TILE_DATA, Terrain, TileId,
+    fill_tile, tile_quads, trees_over,
 };
 
-/// More quads than [`we_far_quads`] ever writes: every top and all four sides of every cell, the ground under it if it is
-/// a tree, two steps in that, and two curtains.
-pub const WE_FAR_MAX_QUADS: usize = we_planet::TILE * we_planet::TILE * 10;
+/// More quads than [`we_far_quads`] ever writes. For every cell: the ground, the top of its leaves and their other side;
+/// and on all four sides the ground, leaves above others and below them, and a curtain.
+pub const WE_FAR_MAX_QUADS: usize = we_planet::TILE * we_planet::TILE * 19;
 
 const COLUMNS: usize = TILE_DATA * TILE_DATA;
 const PARENT_COLUMNS: usize = PARENT_DATA * PARENT_DATA;
@@ -17,14 +17,14 @@ const PARENT_COLUMNS: usize = PARENT_DATA * PARENT_DATA;
 /// The columns of a tile of the far terrain (`we_planet::fill_tile`) of the planet with `cells` blocks per face edge
 /// generated from `seed` as `kind`: tile (`x`, `z`) of `level` on `face`.
 ///
-/// Writes 66 × 66 heights, covers and how hollow the columns are (`we_planet::TileData`), row by row: the tile's 64 × 64
-/// and one more on every side.
+/// Writes 66 × 66 heights, covers, how hollow the columns are and how much of that is leaves (`we_planet::TileData`), row
+/// by row: the tile's 64 × 64 and one more on every side.
 ///
 /// Returns `WE_OK`, `WE_ERR_NULL` for a null output, or `WE_ERR_INVALID` if there is no such planet or tile.
 ///
 /// # Safety
-/// `out_heights` must be valid for writing 4,356 `i16`s, `out_cover` and `out_hollow` for as many bytes. None needs to be
-/// aligned.
+/// `out_heights` must be valid for writing 4,356 `i16`s, `out_cover`, `out_hollow` and `out_crown` for as many bytes. None
+/// needs to be aligned.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn we_far_tile(
@@ -38,8 +38,9 @@ pub unsafe extern "C" fn we_far_tile(
     out_heights: *mut i16,
     out_cover: *mut u8,
     out_hollow: *mut u8,
+    out_crown: *mut u8,
 ) -> i32 {
-    if out_heights.is_null() || out_cover.is_null() || out_hollow.is_null() {
+    if out_heights.is_null() || out_cover.is_null() || out_hollow.is_null() || out_crown.is_null() {
         return WE_ERR_NULL;
     }
     let (Some(sphere), Some(kind), Some(face)) = (
@@ -63,6 +64,7 @@ pub unsafe extern "C" fn we_far_tile(
             );
             std::ptr::copy_nonoverlapping(tile.cover.as_ptr(), out_cover, COLUMNS);
             std::ptr::copy_nonoverlapping(tile.hollow.as_ptr(), out_hollow, COLUMNS);
+            std::ptr::copy_nonoverlapping(tile.crown.as_ptr(), out_crown, COLUMNS);
         }
         WE_OK
     })
@@ -159,8 +161,9 @@ pub unsafe extern "C" fn we_clouds(
 
 /// The quads a tile is drawn with (`we_planet::tile_quads`), 4 `u32`s each (`we_planet::Quad::pack`).
 ///
-/// `heights`, `tops` and `sides` are 66 × 66 columns of a tile of `level`, as [`we_far_tile`] writes them, with the colours
-/// (0xRRGGBB) seen of them, and `hollow` as it writes it; `parent_heights`, `parent_tops` and `parent_sides` are 34 × 34 of
+/// `shapes` are 66 × 66 columns of a tile of `level`, row by row, 3 numbers each (`we_planet::Shape`): how high the top of
+/// the column is, where its leaves begin and how high the ground is under them. `paints` are 4 colours (0xRRGGBB) of each
+/// (`we_planet::Paint`): of its top and its sides, and of the ground's. `parent_shapes` and `parent_paints` are 34 × 34 of
 /// the next coarser level: those over the same ground, and one more on every side.
 ///
 /// Returns how many quads it wrote, at most [`WE_FAR_MAX_QUADS`]; `WE_ERR_NULL` for a null pointer; or
@@ -170,48 +173,34 @@ pub unsafe extern "C" fn we_clouds(
 /// The inputs must be valid for reading that many values and `out` for writing `4 * capacity` `u32`s, all of them
 /// aligned as their types are.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn we_far_quads(
     level: u32,
-    heights: *const i16,
-    tops: *const u32,
-    sides: *const u32,
-    hollow: *const u8,
-    parent_heights: *const i16,
-    parent_tops: *const u32,
-    parent_sides: *const u32,
+    shapes: *const i16,
+    paints: *const u32,
+    parent_shapes: *const i16,
+    parent_paints: *const u32,
     out: *mut u32,
     capacity: u32,
 ) -> i32 {
-    if heights.is_null()
-        || tops.is_null()
-        || sides.is_null()
-        || hollow.is_null()
-        || parent_heights.is_null()
-        || parent_tops.is_null()
-        || parent_sides.is_null()
+    if shapes.is_null()
+        || paints.is_null()
+        || parent_shapes.is_null()
+        || parent_paints.is_null()
         || out.is_null()
     {
         return WE_ERR_NULL;
     }
+    // SAFETY: the caller guarantees that many values, aligned; shapes and paints are nothing but those (`repr(C)`).
+    let surface = |shapes: *const i16, paints: *const u32, columns| unsafe {
+        Surface {
+            shapes: std::slice::from_raw_parts(shapes.cast::<Shape>(), columns),
+            paints: std::slice::from_raw_parts(paints.cast::<Paint>(), columns),
+        }
+    };
     guard(|| {
-        // SAFETY: the caller guarantees that many values, aligned.
-        let (own, hollow, parent) = unsafe {
-            (
-                Surface {
-                    heights: std::slice::from_raw_parts(heights, COLUMNS),
-                    tops: std::slice::from_raw_parts(tops, COLUMNS),
-                    sides: std::slice::from_raw_parts(sides, COLUMNS),
-                },
-                std::slice::from_raw_parts(hollow, COLUMNS),
-                Surface {
-                    heights: std::slice::from_raw_parts(parent_heights, PARENT_COLUMNS),
-                    tops: std::slice::from_raw_parts(parent_tops, PARENT_COLUMNS),
-                    sides: std::slice::from_raw_parts(parent_sides, PARENT_COLUMNS),
-                },
-            )
-        };
-        let quads = tile_quads(level, own, hollow, parent);
+        let own = surface(shapes, paints, COLUMNS);
+        let parent = surface(parent_shapes, parent_paints, PARENT_COLUMNS);
+        let quads = tile_quads(level, own, parent);
         if quads.len() > capacity as usize {
             return WE_ERR_INVALID;
         }
@@ -276,10 +265,11 @@ mod tests {
             heights: vec![0; COLUMNS],
             cover: vec![0; COLUMNS],
             hollow: vec![0; COLUMNS],
+            crown: vec![0; COLUMNS],
         };
         let (h, c) = (data.heights.as_mut_ptr(), data.cover.as_mut_ptr());
-        let hollow = data.hollow.as_mut_ptr();
-        let status = unsafe { we_far_tile(42, 16_384, 0, 1, level, x, z, h, c, hollow) };
+        let (o, l) = (data.hollow.as_mut_ptr(), data.crown.as_mut_ptr());
+        let status = unsafe { we_far_tile(42, 16_384, 0, 1, level, x, z, h, c, o, l) };
         (status, data)
     }
 
@@ -307,10 +297,12 @@ mod tests {
                 null_mut(),
                 null_mut(),
                 null_mut(),
+                null_mut(),
             )
         };
         assert_eq!(status, WE_ERR_NULL);
         let (mut h, mut c, mut o) = (vec![0; COLUMNS], vec![0; COLUMNS], vec![0; COLUMNS]);
+        let mut l = vec![0; COLUMNS];
         for (cells, kind, face) in [(16_000, 0, 0), (16_384, 2, 0), (16_384, 0, 6), (7, 0, 0)] {
             let status = unsafe {
                 we_far_tile(
@@ -324,6 +316,7 @@ mod tests {
                     h.as_mut_ptr(),
                     c.as_mut_ptr(),
                     o.as_mut_ptr(),
+                    l.as_mut_ptr(),
                 )
             };
             assert_eq!(status, WE_ERR_INVALID, "{cells} {kind} {face}");
@@ -373,26 +366,25 @@ mod tests {
 
     #[test]
     fn quads_come_back_packed() {
-        let heights: Vec<i16> = (0..COLUMNS).map(|i| (i % TILE_DATA / 9) as i16).collect();
-        let colors = vec![0x123456; COLUMNS];
-        let parent = vec![3; PARENT_COLUMNS];
-        let hollow = vec![0; COLUMNS];
-        let call = |out: &mut Vec<u32>, heights: *const i16| unsafe {
+        // Top, leaves and ground of steps, one after the other.
+        let shapes: Vec<i16> = (0..COLUMNS)
+            .flat_map(|i| [(i % TILE_DATA / 9) as i16; 3])
+            .collect();
+        let paints = vec![0x123456; 4 * COLUMNS];
+        let parent = vec![3; 3 * PARENT_COLUMNS];
+        let call = |out: &mut Vec<u32>, shapes: *const i16| unsafe {
             we_far_quads(
                 2,
-                heights,
-                colors.as_ptr(),
-                colors.as_ptr(),
-                hollow.as_ptr(),
+                shapes,
+                paints.as_ptr(),
                 parent.as_ptr(),
-                colors.as_ptr(),
-                colors.as_ptr(),
+                paints.as_ptr(),
                 out.as_mut_ptr(),
                 out.len() as u32 / 4,
             )
         };
         let mut out = vec![u32::MAX; WE_FAR_MAX_QUADS * 4];
-        let count = call(&mut out, heights.as_ptr());
+        let count = call(&mut out, shapes.as_ptr());
         assert!(count > 16);
         let quads: Vec<Quad> = out[..count as usize * 4]
             .chunks_exact(4)
@@ -400,7 +392,7 @@ mod tests {
             .collect();
         assert!(quads.iter().all(|q| q.color == [0x123456; 2]));
         assert!(out[count as usize * 4..].iter().all(|w| *w == u32::MAX));
-        assert_eq!(call(&mut vec![0; 40], heights.as_ptr()), WE_ERR_INVALID);
+        assert_eq!(call(&mut vec![0; 40], shapes.as_ptr()), WE_ERR_INVALID);
         assert_eq!(call(&mut out, null()), WE_ERR_NULL);
     }
 

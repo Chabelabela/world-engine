@@ -150,7 +150,7 @@ public final class FarTerrain {
             all += planet.tree.count();
             drawn += planet.tree.drawn().size();
             for (Node node : planet.tree.needed()) {
-                asked += node.tile == null ? 1 : 0;
+                asked += node.tile == null || node.outdated || node.asked >= 0 ? 1 : 0;
                 unmade += node.mesh == null || node.stale ? 1 : 0;
             }
         }
@@ -266,7 +266,7 @@ public final class FarTerrain {
             BlockLooks.Colors[] parentColors = parent == null ? null : colors(parent);
             NativeFar far = WorldEngineMod.core().far();
             int level = node.key.level();
-            CompletableFuture.supplyAsync(() -> far.quads(level, surface(own, colors, level), own.hollow(),
+            CompletableFuture.supplyAsync(() -> far.quads(level, surface(own, colors, level),
                     parent == null
                     ? pick(own, colors, level, 0, 0, 2)
                     : pick(parent, parentColors, level + 1, (node.key.x() & 1) * FarColumns.TILE / 2,
@@ -286,13 +286,11 @@ public final class FarTerrain {
     }
 
     private static Surface surface(FarTile tile, BlockLooks.Colors[] colors, int level) {
-        Surface surface = new Surface(new short[0], new int[FarTile.COLUMNS], new int[FarTile.COLUMNS]);
+        Surface surface = new Surface(FarColumns.ACROSS);
         for (int i = 0; i < FarTile.COLUMNS; i++) {
-            BlockLooks.Colors color = colors[tile.cells()[i] & 0xFF];
-            surface.tops()[i] = color.top();
-            surface.sides()[i] = color.side(level);
+            put(surface, i, tile, i, colors, level);
         }
-        return new Surface(tile.heights(), surface.tops(), surface.sides());
+        return surface;
     }
 
     /**
@@ -305,14 +303,17 @@ public final class FarTerrain {
             for (int x = 0; x < NativeFar.PARENT_ACROSS; x++) {
                 int from = Math.min(z0 + z * step, FarColumns.ACROSS - 1) * FarColumns.ACROSS
                         + Math.min(x0 + x * step, FarColumns.ACROSS - 1);
-                int to = z * NativeFar.PARENT_ACROSS + x;
-                BlockLooks.Colors color = colors[tile.cells()[from] & 0xFF];
-                surface.heights()[to] = tile.heights()[from];
-                surface.tops()[to] = color.top();
-                surface.sides()[to] = color.side(level);
+                put(surface, z * NativeFar.PARENT_ACROSS + x, tile, from, colors, level);
             }
         }
         return surface;
+    }
+
+    private static void put(Surface surface, int to, FarTile tile, int from, BlockLooks.Colors[] colors, int level) {
+        int top = tile.heights()[from];
+        int hollow = tile.hollow()[from] & 0xFF;
+        surface.set(to, top, top - (hollow == 0 ? 0 : tile.crown()[from] & 0xFF), top - hollow);
+        colors[tile.cells()[from] & 0xFF].paint(surface, to, level, hollow > 0);
     }
 
     private static void upload() {

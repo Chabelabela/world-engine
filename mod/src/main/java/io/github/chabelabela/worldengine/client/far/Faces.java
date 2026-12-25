@@ -5,8 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * Which of a tile's quads can be seen from where. They come sorted by where they face (we_planet::quads::Facing::ORDER):
- * north, east, up, west, south, and last what is under the ground. Whoever is east of a wall that faces west needn't draw it.
+ * Which of a tile's quads can be seen from where. They come sorted by that (we_planet::quads): those that face north, east,
+ * up, west and south, then what is under the leaves of trees, and last what is under the ground. Whoever is east of a wall
+ * that faces west needn't draw it.
  */
 final class Faces {
     static final int NORTH = 1;
@@ -14,12 +15,13 @@ final class Faces {
     static final int UP = 4;
     static final int WEST = 8;
     static final int SOUTH = 16;
+    /** What is under the leaves of trees, and can't be seen from above those. */
+    static final int BELOW = 32;
     /** What is there to be seen, unless a chunk cuts the ground open; and all there is. */
-    static final int OUTSIDE = 31;
-    static final int ALL = 63;
+    static final int OUTSIDE = 63;
+    static final int ALL = 127;
     /** The core's numbers for them, in the order in which they come. */
-    private static final int[] ORDER = {4, 1, 0, 2, 3, 5};
-    private static final int UNDER = 5;
+    private static final int[] ORDER = {4, 1, 0, 2, 3, 5, 6};
     /** Looked at so much along a wall it counts as seen, for what bends between the points looked at. */
     static final double MARGIN = 0.05;
 
@@ -33,7 +35,8 @@ final class Faces {
         int[] counts = new int[ORDER.length];
         for (int i = 0; i < quads.length; i += NativeFar.QUAD_BYTES) {
             int word = words.getInt(i);
-            counts[(word >> 24 & 1) != 0 ? UNDER : word >> 20 & 7]++;
+            int seen = word >> 24 & 3;
+            counts[seen > 0 ? 4 + seen : word >> 20 & 7]++;
         }
         int end = 0;
         for (int i = 0; i < ORDER.length; i++) {
@@ -55,8 +58,11 @@ final class Faces {
         return ends[i];
     }
 
-    /** What is seen of a tile that lies where {@code laid} has it from {@code from} on ({@link Ground#lay}). */
-    static int seen(float[] laid, int from) {
+    /**
+     * What is seen of a tile that lies where {@code laid} has it from {@code from} on ({@link Ground#lay}) and goes up to
+     * {@code highest} metres above the datum.
+     */
+    static int seen(float[] laid, int from, float highest) {
         int seen = UP;
         int last = TileTree.LATTICE - 1;
         for (int j = 0; j <= last; j += 2) {
@@ -64,6 +70,10 @@ final class Faces {
                 // A wall that faces east or west goes up and along z.
                 seen |= seen(laid, from, i, j, 0, 1, EAST, WEST);
                 seen |= seen(laid, from, i, j, 1, 0, SOUTH, NORTH);
+                int at = from + 4 * (j * TileTree.LATTICE + i);
+                int up = at + 4 * Ground.POINTS;
+                float above = -(laid[at] * laid[up] + laid[at + 1] * laid[up + 1] + laid[at + 2] * laid[up + 2]);
+                seen |= above < highest ? BELOW : 0;
             }
         }
         return seen;

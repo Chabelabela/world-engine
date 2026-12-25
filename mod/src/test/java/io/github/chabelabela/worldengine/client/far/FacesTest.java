@@ -21,12 +21,13 @@ class FacesTest {
 
     private static byte[] rough() {
         Random random = new Random(1);
-        Surface own = new Surface(new short[FarColumns.ACROSS * FarColumns.ACROSS],
-                new int[FarColumns.ACROSS * FarColumns.ACROSS], new int[FarColumns.ACROSS * FarColumns.ACROSS]);
-        for (int i = 0; i < own.heights().length; i++) {
-            own.heights()[i] = (short) random.nextInt(9);
+        Surface own = new Surface(FarColumns.ACROSS);
+        for (int i = 0; i < FarColumns.ACROSS * FarColumns.ACROSS; i++) {
+            int ground = random.nextInt(9);
+            int leaves = ground + random.nextInt(3);
+            own.set(i, leaves + random.nextInt(3), leaves, ground);
         }
-        return FAR.quads(2, own, new byte[own.heights().length], new Surface(NativeFar.PARENT_ACROSS));
+        return FAR.quads(2, own, new Surface(NativeFar.PARENT_ACROSS));
     }
 
     @Test
@@ -36,13 +37,15 @@ class FacesTest {
         ByteBuffer words = ByteBuffer.wrap(quads).order(ByteOrder.nativeOrder());
         assertEquals(quads.length / NativeFar.QUAD_BYTES, faces.count());
         assertEquals(0, faces.start(0));
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             assertTrue(faces.end(i) > faces.start(i), "some face everywhere");
             for (int q = faces.start(i); q < faces.end(i); q++) {
-                assertEquals(ORDER[i], words.getInt(q * NativeFar.QUAD_BYTES) >> 20 & 7);
+                int word = words.getInt(q * NativeFar.QUAD_BYTES);
+                assertEquals(i < 5 ? 0 : 1, word >> 24 & 3);
+                assertTrue(i == 5 || ORDER[i] == (word >> 20 & 7));
             }
         }
-        assertEquals(faces.count(), faces.start(5));
+        assertEquals(faces.count(), faces.start(6));
     }
 
     /** Walls that are said not to be seen are all seen from behind, wherever on the tile they are. */
@@ -63,8 +66,17 @@ class FacesTest {
                     bent++;
                     continue;
                 }
-                int seen = Faces.seen(laid, 0);
+                int seen = Faces.seen(laid, 0, 20);
                 assertTrue((seen & Faces.UP) != 0);
+                // The other side of leaves is seen from below them only.
+                boolean below = false;
+                for (int u = 0; u <= 64; u += 16) {
+                    for (int v = 0; v <= 64; v += 16) {
+                        Vector3d leaves = GroundTest.at(laid, u, v, 20);
+                        below |= leaves.dot(GroundTest.at(laid, u, v, 21).sub(leaves)) > 1e-3;
+                    }
+                }
+                assertTrue(!below || (seen & Faces.BELOW) != 0, place + " " + node.key + " from below");
                 tiles++;
                 for (int f = 0; f < 5; f++) {
                     if ((seen >> f & 1) != 0) {

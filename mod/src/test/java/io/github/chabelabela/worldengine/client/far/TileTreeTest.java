@@ -35,7 +35,7 @@ class TileTreeTest {
         Arrays.fill(heights, (short) height);
         // What it looks like doesn't matter here.
         return new FarTile(List.of(new FarTile.Look(null, null, null, 0)), new byte[FarTile.COLUMNS], heights,
-                new byte[FarTile.COLUMNS]);
+                new byte[FarTile.COLUMNS], new byte[FarTile.COLUMNS]);
     }
 
     /** Looks until everything needed is there. */

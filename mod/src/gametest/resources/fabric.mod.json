@@ -21,7 +21,8 @@
       "io.github.chabelabela.worldengine.gametest.WeightGameTests",
       "io.github.chabelabela.worldengine.gametest.OrbitGameTests",
       "io.github.chabelabela.worldengine.gametest.SpaceGameTests",
-      "io.github.chabelabela.worldengine.gametest.FarGameTests"
+      "io.github.chabelabela.worldengine.gametest.FarGameTests",
+      "io.github.chabelabela.worldengine.level.RealGroundGameTests"
     ],
     "fabric-client-gametest": [
       "io.github.chabelabela.worldengine.gametest.client.SkyClientGameTest",
@@ -38,7 +39,8 @@
       "io.github.chabelabela.worldengine.gametest.client.RocketClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.AirClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CloudClientGameTest",
-      "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest"
+      "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.RealClientGameTest"
     ]
   },
   "depends": {

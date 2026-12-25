@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.level;
 
 import io.github.chabelabela.worldengine.far.FarTile;
 import io.github.chabelabela.worldengine.far.FarTile.Look;
+import io.github.chabelabela.worldengine.far.LookList;
 import io.github.chabelabela.worldengine.far.TileKey;
 import io.github.chabelabela.worldengine.nativebridge.FarColumns;
 import io.github.chabelabela.worldengine.nativebridge.PlanetBiome;
@@ -11,9 +12,6 @@ import io.github.chabelabela.worldengine.planet.Ground;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetLayout;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import java.util.ArrayList;
-import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.biome.Biome;
@@ -40,9 +38,7 @@ public final class FarTileMaker {
         PlanetSpec planet = key.planet();
         FarColumns columns = PlanetTerrain.core().far().tile(planet.seed(worldSeed), planet.cells(), planet.kind(),
                 key.face().id(), key.level(), key.x(), key.z());
-        List<Look> looks = new ArrayList<>();
-        Object2IntOpenHashMap<Look> known = new Object2IntOpenHashMap<>();
-        known.defaultReturnValue(-1);
+        LookList looks = new LookList();
         byte[] cells = new byte[FarTile.COLUMNS];
         short[] heights = columns.heights();
         Look last = null;
@@ -55,7 +51,8 @@ public final class FarTileMaker {
                 int x = Math.clamp(key.blockX(i), 0, planet.cells() - 1);
                 int index = FarTile.index(i, j);
                 int height = heights[index];
-                PlanetBiome biome = PlanetBiome.fromId(columns.cover()[index] & ~FarColumns.LEAVES);
+                PlanetBiome biome = PlanetBiome.fromId(columns.cover()[index]
+                        & ~(FarColumns.LEAVES | FarColumns.TRUNK));
                 boolean leaves = (columns.cover()[index] & FarColumns.LEAVES) != 0;
                 Holder<Biome> holder = biomes.holder(biome);
                 Look look;
@@ -68,29 +65,26 @@ public final class FarTileMaker {
                     pos.set(layout.faceOriginX(key.face()) + x, LevelShape.surfaceY(height) + 1,
                             layout.faceOriginZ(key.face()) + z);
                     BlockState ground = top(height, biome, planet.kind());
-                    if (holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)) {
-                        look = new Look(Blocks.SNOW_BLOCK.defaultBlockState(), holder);
-                    } else if (leaves) {
-                        BlockState tree = leaves(biome).defaultBlockState();
-                        look = key.level() < FarColumns.CANOPY ? new Look(tree, holder)
-                                : Look.woods(tree, holder, ground, woods(biome));
+                    BlockState snow = holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)
+                            ? Blocks.SNOW_BLOCK.defaultBlockState() : null;
+                    BlockState tree = snow != null ? snow : leaves(biome).defaultBlockState();
+                    if (leaves && key.level() < FarColumns.CANOPY) {
+                        boolean trunk = (columns.cover()[index] & FarColumns.TRUNK) != 0;
+                        look = Look.tree(tree, holder, trunk ? log(biome).defaultBlockState() : ground);
+                    } else if (leaves && snow == null) {
+                        look = Look.woods(tree, holder, ground, woods(biome));
                     } else {
-                        look = new Look(ground, holder);
+                        look = new Look(snow != null ? snow : ground, holder);
                     }
                 }
                 if (!look.equals(last)) {
                     last = look;
-                    lastIndex = known.getInt(look);
-                    if (lastIndex < 0) {
-                        lastIndex = looks.size();
-                        looks.add(look);
-                        known.put(look, lastIndex);
-                    }
+                    lastIndex = looks.index(look);
                 }
                 cells[index] = (byte) lastIndex;
             }
         }
-        return new FarTile(looks, cells, heights, columns.hollow());
+        return new FarTile(looks.all(), cells, heights, columns.hollow(), columns.crown());
     }
 
     private static BlockState top(int height, PlanetBiome biome, PlanetKind kind) {
@@ -105,6 +99,15 @@ public final class FarTileMaker {
             case JUNGLE -> 85;
             case SAVANNA -> 20;
             default -> 0;
+        };
+    }
+
+    static Block log(PlanetBiome biome) {
+        return switch (biome) {
+            case TAIGA -> Blocks.SPRUCE_LOG;
+            case JUNGLE -> Blocks.JUNGLE_LOG;
+            case SAVANNA -> Blocks.ACACIA_LOG;
+            default -> Blocks.OAK_LOG;
         };
     }
 

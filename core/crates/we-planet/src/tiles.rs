@@ -14,6 +14,8 @@ pub const TILE: usize = 64;
 pub const TILE_DATA: usize = TILE + 2;
 /// [`TileData::cover`]: the column's highest block is a leaf of the trees of its biome.
 pub const LEAVES: u8 = 0x20;
+/// [`TileData::cover`]: under the leaves is the trunk.
+pub const TRUNK: u8 = 0x40;
 
 /// One tile: `x` and `z` count tiles of its level from the face's north-west corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,10 +40,13 @@ pub fn top_level(cells: u32) -> Option<u32> {
 pub struct TileData {
     /// The highest block's top, in metres above the datum. Under water it is the sea floor's.
     pub heights: Vec<i16>,
-    /// The [`Biome`]'s index, and [`LEAVES`] where a tree is.
+    /// The [`Biome`]'s index, and [`LEAVES`] and [`TRUNK`] where a tree is.
     pub cover: Vec<u8>,
-    /// How far below its leaves the ground is under a tree, which is drawn hollow. 0 elsewhere, and for whole woods.
+    /// How far below the top of a tree the ground is, or its trunk's top. 0 elsewhere, and for whole woods.
     pub hollow: Vec<u8>,
+    /// How far down from its top a tree has leaves. No more than it is hollow: that is where they reach the ground, or
+    /// sit on the trunk.
+    pub crown: Vec<u8>,
 }
 
 /// The column cell (`i`, `j`) of a level stands for. Cells may be up to a face's width off it: they are the
@@ -77,6 +82,7 @@ pub fn fill_tile(sphere: CubeSphere, terrain: Terrain, id: TileId) -> Option<Til
         heights: vec![0; TILE_DATA * TILE_DATA],
         cover: vec![0; TILE_DATA * TILE_DATA],
         hollow: vec![0; TILE_DATA * TILE_DATA],
+        crown: vec![0; TILE_DATA * TILE_DATA],
     };
     let first = |v: u32| i64::from(v) * TILE as i64 - 1;
     for row in 0..TILE_DATA {
@@ -87,17 +93,23 @@ pub fn fill_tile(sphere: CubeSphere, terrain: Terrain, id: TileId) -> Option<Til
                 column_of(sphere, id.face, id.level, i, j).unwrap_or((id.face, 0, 0));
             let here = terrain.sample(sphere.direction(face, x as f64 + 0.5, z as f64 + 0.5));
             let ground = here.height_block();
-            let tree = if id.level < CANOPY {
-                let flat = id.level > 0;
-                tree_height(terrain, sphere.cells(), face, (x, z), here.biome, flat)
-            } else {
-                canopy_height(terrain, here.biome)
-            };
             let at = row * TILE_DATA + column;
-            data.heights[at] = (ground + tree.unwrap_or(0)) as i16;
-            data.cover[at] = here.biome.index() | if tree.is_some() { LEAVES } else { 0 };
-            if id.level < CANOPY {
-                data.hollow[at] = tree.unwrap_or(0) as u8;
+            data.heights[at] = ground as i16;
+            data.cover[at] = here.biome.index();
+            if id.level >= CANOPY {
+                if let Some(canopy) = canopy_height(terrain, here.biome) {
+                    data.heights[at] += canopy as i16;
+                    data.cover[at] |= LEAVES;
+                }
+                continue;
+            }
+            let flat = id.level > 0;
+            let tree = tree_over(terrain, sphere.cells(), face, (x, z), here.biome, flat);
+            if let Some(tree) = tree {
+                data.heights[at] += tree.top as i16;
+                data.cover[at] |= LEAVES | if tree.trunk > 0 { TRUNK } else { 0 };
+                data.hollow[at] = (tree.top - tree.trunk) as u8;
+                data.crown[at] = (tree.top - tree.leaves.max(tree.trunk)) as u8;
             }
         }
     }
@@ -113,18 +125,23 @@ struct Trees {
     more: u64,
     /// How many blocks lower the leaves at the edge are than those beside the trunk.
     edge: i32,
+    /// How many blocks of leaves they have from the top down, or 0 if they have them down to [`LOWEST_LEAVES`].
+    crown: i32,
     /// How high they are over the ground from far away, where that between them counts too.
     canopy: i32,
 }
 
+/// How far above the ground the lowest leaves of any tree are.
+const LOWEST_LEAVES: i32 = 2;
+
 /// About as many trees as Minecraft plants there: 10 in a chunk of forest or taiga, 50 in one of jungle (many of them
 /// bushes), 1 in one of savanna.
 fn trees(biome: Biome) -> Option<Trees> {
-    let (spacing, radius, height, more, edge, canopy) = match biome {
-        Biome::Forest => (6, 2, 5, 3, 2, 3),
-        Biome::Taiga => (6, 2, 7, 4, 4, 3),
-        Biome::Jungle => (4, 2, 4, 8, 2, 6),
-        Biome::Savanna => (14, 3, 6, 2, 0, 2),
+    let (spacing, radius, height, more, edge, crown, canopy) = match biome {
+        Biome::Forest => (6, 2, 5, 3, 2, 4, 3),
+        Biome::Taiga => (6, 2, 7, 4, 4, 0, 3),
+        Biome::Jungle => (4, 2, 4, 8, 2, 4, 6),
+        Biome::Savanna => (14, 3, 6, 2, 0, 2, 2),
         _ => return None,
     };
     Some(Trees {
@@ -133,6 +150,7 @@ fn trees(biome: Biome) -> Option<Trees> {
         height,
         more,
         edge,
+        crown,
         canopy,
     })
 }
@@ -194,15 +212,24 @@ fn tree_seed(terrain: Terrain, face: Face) -> u64 {
     layer_seed(terrain.seed(), 100 + u64::from(face.index()))
 }
 
-/// How far above the ground the leaves over a column are, or `None` where there are none. The tops of `flat` trees are.
-fn tree_height(
+/// What there is of trees over a column, in blocks above the ground: the top of the highest leaves, where they begin, and
+/// how high the trunk goes, if there is one.
+#[derive(Clone, Copy, Debug, Default)]
+struct Over {
+    top: i32,
+    leaves: i32,
+    trunk: i32,
+}
+
+/// The tree over a column, or `None` where there is none. The tops of `flat` trees are.
+fn tree_over(
     terrain: Terrain,
     cells: u32,
     face: Face,
     (x, z): (i64, i64),
     biome: Biome,
     flat: bool,
-) -> Option<i32> {
+) -> Option<Over> {
     if terrain.kind() != PlanetKind::Terrestrial {
         return None;
     }
@@ -213,7 +240,7 @@ fn tree_height(
         seed: tree_seed(terrain, face),
         cells: i64::from(cells),
     };
-    let mut highest = None;
+    let mut over: Option<Over> = None;
     planted.reaching([x, x + 1], [z, z + 1], |trunk_x, trunk_z, tall| {
         let (dx, dz) = ((x - trunk_x).abs(), (z - trunk_z).abs());
         // Without the corners, crowns look round.
@@ -227,9 +254,22 @@ fn tree_height(
         } else {
             0
         };
-        highest = highest.max(Some((tall - lower).max(2)));
+        let top = (tall - lower).max(2);
+        let leaves = if kind.crown > 0 {
+            tall - kind.crown
+        } else {
+            LOWEST_LEAVES
+        };
+        let over = over.get_or_insert_default();
+        if top > over.top {
+            over.top = top;
+            over.leaves = leaves.min(top - 1);
+        }
+        if dx + dz == 0 {
+            over.trunk = tall.min(top) - 1;
+        }
     });
-    highest
+    over
 }
 
 /// A tree: where its trunk is on its face, how high the ground is there ([`crate::Column::height_block`]), how many
@@ -328,7 +368,7 @@ mod tests {
                 };
                 let real = terrain.sample(sphere.direction(face, bx as f64 + 0.5, bz as f64 + 0.5));
                 let above = i32::from(tile.heights[at]) - real.height_block();
-                assert_eq!(tile.cover[at] & !LEAVES, real.biome.index());
+                assert_eq!(tile.cover[at] & !(LEAVES | TRUNK), real.biome.index());
                 let leaves = tile.cover[at] & LEAVES != 0;
                 match trees(real.biome) {
                     Some(kind) if level >= CANOPY => {
@@ -337,6 +377,12 @@ mod tests {
                     }
                     Some(kind) if leaves => {
                         assert!((2..=(kind.height + kind.more) as i32).contains(&above));
+                        // From the top down: leaves, and then nothing, the trunk, or the ground.
+                        let (hollow, crown) = (tile.hollow[at] as i32, tile.crown[at] as i32);
+                        assert!(crown > 0 && crown <= hollow && hollow <= above);
+                        let trunk = tile.cover[at] & TRUNK != 0;
+                        assert_eq!(trunk, hollow < above, "{above} {hollow}");
+                        assert!(!trunk || crown == hollow);
                     }
                     _ => assert!(above == 0 && !leaves),
                 }
@@ -367,7 +413,7 @@ mod tests {
                 let (i, j) = (tree.x - (x * 64) as i32, tree.z - (z * 64) as i32);
                 if (0..64).contains(&i) && (0..64).contains(&j) {
                     let at = (j + 1) as usize * TILE_DATA + (i + 1) as usize;
-                    assert_eq!(tile.cover[at], tree.biome.index() | LEAVES);
+                    assert_eq!(tile.cover[at], tree.biome.index() | LEAVES | TRUNK);
                     assert!(i32::from(tile.heights[at]) >= tree.ground + tree.tall);
                     found += 1;
                     at_edge += i32::from(!(16..16_368).contains(&tree.x));
@@ -454,7 +500,7 @@ mod tests {
             for z in (0..256).step_by(13) {
                 let tile = fill_tile(sphere, terrain, id(Face::E1, 0, x, z)).unwrap();
                 for (cover, height) in tile.cover.iter().zip(&tile.heights) {
-                    if cover & !LEAVES == Biome::Forest.index() {
+                    if cover & !(LEAVES | TRUNK) == Biome::Forest.index() {
                         wood += 1;
                         leaves += u32::from(cover & LEAVES != 0);
                     }

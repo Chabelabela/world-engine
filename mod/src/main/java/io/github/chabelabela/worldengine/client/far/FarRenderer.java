@@ -91,7 +91,10 @@ public final class FarRenderer {
     private static final double ROUND_FROM = 900;
     private static final double ROUND_TO = 1_150;
 
-    /** For tests: draws what can't be seen too. The picture must be the same. */
+    /** So many quads that can't be seen are drawn along with others. */
+    private static final int ALONG = 256;
+
+    /** For tests: draws what can't be seen too. The picture must be the same. What is under leaves is left out as ever. */
     public static boolean all;
     /** For tests, that needn't watch while tiles arrive: without a GPU a frame takes long. */
     public static boolean paused;
@@ -210,23 +213,33 @@ public final class FarRenderer {
         return new MappableRingBuffer(() -> name, GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE, bytes + bytes / 2);
     }
 
-    /** Draws the quads that face some ways, those that follow each other at once. */
+    /**
+     * Draws the quads that face some ways, those that follow each other at once, and with them a few that needn't be: they
+     * are seen from behind, and take less time than another call.
+     */
     private static void draw(RenderPass pass, Faces faces, int seen) {
         int from = -1;
-        for (int i = 0; i <= Faces.WAYS; i++) {
-            boolean here = i < Faces.WAYS && (seen >> i & 1) != 0;
-            if (here && from < 0) {
-                from = faces.start(i);
-            } else if (!here && from >= 0) {
-                int count = faces.start(i) - from;
-                if (count > 0) {
-                    pass.drawIndexed(6 * count, 1, 6 * from, 0, 0);
-                    draws++;
-                    quads += count;
-                }
+        int to = -1;
+        for (int i = 0; i < Faces.WAYS; i++) {
+            if ((seen >> i & 1) == 0 || faces.start(i) == faces.end(i)) {
+                continue;
+            }
+            if (from >= 0 && faces.start(i) - to > ALONG) {
+                draw(pass, from, to);
                 from = -1;
             }
+            from = from < 0 ? faces.start(i) : from;
+            to = faces.end(i);
         }
+        if (from >= 0) {
+            draw(pass, from, to);
+        }
+    }
+
+    private static void draw(RenderPass pass, int from, int to) {
+        pass.drawIndexed(6 * (to - from), 1, 6 * from, 0, 0);
+        draws++;
+        quads += to - from;
     }
 
     /** What of a planet is in the picture, the nearest first. */
@@ -263,8 +276,10 @@ public final class FarRenderer {
             if (!all && !seen(node, places * TILE_NUMBERS, frustum)) {
                 continue;
             }
-            drawn.add(new Drawn(node, covered == 1 ? COVERED : GROUND,
-                    covered == 1 ? Faces.ALL : all || bent ? Faces.OUTSIDE : Faces.seen(laid, places * TILE_NUMBERS), places));
+            int seen = Faces.seen(laid, places * TILE_NUMBERS, node.highest + more(node));
+            drawn.add(new Drawn(node, covered == 1 ? COVERED : GROUND, covered == 1
+                    ? Faces.ALL & ~Faces.BELOW | seen
+                    : all ? Faces.OUTSIDE & ~Faces.BELOW | seen : bent ? Faces.OUTSIDE : seen, places));
             places++;
         }
         drawn.sort(Comparator.comparing((Drawn one) -> one.pipeline == COVERED ? 0 : 1)
@@ -272,10 +287,14 @@ public final class FarRenderer {
         return drawn;
     }
 
+    /** Metres that a tile can be higher or lower on its way to the coarser tile's shape. */
+    private static float more(Node node) {
+        return 2 * node.key.cell() + 8;
+    }
+
     /** Whether any of a tile that lies as {@link #laid} has it from {@code from} on is in the picture. */
     private static boolean seen(Node node, int from, FrustumIntersection frustum) {
-        // On its way to the coarser tile's shape it can be a bit higher or lower.
-        float more = 2 * node.key.cell() + 8;
+        float more = more(node);
         float low = node.lowest - more;
         float high = node.highest + more;
         float[] box = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE,
