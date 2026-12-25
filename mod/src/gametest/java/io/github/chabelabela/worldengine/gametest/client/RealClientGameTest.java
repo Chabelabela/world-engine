@@ -58,6 +58,7 @@ public class RealClientGameTest implements FabricClientGameTest {
             look("built-again", "0 130 0 -90 5", true);
             bothWays("trees", "0 140 0 -90 60", 8);
             bothWays("sea", "-88 140 -88 180 60", 5);
+            noLine("-88 90 -88 180 15");
         }
         try (TestSingleplayerContext singleplayer = save.open()) {
             game = singleplayer;
@@ -141,6 +142,37 @@ public class RealClientGameTest implements FabricClientGameTest {
         if (off > most) {
             throw new AssertionError(what + " as blocks and as tiles is " + off + " of 255 apart");
         }
+    }
+
+    /** Over a shallow sea nothing shows where Minecraft's chunks end, such as a line of water seen through water. */
+    private void noLine(String from) {
+        command("tp @a " + from);
+        int distance = context.computeOnClient(minecraft -> minecraft.options.renderDistance().get());
+        context.runOnClient(minecraft -> minecraft.options.renderDistance().set(6));
+        context.waitTicks(100);
+        context.waitFor(minecraft -> minecraft.levelRenderer.hasRenderedAllSections(), 6_000);
+        FarClientGameTest.settle(context, "real-chunks-end");
+        BufferedImage picture = FarClientGameTest.read(context.takeScreenshot("worldengine-real-chunks-end"));
+        context.runOnClient(minecraft -> minecraft.options.renderDistance().set(distance));
+        int line = 0;
+        for (int y = 5; y < picture.getHeight() - 5; y++) {
+            for (int x = 0; x < picture.getWidth(); x++) {
+                line += bluer(picture.getRGB(x, y), picture.getRGB(x, y - 5), picture.getRGB(x, y + 5)) ? 1 : 0;
+            }
+        }
+        WorldEngineMod.LOGGER.info("Real ground: {} pixels of water are bluer than what is above and below", line);
+        // Some of those there always are, where the sea gets deeper. A line all along the chunks' edge has 1,400.
+        if (line > 400) {
+            throw new AssertionError(line + " pixels of a blue line in the sea");
+        }
+    }
+
+    /** Whether a pixel is of water, and of clearly bluer water than two others. */
+    private static boolean bluer(int color, int above, int below) {
+        int blue = color & 0xFF;
+        return blue > (color >> 8 & 0xFF) + 30
+                && (color >> 16 & 0xFF) + 12 < Math.min(above >> 16 & 0xFF, below >> 16 & 0xFF)
+                && blue + 2 >= Math.min(above & 0xFF, below & 0xFF);
     }
 
     /** How different two pictures are to an eye that doesn't see squares of 8 by 8 pixels, on average. */

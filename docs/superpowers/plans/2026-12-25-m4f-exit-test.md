@@ -18,6 +18,9 @@
 
 - **A jolt at the handoff to orbit.** The ship skipped two ticks on the way up, and stood still for two on the way down. Now a tick's way changes by at most 5% in both directions.
 - **Chunks switched to tiles from one frame to the next.** Now they dissolve: on the last fifth of the way out to the render distance, more and more pixels show the tile over the chunk. A chunk that has just been built takes over from its tile within half a second in the same way.
+- **A thin blue line in shallow sea,** along the edge where Minecraft's chunks end, as long as one was low. The recording can't find it, as it is there in every picture; watching the video did. Two things were wrong:
+  - The far ground's side was painted like water, and seen through Minecraft's own water. So it was water twice. Now it has the colour of the bed from where Minecraft's water begins, a ninth of a block lower.
+  - Chunks gave way as a whole, by how far their middle was away, and the last ones hadn't given way when they ended. Now every pixel goes by how far away its own place is, and nothing of a chunk is left at the render distance. No edge of a chunk is seen any more, and sea plants thin out where they used to stop at a straight line.
 - **Thin grey lines on the tops of clouds,** where two cells of the same height meet: rounding made rays hit a side that isn't there.
 
 **The measure was tested too,** on copies with something broken on purpose:
@@ -70,6 +73,8 @@ In a new world with World Type **World Engine**, in creative mode.
 | The moon from home, and home from the moon | client test, size and place of the disc | 584 and 9,040 pixels, none beside, no gaps |
 | F3 line, command, button | client test | pass |
 | Chunks and tiles look alike | client test, the same views both ways | 5.5 and 4.3 of 255 apart |
+| No line where chunks end | client test: pixels in a shallow sea that are clearly bluer than those above and below | 84, where the version with the line has 1,418 |
+| A chunk is there wherever the far ground leaves room for it | unit test against Minecraft's own rule for which chunks a player gets | pass |
 | Most work in a frame | all client tests of M4 | 888,612 quads and 314 draws, of 1,000,000 and 400 |
 | Two players on a dedicated server | the built mod, each player 80 ms away and up to 60 ms more: a tower is built, both fly to orbit, the server restarts, both come back and land | pass. Both see the tower from 600 m, the same 337 pixels of it before the restart, after it, and after the flight |
 | CPU time on the render thread | client test with a clock in the code | 1 to 2 ms a frame, on 4 cores that were busy drawing in software |

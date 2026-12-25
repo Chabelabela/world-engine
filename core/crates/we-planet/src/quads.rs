@@ -93,13 +93,15 @@ impl Facing {
 }
 
 /// From where a quad can be seen: from anywhere, only from below the tops of the trees, or only where Minecraft's chunks
-/// cut the ground open. A tile's quads come in this order.
+/// cut the ground open, and there water apart: Minecraft's is a ninth of a block lower than its block, and seen through
+/// it something has another colour. A tile's quads come in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Seen {
     Outside = 0,
     Below = 1,
     Cut = 2,
+    CutWater = 3,
 }
 
 /// A quad, unpacked. `x` and `z` are the cell at its north-west end, `along_x` and `along_z` how many cells it covers.
@@ -156,7 +158,8 @@ impl Quad {
             seen: match words[0] >> 24 & 3 {
                 0 => Seen::Outside,
                 1 => Seen::Below,
-                _ => Seen::Cut,
+                2 => Seen::Cut,
+                _ => Seen::CutWater,
             },
             top: [
                 height(words[1] & 0x7FF),
@@ -256,9 +259,13 @@ pub fn tile_quads(level: u32, own: Surface, parent: Surface) -> Vec<Quad> {
                 if let Some(chunk) = chunk {
                     // Column 1 is the tile's first, and that of its first chunk.
                     let chunk_of = |(x, z): (usize, usize)| (x.div_ceil(chunk), z.div_ceil(chunk));
-                    // The first block of water is as blue as the rest of it: Minecraft's isn't quite as high.
-                    for first in [true, false] {
-                        walls(&mut quads, block, facing, Seen::Cut, |here, beside| {
+                    // The first block of water, of which one sees what is above Minecraft's, is as blue as from above.
+                    for (seen, from, to) in [
+                        (Seen::Cut, 0, CURTAIN),
+                        (Seen::CutWater, 0, 1),
+                        (Seen::CutWater, 1, CURTAIN),
+                    ] {
+                        walls(&mut quads, block, facing, seen, |here, beside| {
                             let ends = chunk_of(here) != chunk_of(beside);
                             let (here, beside) = (at(here.0, here.1), at(beside.0, beside.1));
                             let (a, b) = (here.heights(|s| s.ground), beside.heights(|s| s.ground));
@@ -266,12 +273,12 @@ pub fn tile_quads(level: u32, own: Surface, parent: Surface) -> Vec<Quad> {
                             let top = [own, own.min(a[1]).min(b[1])];
                             let paint = here.paints[0];
                             let clear = paint.below & CLEAR != 0;
-                            let (from, to, color) = match (first, clear) {
-                                _ if !ends => (0, 0, 0),
-                                (true, true) => (0, 1, paint.side),
-                                (true, false) => (0, 0, 0),
-                                (false, true) => (1, CURTAIN, paint.below & !CLEAR),
-                                (false, false) => (0, CURTAIN, paint.below),
+                            let (from, to, color) = if !ends || clear != (seen == Seen::CutWater) {
+                                (0, 0, 0)
+                            } else if to == 1 {
+                                (from, to, paint.side)
+                            } else {
+                                (from, to, paint.below & !CLEAR)
                             };
                             (
                                 top.map(|top| top - from),
@@ -603,7 +610,7 @@ mod tests {
             // For every cell and way to face, bit by bit from 16 below the datum up: where the sides are, and tops.
             let mut there = vec![[0u32; 6]; TILE * TILE];
             for quad in tile_quads(LEVEL, own.surface(), parent.surface()) {
-                assert_ne!(quad.seen, Seen::Cut);
+                assert!(quad.seen < Seen::Cut);
                 for z in quad.z..quad.z + quad.along_z {
                     for x in quad.x..quad.x + quad.along_x {
                         let cell = &mut there[z as usize * TILE + x as usize];
@@ -667,7 +674,8 @@ mod tests {
         let (own, parent) = (sea(TILE_DATA), sea(PARENT_DATA));
         let mut cells = [0; 2];
         for quad in tile_quads(0, own.surface(), parent.surface()) {
-            if quad.seen == Seen::Cut {
+            assert_ne!(quad.seen, Seen::Cut);
+            if quad.seen == Seen::CutWater {
                 let first = quad.top[0] == 7;
                 let (top, bottom, color) = if first {
                     (7, 6, 2)

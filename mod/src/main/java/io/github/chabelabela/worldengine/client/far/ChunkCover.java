@@ -37,7 +37,8 @@ public final class ChunkCover {
     /** On what part of the way out to the render distance a chunk gives way, and seconds in which one takes over. */
     private static final double GIVES_WAY = 0.2;
     private static final double TAKES_OVER = 0.5;
-    /** Of a chunk that has taken over altogether. */
+    /** Of a chunk that may be seen everywhere, and of one that is. */
+    static final int WHOLE = 14;
     static final int WHOLLY = 15;
 
     /** A chunk with some ground. */
@@ -53,12 +54,16 @@ public final class ChunkCover {
 
     private static final Long2ObjectOpenHashMap<Chunk> CHUNKS = new Long2ObjectOpenHashMap<>();
     /**
-     * Four bits for every chunk, row by row, 128 in a row: 0 if it isn't drawn, and otherwise how much it has taken over
-     * from the far terrain, up to {@link #WHOLLY}.
+     * Four bits for every chunk, row by row, 128 in a row: 0 if it isn't drawn, and otherwise how much of it may be seen
+     * at most, up to {@link #WHOLE}. How much is seen at a place in it goes by how far {@link #out} that is, which the
+     * shader works out ({@code core/far_terrain.fsh}). {@link #WHOLLY} if that is all of it at every place.
      */
     static final int[] MAP = new int[ACROSS * ACROSS / 8];
     static int fromX;
     static int fromZ;
+    /** How far {@link #out} a block is for every block that it is away, and how far for the height the camera is at. */
+    static double outPerBlock;
+    static double high;
     private static ClientLevel last;
     private static int turn;
     private static boolean on;
@@ -87,6 +92,8 @@ public final class ChunkCover {
         Arrays.fill(MAP, 0);
         int renderDistance = Minecraft.getInstance().options.getEffectiveRenderDistance();
         int distance = Math.min(renderDistance + 1, ACROSS / 2 - 1);
+        outPerBlock = 1.0 / (16 * renderDistance);
+        high = high(renderDistance, camera.y);
         LevelRenderer renderer = Minecraft.getInstance().levelRenderer;
         turn = (turn + 1) % TURNS;
         for (int z = middleZ - distance; z <= middleZ + distance; z++) {
@@ -101,7 +108,7 @@ public final class ChunkCover {
                     }
                     CHUNKS.put(key, chunk);
                 }
-                double out = chunk.built ? out(renderDistance, camera, x, z, chunk.lowest, chunk.highest) : 1;
+                double out = chunk.built ? out(renderDistance, camera, x, z, chunk.lowest, chunk.highest, false) : 1;
                 if (out >= 1) {
                     chunk.drawn = Double.NaN;
                     continue;
@@ -110,7 +117,8 @@ public final class ChunkCover {
                     chunk.drawn = now;
                 }
                 int at = (z - fromZ) * ACROSS + x - fromX;
-                MAP[at >> 3] |= share(out, now - chunk.drawn) << 4 * (at & 7);
+                double farthest = out(renderDistance, camera, x, z, chunk.lowest, chunk.highest, true);
+                MAP[at >> 3] |= share(out, farthest, now - chunk.drawn) << 4 * (at & 7);
             }
         }
         if (turn == 0) {
@@ -119,23 +127,41 @@ public final class ChunkCover {
         }
     }
 
-    /** How much of a chunk is to be seen that is so far {@link #out}, and has been drawn for so many seconds. */
-    static int share(double out, double seconds) {
+    /**
+     * What is in {@link #MAP} for a chunk whose nearest place is so far {@link #out}, its {@code farthest} so far, and
+     * that has been drawn for so many seconds.
+     */
+    static int share(double out, double farthest, double seconds) {
         double share = Math.min((1 - out) / GIVES_WAY, seconds / TAKES_OVER);
-        return Math.clamp((int) Math.ceil(share * WHOLLY), 1, WHOLLY);
+        return share >= 1 && farthest <= 1 - GIVES_WAY ? WHOLLY
+                : Math.clamp((int) Math.ceil(share * WHOLE), 1, WHOLE);
     }
 
     /**
-     * How far a chunk whose surface is between {@code lowest} and {@code highest} is on the way out: from 1 on it isn't
-     * within the render distance (in chunks). Minecraft itself leaves out what is more than that above or below.
+     * How far the nearest or the {@code farthest} place of a chunk whose surface is between {@code lowest} and
+     * {@code highest} is on the way out. From 1 on the far terrain is drawn over it: Minecraft is sure to have the
+     * chunks of all that is nearer than the render distance, but not of more.
      */
-    static double out(int renderDistance, Vec3 camera, int chunkX, int chunkZ, int lowest, int highest) {
-        double away = Math.hypot(chunkX * 16 + 8 - camera.x, chunkZ * 16 + 8 - camera.z);
-        double wide = renderDistance * 16 + 32;
-        double up = Math.max(Math.abs(camera.y - lowest), Math.abs(camera.y - highest));
-        double high = Math.max(renderDistance - 1, 1) * 16;
-        double left = Math.clamp((GONE - (camera.y - LevelShape.SEA_LEVEL)) / (GONE - FULL), 0, 1);
-        return left == 0 ? Double.POSITIVE_INFINITY : Math.max(Math.hypot(away / wide, up / high), away / (left * wide));
+    static double out(int renderDistance, Vec3 camera, int chunkX, int chunkZ, int lowest, int highest,
+            boolean farthest) {
+        double x = Math.abs(chunkX * 16 + 8 - camera.x);
+        double z = Math.abs(chunkZ * 16 + 8 - camera.z);
+        double away = farthest ? Math.hypot(x + 8, z + 8) : Math.hypot(Math.max(x - 8, 0), Math.max(z - 8, 0));
+        double high = high(renderDistance, camera.y,
+                Math.max(Math.abs(camera.y - lowest), Math.abs(camera.y - highest)));
+        return Math.hypot(away / (16 * renderDistance),
+                farthest ? Math.max(high, high(renderDistance, camera.y)) : high);
+    }
+
+    /** How far out the ground right under the camera is, if it is {@code up} metres above or below. */
+    private static double high(int renderDistance, double y, double up) {
+        // Minecraft itself leaves out what is more than the render distance above or below.
+        return Math.max(up / (16 * Math.max(renderDistance - 1, 1)),
+                (y - LevelShape.SEA_LEVEL - FULL) / (GONE - FULL));
+    }
+
+    private static double high(int renderDistance, double y) {
+        return high(renderDistance, y, Math.abs(y - LevelShape.SEA_LEVEL));
     }
 
     /** Whether Minecraft is to draw what it has built of a chunk. */

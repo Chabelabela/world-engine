@@ -12,6 +12,8 @@ layout(location = 0) out vec4 fragColor;
 // Minecraft's sky light goes from day to night between these, in days from noon.
 const float DUSK = 0.219583;
 const float DARK = 0.2975;
+// On what part of the way out chunks give way (ChunkCover).
+const float GIVES_WAY = 0.2;
 // How much light there is on the night side, for those in space.
 const float NIGHT = 0.07;
 
@@ -40,9 +42,12 @@ void main() {
     ivec2 chunk = ivec2(floor((ground + Cover.xy) / 16.0));
     if (all(greaterThanEqual(chunk, ivec2(0))) && all(lessThan(chunk, ivec2(128)))) {
         uint share = (Chunks[chunk.y * 4 + (chunk.x >> 5)][(chunk.x >> 3) & 3] >> uint(4 * (chunk.x & 7))) & 15u;
+        // On the last part of the way out they give way, each place by itself: no chunk's edge is to be seen.
+        float out_ = length(vec2(length(ground) * Cover.z, Cover.w));
+        float drawn = min(float(share) / 14.0, (1.0 - out_) / GIVES_WAY);
         // Where both are drawn, pixels are scattered evenly between them.
         float scatter = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-        if (scatter * 15.0 < float(share)) {
+        if (scatter < drawn) {
             discard;
         }
     }

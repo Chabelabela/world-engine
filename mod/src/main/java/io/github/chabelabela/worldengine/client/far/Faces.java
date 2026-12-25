@@ -36,7 +36,7 @@ final class Faces {
         for (int i = 0; i < quads.length; i += NativeFar.QUAD_BYTES) {
             int word = words.getInt(i);
             int seen = word >> 24 & 3;
-            counts[seen > 0 ? 4 + seen : word >> 20 & 7]++;
+            counts[seen > 0 ? 4 + Math.min(seen, 2) : word >> 20 & 7]++;
         }
         int end = 0;
         for (int i = 0; i < ORDER.length; i++) {

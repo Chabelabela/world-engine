@@ -45,6 +45,8 @@ uvec4 quad;
 ivec2 cell;
 vec2 along;
 uint facing;
+// From where it can be seen (we_planet::Seen).
+uint seen;
 // Which way a side's cell is from it.
 vec2 inwards;
 // The lattice point before the block it is in.
@@ -72,6 +74,10 @@ vec4 corner(int which, out vec4 datum, out vec4 higher) {
     float bottom = mix(height(quad.y >> 11), height((quad.z >> 24) | ((quad.w >> 24) & 7u) << 8), turned);
     // A side that isn't there in one of its shapes shrinks to nothing on the way, and no further.
     float above = high ? max(top, bottom) : bottom;
+    if (seen == 3u && !(high && top - bottom < 1.5)) {
+        // Between the first block of water and what is under it: where Minecraft's water ends.
+        above += 8.0 / 9.0;
+    }
     return ProjMat * ModelViewMat * vec4(datum.xyz + higher.xyz * above, 1.0);
 }
 
@@ -87,7 +93,8 @@ void main() {
     along = vec2(((quad.x >> 12) & 15u) + 1u, ((quad.x >> 16) & 15u) + 1u);
     facing = (quad.x >> 20) & 7u;
     // Under the ground, where only chunks that end let one look.
-    bool under = ((quad.x >> 24) & 3u) == 2u;
+    seen = (quad.x >> 24) & 3u;
+    bool under = seen >= 2u;
     inwards = facing == 1u ? vec2(-1.0, 0.0) : facing == 2u ? vec2(1.0, 0.0) : facing == 3u ? vec2(0.0, -1.0)
             : facing == 4u ? vec2(0.0, 1.0) : vec2(0.0);
     if (inwards != vec2(0.0)) {
