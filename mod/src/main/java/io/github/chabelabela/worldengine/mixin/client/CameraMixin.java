@@ -1,12 +1,15 @@
 package io.github.chabelabela.worldengine.mixin.client;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import io.github.chabelabela.worldengine.client.far.FarRenderer;
 import io.github.chabelabela.worldengine.client.ship.CameraRoll;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.client.ship.HoldView;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
+import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.ship.ride.HoldWater;
 import io.github.chabelabela.worldengine.ship.ride.RideEyes;
 import net.minecraft.client.Camera;
@@ -79,6 +82,13 @@ abstract class CameraMixin implements HoldView.Eyes {
     @Shadow
     private float getMaxZoom(float distance) {
         throw new AssertionError();
+    }
+
+    /** In the universe one can see as far as another planet (M4). Depth is stored so that near things don't suffer. */
+    @ModifyExpressionValue(method = "update", at = @At(value = "INVOKE",
+            target = "Ljava/lang/Math;max(FF)F"))
+    private float worldengine$seeFar(float depth) {
+        return minecraft.level != null && UniverseTime.isUniverse(minecraft.level) ? FarRenderer.DEPTH : depth;
     }
 
     @WrapOperation(method = "alignWithEntity", at = @At(value = "INVOKE",

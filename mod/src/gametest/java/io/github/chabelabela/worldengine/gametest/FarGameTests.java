@@ -69,7 +69,7 @@ public class FarGameTests {
         helper.succeed();
     }
 
-    /** Every column of a tile is as high as what the generator makes there, and shows the same block. */
+    /** Every column of a tile is about as high as what the generator makes there, and shows the same block. */
     @GameTest
     public void tilesShowTheGeneratorsGround(GameTestHelper helper) {
         UniverseGameTests.Universe universe = UniverseGameTests.universe(helper);
@@ -92,13 +92,18 @@ public class FarGameTests {
                         int index = FarTile.index(i, j);
                         FarTile.Look look = tile.look(index);
                         int y = LevelShape.surfaceY(tile.heights()[index]);
+                        int off = level == 0 ? 0 : 1 << level - 1; // half a cell, and a bit more than it is rounded
                         String where = key + " column " + i + ", " + j + ": " + look;
                         if (look.top().is(BlockTags.LEAVES)
                                 || look.top().is(Blocks.SNOW_BLOCK) && column.getBlock(y).isAir()) {
                             kinds[2]++;
-                            helper.assertTrue(column.getBlock(y).isAir() && !column.getBlock(y - 16).isAir(),
+                            helper.assertTrue(column.getBlock(y + off).isAir()
+                                    && !column.getBlock(y - 16 - off).isAir(),
                                     "a tree stands on the ground: " + where);
                             continue;
+                        }
+                        for (int up = off; up >= -off && column.getBlock(y).isAir() | !column.getBlock(y + 1).isAir(); up--) {
+                            y = LevelShape.surfaceY(tile.heights()[index]) + up;
                         }
                         helper.assertTrue(column.getBlock(y + 1).isAir() && !column.getBlock(y).isAir(),
                                 "the ground's top: " + where + " at " + y);

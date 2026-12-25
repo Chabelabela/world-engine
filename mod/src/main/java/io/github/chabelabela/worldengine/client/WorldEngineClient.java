@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.client;
 
+import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
 import io.github.chabelabela.worldengine.client.ship.ShipRenderer;
 import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
@@ -15,6 +16,7 @@ public final class WorldEngineClient implements ClientModInitializer {
         ClientShips.register();
         ShipRenderer.register();
         GlobeRenderer.register();
+        FarTerrain.register();
         EntityRendererRegistry.register(WorldEngineBlocks.seat(), NoopRenderer::new);
     }
 }

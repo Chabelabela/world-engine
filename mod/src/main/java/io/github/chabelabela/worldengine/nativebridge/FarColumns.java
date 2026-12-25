@@ -12,4 +12,6 @@ public record FarColumns(short[] heights, byte[] cover) {
     /** Cells across a tile's data. */
     public static final int ACROSS = TILE + 2;
     public static final int LEAVES = 0x20;
+    /** From this level on, woods are one: {@link #LEAVES} on all of them. */
+    public static final int CANOPY = 2;
 }

@@ -18,6 +18,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.level.Globe;
 import io.github.chabelabela.worldengine.nativebridge.Body;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
@@ -38,8 +39,8 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
 /**
- * Draws the planets as seen from space (M3c): balls with the colours the server sent ({@link Globe}), lit by the sun.
- * They are drawn with the sky, behind everything else. Render thread only.
+ * Draws the planets as balls with the colours the server sent ({@link Globe}), lit by the sun (M3c): on the map, and
+ * in the sky until their far terrain has arrived ({@link FarTerrain}). Render thread only.
  */
 public final class GlobeRenderer {
     private static final RenderPipeline GLOBE = RenderPipelines.register(
@@ -107,7 +108,7 @@ public final class GlobeRenderer {
         for (SpaceView.Globe globe : view.globes()) {
             Ball ball = BALLS.get(globe.body());
             float share = (float) view.share();
-            if (ball == null || globe.own() && share == 0) {
+            if (ball == null || globe.own() && share == 0 || FarTerrain.shows(globe.body())) {
                 continue;
             }
             // The planet one is at comes into sight with height; all others shine through the sky.

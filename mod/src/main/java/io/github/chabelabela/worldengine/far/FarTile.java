@@ -29,13 +29,19 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
             Registries.BIOME);
 
     /**
-     * What a column looks like: its highest block, the biome that tints it, and through water {@code depth} blocks deep
-     * the {@code bed} under it. On land the depth is 0.
+     * What a column looks like: its highest block, the biome that tints it, and what is seen of the {@code bed} under it:
+     * through water that is {@code depth} blocks deep, or between leaves that hide {@code depth} percent of it. Otherwise
+     * the depth is 0.
      */
     public record Look(BlockState top, Holder<Biome> biome, BlockState bed, int depth) {
         /** Dry ground. */
         public Look(BlockState top, Holder<Biome> biome) {
             this(top, biome, top, 0);
+        }
+
+        /** Trees from far away. */
+        public static Look woods(BlockState leaves, Holder<Biome> biome, BlockState ground, int percent) {
+            return new Look(leaves, biome, ground, percent);
         }
 
         /** Water. Deeper than a few blocks, only roughly how deep: the bed can hardly be seen. */
@@ -50,6 +56,15 @@ public record FarTile(List<Look> looks, byte[] cells, short[] heights) {
                     + " heights, " + looks.size() + " looks");
         }
         looks = List.copyOf(looks);
+    }
+
+    /**
+     * {@code height} as tiles of {@code level} have it: in steps of half a cell. Smaller ones can't be seen from where
+     * such tiles are drawn, and would only cost time.
+     */
+    public static short rounded(int height, int level) {
+        int step = 1 << Math.max(level - 1, 0);
+        return (short) (Math.floorDiv(height + step / 2, step) * step);
     }
 
     /** Where column ({@code i}, {@code j}) is in the arrays; the tile's own are 0 to 63, those around it -1 and 64. */

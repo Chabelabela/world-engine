@@ -35,7 +35,8 @@
       "io.github.chabelabela.worldengine.gametest.client.OrbitClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.SpaceClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.MapClientGameTest",
-      "io.github.chabelabela.worldengine.gametest.client.RocketClientGameTest"
+      "io.github.chabelabela.worldengine.gametest.client.RocketClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest"
     ]
   },
   "depends": {

@@ -98,6 +98,10 @@ loom {
             // Use the freshly built library in dev instead of the extracted copy.
             vmArg "-Dworldengine.native.path=${hostLibrary.absolutePath}"
             vmArg '--enable-native-access=ALL-UNNAMED'
+            if (name == 'clientGameTest') {
+                // Drawn without a GPU it takes a second a frame. Tests that are about it turn it on.
+                vmArg '-Dworldengine.farTerrain=off'
+            }
         }
     }
 }

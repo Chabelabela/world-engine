@@ -105,6 +105,11 @@ public final class SeamBands {
         return bands;
     }
 
+    /** The bands around {@code face} of {@code planet}. */
+    public List<SeamBand> of(PlanetSpec planet, PlanetFace face) {
+        return bands.stream().filter(band -> band.planet() == planet && band.face() == face).toList();
+    }
+
     /** The band holding block column (x, z), or null: on a face, in empty space, or where two bands meet. */
     public SeamBand at(int x, int z) {
         SeamBand found = null;

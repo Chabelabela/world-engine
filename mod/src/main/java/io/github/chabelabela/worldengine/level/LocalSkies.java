@@ -53,6 +53,16 @@ public final class LocalSkies {
         return place;
     }
 
+    /**
+     * Like {@link #at}, but for the very point instead of the middle of its block: for the camera, whose sky must not
+     * turn in steps.
+     */
+    public static Place exactly(double x, double z) {
+        NativeCore core = WorldEngineMod.core();
+        return core == null || !Double.isFinite(x) || !Double.isFinite(z) ? null
+                : lookUp(core, x, z, (int) Math.floor(x), (int) Math.floor(z));
+    }
+
     private static Place lookUp(NativeCore core, double x, double z, int bx, int bz) {
         PlanetHit hit = Planets.at(bx, bz);
         double px = x;

@@ -35,6 +35,7 @@
     "client.ClientPacketListenerMixin",
     "client.EntityRendererMixin",
     "client.FogRendererMixin",
+    "client.GameRendererMixin",
     "client.InventoryScreenMixin",
     "client.LevelExtractorMixin",
     "client.LevelRendererMixin",
@@ -49,6 +50,7 @@
     "client.SkyRendererMixin",
     "client.SodiumLevelSliceMixin",
     "client.SoundEngineMixin",
+    "client.SpriteContentsAccessor",
     "client.WeatherEffectRendererMixin"
   ],
   "injectors": {

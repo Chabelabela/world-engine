@@ -34,6 +34,18 @@ pub enum Facing {
     North = 4,
 }
 
+impl Facing {
+    /// The order in which a tile's quads come. Whoever looks at a tile sees its tops, one of the first two and one of the
+    /// last two: mostly neighbours, which can be drawn at once.
+    pub const ORDER: [Facing; 5] = [
+        Facing::North,
+        Facing::East,
+        Facing::Up,
+        Facing::West,
+        Facing::South,
+    ];
+}
+
 /// A quad, unpacked. `x` and `z` are the cell at its north-west end, `along_x` and `along_z` how many cells it covers.
 /// `top` and `bottom` are its own heights and its parent's; those of a quad that faces up are equal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +111,7 @@ impl Quad {
 /// A cell's height and one of its colours, and its parent's.
 type Look = ([i32; 2], [u32; 2]);
 
-/// The quads of a tile. `own` has [`TILE_DATA`]² columns: the tile's cells and one more on every side. `parent` has
+/// The quads of a tile, by where they face ([`Facing::ORDER`]). `own` has [`TILE_DATA`]² columns: the tile's cells and one more on every side. `parent` has
 /// [`PARENT_DATA`]² of the next coarser level: those over the same ground, and one more on every side.
 ///
 /// # Panics
@@ -145,6 +157,7 @@ pub fn tile_quads(own: Surface, parent: Surface) -> Vec<Quad> {
             }
         }
     }
+    quads.sort_by_key(|quad| Facing::ORDER.iter().position(|f| *f == quad.facing));
     quads
 }
 
@@ -312,6 +325,11 @@ mod tests {
                     i32::from(parent.heights[(z / 2 + 1) * PARENT_DATA + x / 2 + 1]),
                 ]
             };
+            let order: Vec<_> = quads
+                .chunk_by(|a, b| a.facing == b.facing)
+                .map(|c| c[0].facing)
+                .collect();
+            assert_eq!(order, Facing::ORDER);
             let mut covered = vec![0; TILE * TILE];
             let mut steps = 0;
             for quad in &quads {

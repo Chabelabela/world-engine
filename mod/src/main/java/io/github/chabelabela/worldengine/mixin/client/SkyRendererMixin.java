@@ -1,19 +1,28 @@
 package io.github.chabelabela.worldengine.mixin.client;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
+import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import io.github.chabelabela.worldengine.client.far.FarRenderer;
+import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.planet.Planets;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.SkyRenderer;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.client.renderer.state.level.SkyRenderState;
 import net.minecraft.world.level.MoonPhase;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.material.FogType;
 import org.joml.Vector4fc;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -25,6 +34,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(SkyRenderer.class)
 abstract class SkyRendererMixin {
+    @Shadow
+    @Final
+    private RenderTarget renderTarget;
     @Unique
     private SpaceView worldengine$view;
 
@@ -34,6 +46,7 @@ abstract class SkyRendererMixin {
         SpaceView view = state.skybox == DimensionType.Skybox.OVERWORLD
                 ? SpaceView.at(level, camera.position(), partialTick) : null;
         worldengine$view = view;
+        FarTerrain.look(view);
         if (view != null && view.share() > 0) {
             float share = (float) view.share();
             state.sunAngle += share * worldengine$between(state.sunAngle, view.sunAngle());
@@ -63,7 +76,8 @@ abstract class SkyRendererMixin {
             target = "Lnet/minecraft/client/renderer/SkyRenderer;renderMoon(Lcom/mojang/renderpearl/api/commands/RenderPass;Lnet/minecraft/world/level/MoonPhase;FLcom/mojang/blaze3d/vertex/PoseStack;)V"))
     private boolean worldengine$ownMoon(SkyRenderer renderer, RenderPass pass, MoonPhase phase, float rainBrightness,
             PoseStack poseStack) {
-        return worldengine$view == null || !GlobeRenderer.knows(Planets.ALL.indexOf(Planets.MOON));
+        int moon = Planets.ALL.indexOf(Planets.MOON);
+        return worldengine$view == null || !FarTerrain.shows(moon) && !GlobeRenderer.knows(moon);
     }
 
     @Inject(method = "renderSunMoonAndStars", at = @At("TAIL"))
@@ -71,6 +85,17 @@ abstract class SkyRendererMixin {
             float starAngle, MoonPhase moonPhase, float rainBrightness, float starBrightness, CallbackInfo ci) {
         if (worldengine$view != null) {
             GlobeRenderer.draw(pass, worldengine$view, rainBrightness);
+        }
+    }
+
+    /** The planets' ground, beyond the chunks and in the sky (M4). */
+    @Inject(method = "render", at = @At("TAIL"))
+    private void worldengine$farTerrain(GpuBufferSlice skyFog, SkyRenderState state, CallbackInfo ci) {
+        CameraRenderState camera = Minecraft.getInstance().gameRenderer.gameRenderState().levelRenderState
+                .cameraRenderState;
+        if (camera.fogType == FogType.NONE) {
+            FarRenderer.draw(renderTarget, worldengine$view, camera.pos, camera.projectionMatrix,
+                    state.rainBrightness);
         }
     }
 

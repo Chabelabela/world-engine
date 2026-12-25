@@ -8,13 +8,18 @@ import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.nativebridge.Body;
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
+import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
+import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.planet.LevelShape;
+import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.world.clock.ClockInstance;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -28,10 +33,10 @@ import org.joml.Vector3f;
 /**
  * What the camera sees of space (M3c). {@code share} is how much of the sky is as in space ({@link Outside}),
  * {@code tilt} turns Minecraft's sky into the one here, {@code sunAngle} is how far that sky has turned since noon as it
- * really stands (Minecraft's own hurries at some hours and dawdles at others), and {@code globes} are the planets and
- * moons in sight, the farthest first.
+ * really stands (Minecraft's own hurries at some hours and dawdles at others), {@code globes} are the planets and
+ * moons in sight, the farthest first, and {@code sights} are all of them, by index, as the far terrain needs them (M4).
  */
-public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe> globes) {
+public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe> globes, List<Sight> sights) {
     /** Planets are drawn this far away, whatever their distance, and as much smaller. */
     private static final double DRAWN_AT = 100;
     /** Minecraft's sky turns the sun, which stands overhead at noon, about the z axis after a quarter turn. */
@@ -42,6 +47,7 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
      */
     private static final Quaterniond NOON = new Quaterniond().setFromNormalized(
             new Matrix3d(0, 0, -1, 1, 0, 0, 0, -1, 0));
+    private static final Map<Integer, Double> TURNED_AT_START = new ConcurrentHashMap<>();
 
     /**
      * A planet in sight. {@code toLevel} turns and moves a ball of radius 1 with the planet's own axes to where it is
@@ -49,6 +55,14 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
      * {@code own} is true for the one the camera is at.
      */
     public record Globe(int body, Matrix4f toLevel, Vector3f sun, boolean own) {
+    }
+
+    /**
+     * Where a planet is seen from. {@code eye} is where the camera is from the planet's middle, in metres along the
+     * planet's own axes; {@code toLevel} turns those into the level's; {@code sun} is where the sun is, along the
+     * planet's axes; {@code own} is true for the one the camera is at.
+     */
+    public record Sight(int body, Vector3d eye, Quaterniond toLevel, Vector3f sun, boolean own) {
     }
 
     /**
@@ -65,9 +79,9 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
         if (place != null) {
             Quaterniond toLevel = place.turn().conjugate(new Quaterniond());
             return new SpaceView(1, matrix(toLevel.mul(NOON, new Quaterniond())), 0,
-                    globes(orbits, place, toLevel, Double.NEGATIVE_INFINITY));
+                    globes(orbits, place, toLevel, Double.NEGATIVE_INFINITY), sights(core, place, toLevel));
         }
-        LocalSkies.Place here = LocalSkies.at(camera.x, camera.z);
+        LocalSkies.Place here = LocalSkies.exactly(camera.x, camera.z);
         if (here == null) {
             return null;
         }
@@ -89,7 +103,35 @@ public record SpaceView(double share, Matrix4f tilt, float sunAngle, List<Globe>
                 toLevel.conjugate(new Quaterniond()), clock);
         double horizon = -Math.acos(planet.radius() / (planet.radius() + Math.max(altitude, 0)));
         return new SpaceView(Outside.shareAt(altitude), matrix(tilt), (float) turned,
-                globes(orbits, place, toLevel, horizon));
+                globes(orbits, place, toLevel, horizon), sights(core, place, toLevel));
+    }
+
+    private static List<Sight> sights(NativeCore core, SpacePlace place, Quaterniond toLevel) {
+        List<Sight> sights = new ArrayList<>();
+        for (Body body : core.orbits().bodies()) {
+            double planets = place.clock().planets();
+            double turned = 2 * Math.PI * ((planets / body.day()) % 1) + turnedAtStart(core, body);
+            Quaterniond toSpace = new Quaterniond().rotationY(turned);
+            Quaterniond back = toSpace.conjugate(new Quaterniond());
+            Vector3d eye = back.transform(new Vector3d(place.place())
+                    .sub(SpacePlace.centre(core.orbits(), body.index(), planets)));
+            Vector3d sun = back.transform(new Vector3d(1, 0, 0));
+            sights.add(new Sight(body.index(), eye, toLevel.mul(toSpace, new Quaterniond()), new Vector3f(sun),
+                    body.index() == place.body()));
+        }
+        return sights;
+    }
+
+    /** How far a planet has turned about its axis when the planets' clock is at 0. */
+    private static double turnedAtStart(NativeCore core, Body body) {
+        return TURNED_AT_START.computeIfAbsent(body.index(), index -> {
+            double middle = body.cells() / 2.0;
+            int face = PlanetFace.E1.id();
+            double[] own = core.far().directions(body.cells(), face, middle, middle);
+            SpaceState there = core.orbits().toSpace(index, new OverGround(face, middle, 0, middle, 0, 0, 0),
+                    SpaceClock.START).state();
+            return Math.atan2(there.x(), there.z()) - Math.atan2(own[0], own[2]);
+        });
     }
 
     /** Where the sun is along the axes of a planet that has turned by {@code turned} radians. */

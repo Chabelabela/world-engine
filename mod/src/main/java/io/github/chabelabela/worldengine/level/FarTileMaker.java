@@ -70,12 +70,20 @@ public final class FarTileMaker {
                             top(height, biome, planet.kind()), -height);
                     heights[index] = 0;
                 } else {
+                    heights[index] = FarTile.rounded(height, key.level());
                     pos.set(layout.faceOriginX(key.face()) + x, LevelShape.surfaceY(height) + 1,
                             layout.faceOriginZ(key.face()) + z);
                     boolean bare = Math.min(Math.min(x, z), planet.cells() - 1 - Math.max(x, z)) < BARE;
-                    look = new Look(!bare && holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)
-                            ? Blocks.SNOW_BLOCK.defaultBlockState()
-                            : leaves ? leaves(biome).defaultBlockState() : top(height, biome, planet.kind()), holder);
+                    BlockState ground = top(height, biome, planet.kind());
+                    if (!bare && holder.value().coldEnoughToSnow(pos, LevelShape.SEA_LEVEL)) {
+                        look = new Look(Blocks.SNOW_BLOCK.defaultBlockState(), holder);
+                    } else if (leaves) {
+                        BlockState tree = leaves(biome).defaultBlockState();
+                        look = key.level() < FarColumns.CANOPY ? new Look(tree, holder)
+                                : Look.woods(tree, holder, ground, woods(biome));
+                    } else {
+                        look = new Look(ground, holder);
+                    }
                 }
                 if (!look.equals(last)) {
                     last = look;
@@ -95,6 +103,16 @@ public final class FarTileMaker {
     private static BlockState top(int height, PlanetBiome biome, PlanetKind kind) {
         Ground ground = ColumnMaterials.at(LevelShape.surfaceY(height), height, biome, kind);
         return GroundStates.of(ground);
+    }
+
+    /** How much of the ground is under trees, in percent. */
+    static int woods(PlanetBiome biome) {
+        return switch (biome) {
+            case FOREST, TAIGA -> 50;
+            case JUNGLE -> 85;
+            case SAVANNA -> 20;
+            default -> 0;
+        };
     }
 
     private static Block leaves(PlanetBiome biome) {
