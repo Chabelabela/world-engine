@@ -21,6 +21,10 @@ we-planet = { path = "crates/we-planet" }
 we-physics = { path = "crates/we-physics" }
 we-sim = { path = "crates/we-sim" }
 
+# Tests work through millions of places and hours of flight. Overflow is still checked.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 # Keep the default panic = "unwind": we-ffi's guard relies on catching panics.
 debug = "line-tables-only"

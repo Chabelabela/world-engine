@@ -71,6 +71,7 @@ public final class AirRenderer {
     /** What the sky is like in this frame. */
     private static Weather weather = Weather.CLEAR;
     private static boolean lightning;
+    private static boolean drawn;
 
     private AirRenderer() {
     }
@@ -78,8 +79,14 @@ public final class AirRenderer {
     /** Takes in what the weather is like. */
     public static void prepare(ClientLevel level, Vec3 camera, float partialTick,
             boolean flashes) {
+        drawn = false;
         weather = Haze.weather(level, camera, partialTick);
         lightning = flashes;
+    }
+
+    /** What {@code air.glsl} needs to know of the air in this frame, or null if there is none in the picture. */
+    static GpuBuffer shown() {
+        return drawn ? uniforms.currentBuffer() : null;
     }
 
     /** Makes the sky black, for all else to be drawn into. */
@@ -138,6 +145,7 @@ public final class AirRenderer {
             Vector4f fog = camera.fogData.color;
             builder.putVec4(fog.x, fog.y, fog.z, shown ? 1 : 0);
         }
+        drawn = true;
         keep(target);
         var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(

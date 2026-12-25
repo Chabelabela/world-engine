@@ -29,6 +29,7 @@
   "client": [
     "client.AbstractSoundInstanceMixin",
     "client.AtmosphericFogEnvironmentMixin",
+    "client.BiomeManagerAccessor",
     "client.CameraMixin",
     "client.ClientChunkCacheMixin",
     "client.ClientLevelMixin",

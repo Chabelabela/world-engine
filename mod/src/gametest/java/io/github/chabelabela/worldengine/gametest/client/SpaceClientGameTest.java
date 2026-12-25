@@ -24,6 +24,7 @@ import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Camera;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
@@ -54,7 +55,10 @@ public class SpaceClientGameTest extends AboardClientGameTest {
         try (TestSingleplayerContext singleplayer = universe()) {
             server = singleplayer.getServer();
             command("gamerule send_command_feedback false");
-            context.runOnClient(minecraft -> minecraft.options.renderDistance().set(8));
+            context.runOnClient(minecraft -> {
+                minecraft.options.renderDistance().set(8);
+                minecraft.options.cloudStatus().set(CloudStatus.FANCY);
+            });
             buildShip(OVER_X, 260, OVER_Z, () -> {
                 // It stands on a floor of its own, so that they aren't afloat.
                 command("setblock %d %d %d worldengine:artificial_gravity", OVER_X + 1, 258, OVER_Z);

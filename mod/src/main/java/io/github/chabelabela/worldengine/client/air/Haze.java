@@ -45,7 +45,7 @@ public final class Haze {
 
     /** The weather of the air round the camera. */
     static Weather weather(ClientLevel level, Vec3 camera, float partialTick) {
-        double low = 1 - Outside.at(level, camera).bare();
+        double low = Outside.weather(level, camera);
         return new Weather(level.getRainLevel(partialTick) * low, wet, level.getThunderLevel(partialTick) * low);
     }
 

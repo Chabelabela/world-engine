@@ -35,6 +35,20 @@ float airTo(float radius, float height, float up) {
     return 2.0 * upwards(lowest, 0.0) * exp(min(radius - lowest, 30.0)) - above;
 }
 
+// The sunlight that comes straight to a place, seen from the planet's middle, and what comes from the sky all around.
+// The planet's shadow fades over so many metres to either side.
+void sunlight(vec3 place, float edge, out vec3 direct, out vec3 around) {
+    float radius = Middle.w;
+    float r = length(place);
+    float up = dot(place, SunAt.xyz) / r;
+    float lowest = up < 0.0 ? r * sqrt(max(1.0 - up * up, 0.0)) - radius : 10000.0;
+    float day = smoothstep(-edge, edge, lowest);
+    vec3 depth = ToSun.rgb * airTo(radius / Scatter.w, (r - radius) / Scatter.w, up) * Scatter.w
+            + airTo(radius / ToSun.w, (r - radius) / ToSun.w, up) * ToSun.w * Dust.x * DUST_TAKES;
+    direct = exp(-depth) * day;
+    around = 0.5 / (4.0 * PI) * exp(-0.25 * depth) * day;
+}
+
 // What the air from the camera to a distance in a direction adds, and what it lets through.
 void lookThrough(vec3 direction, float distance, out vec3 light, out vec3 through) {
     vec3 eye = -Middle.xyz;
@@ -69,18 +83,12 @@ void lookThrough(vec3 direction, float distance, out vec3 light, out vec3 throug
         float step_ = next - last;
         vec3 place = eye + 0.5 * (last + next) * direction;
         last = next;
-        float r = length(place);
-        float height = max(r - radius, 0.0);
+        float height = max(length(place) - radius, 0.0);
         float air = max(exp(-height / Scatter.w) - end, 0.0) / (1.0 - end) * step_;
         float dust = exp(-height / ToSun.w) * Dust.x * step_;
-        float up = dot(place, SunAt.xyz) / r;
-        float lowest = up < 0.0 ? r * sqrt(max(1.0 - up * up, 0.0)) - radius : 10000.0;
-        float edge = max(60.0, step_);
-        float day = smoothstep(-edge, edge, lowest);
-        vec3 depth = ToSun.rgb * airTo(radius / Scatter.w, (r - radius) / Scatter.w, up) * Scatter.w
-                + airTo(radius / ToSun.w, (r - radius) / ToSun.w, up) * ToSun.w * Dust.x * DUST_TAKES;
-        vec3 direct = exp(-depth) * day;
-        vec3 around = 0.5 / (4.0 * PI) * exp(-0.25 * depth) * day;
+        vec3 direct;
+        vec3 around;
+        sunlight(place, max(60.0, step_), direct, around);
         vec3 scattered = Scatter.rgb * air;
         vec3 lost = max(scattered + dust * DUST_TAKES, 1.0e-9);
         vec3 kept = exp(-lost);

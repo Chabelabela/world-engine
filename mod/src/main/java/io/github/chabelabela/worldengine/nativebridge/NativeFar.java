@@ -12,6 +12,7 @@ import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.invoke.MethodHandle;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -30,11 +31,18 @@ public final class NativeFar {
     /** The most blocks a crown reaches from its trunk. */
     private static final int MAX_CROWN = 3;
     private static final int COLUMNS = FarColumns.ACROSS * FarColumns.ACROSS;
+    /** Cells of clouds along a face's edge. Keep equal to {@code we_planet::CLOUD_CELLS}. */
+    public static final int CLOUD_CELLS = 1_024;
+    /** Levels of detail of the clouds. Keep equal to {@code we_planet::CLOUD_LEVELS}. */
+    public static final int CLOUD_LEVELS = 8;
+    /** Keep equal to {@code we_planet::CLOUD_BYTES}. */
+    private static final int CLOUD_BYTES = 1_398_080;
 
     private final MethodHandle tileFn;
     private final MethodHandle treesFn;
     private final MethodHandle quadsFn;
     private final MethodHandle directionsFn;
+    private final MethodHandle cloudsFn;
 
     /** What is seen of columns, row by row: their tops' heights, and the colours (0xRRGGBB) of their tops and sides. */
     public record Surface(short[] heights, int[] tops, int[] sides) {
@@ -60,6 +68,24 @@ public final class NativeFar {
                 ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
         directionsFn = NativeCore.handle(lib, "we_sphere_directions",
                 FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+        cloudsFn = NativeCore.handle(lib, "we_clouds",
+                FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT));
+    }
+
+    /**
+     * How thick the clouds over {@code face} are in the {@code epoch}th moment, one byte a cell, row by row:
+     * {@link #CLOUD_CELLS} squared, and then the means of two by two of them, {@link #CLOUD_LEVELS} levels in all. In
+     * native memory, as the GPU takes it.
+     */
+    public ByteBuffer clouds(long seed, int face, long epoch) {
+        ByteBuffer out = ByteBuffer.allocateDirect(CLOUD_BYTES);
+        try {
+            NativeCore.check((int) cloudsFn.invokeExact(seed, face, epoch, MemorySegment.ofBuffer(out), CLOUD_BYTES),
+                    "we_clouds");
+            return out;
+        } catch (Throwable t) {
+            throw NativeCore.wrap(t);
+        }
     }
 
     /**

@@ -76,7 +76,9 @@ public class AirClientGameTest implements FabricClientGameTest {
             singleplayer.getServer().runCommand("weather clear");
             singleplayer.getServer().runCommand("gamerule advance_time false");
             context.runOnClient(minecraft -> {
-                minecraft.gui.hud.toggle();
+                if (!minecraft.gui.hud.isHidden()) {
+                    minecraft.gui.hud.toggle();
+                }
                 minecraft.options.setCameraType(CameraType.FIRST_PERSON);
                 FarSettings.set(FarSettings.NORMAL);
                 minecraft.options.cloudStatus().set(CloudStatus.OFF);

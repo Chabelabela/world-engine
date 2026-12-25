@@ -3,7 +3,8 @@
 use crate::{WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
 use we_frames::{CubeSphere, Face};
 use we_planet::{
-    PARENT_DATA, PlanetKind, Surface, TILE_DATA, Terrain, TileId, fill_tile, tile_quads, trees_over,
+    CLOUD_BYTES, PARENT_DATA, PlanetKind, Surface, TILE_DATA, Terrain, TileId, fill_tile,
+    tile_quads, trees_over,
 };
 
 /// More quads than [`we_far_quads`] ever writes: every top and all four sides of every cell, the ground under it if it is
@@ -120,6 +121,39 @@ pub unsafe extern "C" fn we_trees_over(
             };
         }
         trees.len() as i32
+    })
+}
+
+/// The clouds over `face` in the `epoch`th moment (`we_planet::clouds`): 1,024 × 1,024 bytes, row by row, and then the
+/// coarser levels down to 8 × 8.
+///
+/// Returns `WE_OK`, `WE_ERR_NULL` for a null output, or `WE_ERR_INVALID` if there is no such face or `capacity` is less
+/// than the 1,398,080 bytes needed.
+///
+/// # Safety
+/// `out` must be valid for writing `capacity` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_clouds(
+    seed: u64,
+    face: u32,
+    epoch: i64,
+    out: *mut u8,
+    capacity: u32,
+) -> i32 {
+    if out.is_null() {
+        return WE_ERR_NULL;
+    }
+    let Some(face) = u8::try_from(face).ok().and_then(Face::from_index) else {
+        return WE_ERR_INVALID;
+    };
+    if (capacity as usize) < CLOUD_BYTES {
+        return WE_ERR_INVALID;
+    }
+    guard(|| {
+        let clouds = we_planet::clouds(seed, face, epoch);
+        // SAFETY: the caller guarantees room for `capacity` bytes, and there are no more than that.
+        unsafe { std::ptr::copy_nonoverlapping(clouds.as_ptr(), out, clouds.len()) };
+        WE_OK
     })
 }
 
@@ -389,5 +423,18 @@ mod tests {
         assert_eq!(bad(16_384, 0, 1, null()), WE_ERR_NULL);
         assert_eq!(bad(16_384, 6, 0, null()), WE_ERR_INVALID);
         assert_eq!(bad(3, 0, 0, null()), WE_ERR_INVALID);
+    }
+
+    #[test]
+    fn clouds_come_across() {
+        let mut out = vec![0; CLOUD_BYTES];
+        assert_eq!(CLOUD_BYTES, 1_398_080);
+        let mut call =
+            |face, capacity| unsafe { we_clouds(42, face, -7, out.as_mut_ptr(), capacity) };
+        assert_eq!(call(6, CLOUD_BYTES as u32), WE_ERR_INVALID);
+        assert_eq!(call(2, CLOUD_BYTES as u32 - 1), WE_ERR_INVALID);
+        assert_eq!(call(2, CLOUD_BYTES as u32), WE_OK);
+        assert!(out == we_planet::clouds(42, Face::E2, -7));
+        assert_eq!(unsafe { we_clouds(42, 2, 0, null_mut(), 0) }, WE_ERR_NULL);
     }
 }

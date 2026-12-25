@@ -10,6 +10,7 @@
 //! - There is no state: [`Terrain`] is `Copy` and every function is pure, so
 //!   world generation may call it from any number of threads.
 
+mod clouds;
 mod columns;
 mod hash;
 mod noise;
@@ -17,6 +18,7 @@ mod quads;
 mod terrain;
 mod tiles;
 
+pub use clouds::{CLOUD_BYTES, CLOUD_CELLS, CLOUD_LEVELS, clouds};
 pub use columns::{ColumnsError, MAX_COLUMNS, fill_columns};
 pub use hash::{hash3, layer_seed, mix};
 pub use noise::{fbm, gradient};

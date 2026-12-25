@@ -79,7 +79,9 @@ public class FarClientGameTest implements FabricClientGameTest {
             singleplayer.getServer().runCommand("gamerule advance_time false");
             context.runOnClient(minecraft -> {
                 // What the chat says fades away in between two pictures.
-                minecraft.gui.hud.toggle();
+                if (!minecraft.gui.hud.isHidden()) {
+                    minecraft.gui.hud.toggle();
+                }
                 minecraft.options.setCameraType(CameraType.FIRST_PERSON);
                 if (CameraRoll.at(1) != 0) {
                     throw new AssertionError("the camera still leans over as it did in the world before");
@@ -220,7 +222,7 @@ public class FarClientGameTest implements FabricClientGameTest {
     }
 
     /** Pixels in which two pictures differ by more than the eye would notice. */
-    private static int different(Path first, Path second) {
+    static int different(Path first, Path second) {
         BufferedImage a = read(first);
         BufferedImage b = read(second);
         int count = 0;

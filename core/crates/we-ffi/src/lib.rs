@@ -29,7 +29,7 @@ pub use bodies::{
     we_body_state, we_orbit_conic, we_orbit_next_crossing, we_orbit_propagate, we_space_to_surface,
     we_surface_to_space,
 };
-pub use far::{WE_FAR_MAX_QUADS, we_far_quads, we_far_tile, we_sphere_directions};
+pub use far::{WE_FAR_MAX_QUADS, we_clouds, we_far_quads, we_far_tile, we_sphere_directions};
 pub use physics::*;
 pub use seams::{WE_SEAM_NOT_FOLDABLE, we_seam_cross};
 pub use sky::we_local_sky;
@@ -37,7 +37,7 @@ pub use terrain::{we_terrain_columns, we_terrain_version};
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub const WE_ABI_VERSION: u32 = 12;
+pub const WE_ABI_VERSION: u32 = 13;
 pub const WE_OK: i32 = 0;
 pub const WE_ERR_NULL: i32 = -1;
 pub const WE_ERR_BAD_INDEX: i32 = -2;
@@ -59,7 +59,7 @@ mod tests {
 
     #[test]
     fn reports_abi_version() {
-        assert_eq!(we_abi_version(), 12);
+        assert_eq!(we_abi_version(), 13);
     }
 
     #[test]

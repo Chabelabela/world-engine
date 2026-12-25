@@ -37,6 +37,7 @@
       "io.github.chabelabela.worldengine.gametest.client.MapClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.RocketClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.AirClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.CloudClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest"
     ]
   },

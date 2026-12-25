@@ -50,6 +50,6 @@ abstract class AtmosphericFogEnvironmentMixin {
     private float worldengine$aboveTheClouds(float rain, @Local(argsOnly = true) ClientLevel level,
             @Local(argsOnly = true) Camera camera) {
         return rain > 0 && UniverseTime.isUniverse(level)
-                ? rain * (float) (1 - Outside.at(level, camera.position()).bare()) : rain;
+                ? rain * (float) Outside.weather(level, camera.position()) : rain;
     }
 }

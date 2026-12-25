@@ -5,6 +5,7 @@ import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.LocalTime;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.attribute.EnvironmentAttributeSystem;
 import net.minecraft.world.attribute.EnvironmentAttributes;
@@ -25,6 +26,9 @@ public record Outside(double share, double daylight, boolean airless, double nig
     /** Metres above the datum where the sky begins to turn into space, above all mountains, and where it is space. */
     static final double FROM = 700;
     static final double TO = 1_150;
+    /** Metres above the datum between which a planet's clouds lie (M4), and over which its weather ends. */
+    public static final double CLOUDS_FROM = 260;
+    public static final double CLOUDS_TO = 292;
     /** How brightly the stars shine in space. In a clear night on the ground it is 0.5. */
     private static final float STARS = 0.85F;
     private static final Vector3f WHITE = new Vector3f(1, 1, 1);
@@ -51,6 +55,31 @@ public record Outside(double share, double daylight, boolean airless, double nig
     /** How much of a night Minecraft has, {@code days} before or after noon: 0 to 1. */
     public static double nightAt(double days) {
         return Math.clamp((days - DUSK) / (DARK - DUSK), 0, 1);
+    }
+
+    /** How much of the level's weather there is at {@code position}: none above the clouds, and none without air. */
+    public static double weather(Level level, Vec3 position) {
+        RideShip ship = Plots.at(level, position.x, position.z);
+        if (ship != null && ship.berthed()) {
+            return 0;
+        }
+        Vec3 there = ship == null ? position : Plots.toWorld(level, position);
+        LocalSkies.Place place = LocalSkies.at(there.x, there.z);
+        if (place == null) {
+            return 1;
+        }
+        return place.planet().hasAir() ? weatherAt(there.y - LevelShape.SEA_LEVEL) : 0;
+    }
+
+    /** Whether what falls from the clouds, when it does, falls on {@code pos}: not where the level's weather ends. */
+    public static boolean isBelowTheClouds(Level level, BlockPos pos) {
+        return !UniverseTime.isUniverse(level) || weather(level, Vec3.atCenterOf(pos)) >= 0.5;
+    }
+
+    /** How much weather there is {@code altitude} metres above the datum of a planet with air. */
+    static double weatherAt(double altitude) {
+        double t = Math.clamp((altitude - CLOUDS_FROM) / (CLOUDS_TO - CLOUDS_FROM), 0, 1);
+        return 1 - t * t * (3 - 2 * t);
     }
 
     /** What it is like at {@code position}. */
@@ -86,10 +115,9 @@ public record Outside(double share, double daylight, boolean airless, double nig
             double share = at(level, position).bare();
             return share == 0 ? color : new Vector3f(color).mul((float) (1 - share));
         });
-        builder.addPositionalLayer(EnvironmentAttributes.CLOUD_COLOR, (color, position, biomes) -> {
-            double share = at(level, position).bare();
-            return share == 0 ? color : new Vector4f(color.x(), color.y(), color.z(), color.w() * (float) (1 - share));
-        });
+        // The planet has clouds of its own.
+        builder.addPositionalLayer(EnvironmentAttributes.CLOUD_COLOR,
+                (color, position, biomes) -> new Vector4f(0));
         builder.addPositionalLayer(EnvironmentAttributes.SUNRISE_SUNSET_COLOR, (color, position, biomes) -> {
             double share = at(level, position).bare();
             return share == 0 ? color : new Vector4f(color.x(), color.y(), color.z(), color.w() * (float) (1 - share));

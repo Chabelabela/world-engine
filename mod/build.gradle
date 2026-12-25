@@ -106,6 +106,29 @@ loom {
     }
 }
 
+// Client GameTests take long, so CI runs them in two halves at once: -PclientTests=Air,Far runs only AirClientGameTest and
+// FarClientGameTest, -PclientTestsExcept=Air,Far all others.
+tasks.named('processGametestResources') {
+    def only = providers.gradleProperty('clientTests').map { it.split(',') as List }.orElse([])
+    def except = providers.gradleProperty('clientTestsExcept').map { it.split(',') as List }.orElse([])
+    inputs.property('clientTests', only)
+    inputs.property('clientTestsExcept', except)
+    def file = destinationDir.toPath().resolve('fabric.mod.json').toFile()
+    doLast {
+        def mod = new groovy.json.JsonSlurper().parse(file)
+        def all = mod.entrypoints['fabric-client-gametest']
+        def names = all.collect { it.tokenize('.').last() - 'ClientGameTest' }
+        def unknown = (only.get() + except.get()) - names
+        if (unknown) {
+            throw new GradleException("No such client tests: $unknown. There are $names")
+        }
+        mod.entrypoints['fabric-client-gametest'] = [all, names].transpose().findAll { test, name ->
+            (only.get().isEmpty() || name in only.get()) && !(name in except.get())
+        }.collect { it[0] }
+        file.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mod))
+    }
+}
+
 tasks.configureEach {
     if (name in ['runClient', 'runServer', 'runGameTest', 'runClientGameTest']) {
         dependsOn cargoBuild

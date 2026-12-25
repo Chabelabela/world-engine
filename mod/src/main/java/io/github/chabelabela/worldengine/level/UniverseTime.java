@@ -15,6 +15,7 @@ import net.minecraft.world.attribute.EnvironmentAttributeSystem;
 import net.minecraft.world.clock.ClockInstance;
 import net.minecraft.world.clock.ClockManager;
 import net.minecraft.world.clock.WorldClock;
+import net.minecraft.world.attribute.WeatherAttributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.phys.Vec3;
@@ -71,6 +72,26 @@ public final class UniverseTime {
     /** True while an attribute is being sampled at a position on this thread. */
     public static boolean sampling() {
         return SAMPLED.get() != null;
+    }
+
+    /** The weather of the universe level {@code level} where an attribute is being sampled ({@link Outside#weather}). */
+    public static WeatherAttributes.WeatherAccess weather(Level level, WeatherAttributes.WeatherAccess everywhere) {
+        return new WeatherAttributes.WeatherAccess() {
+            @Override
+            public float rainLevel() {
+                return here(everywhere.rainLevel());
+            }
+
+            @Override
+            public float thunderLevel() {
+                return here(everywhere.thunderLevel());
+            }
+
+            private float here(float amount) {
+                Vec3 position = SAMPLED.get();
+                return amount > 0 && position != null ? amount * (float) Outside.weather(level, position) : amount;
+            }
+        };
     }
 
     /**

@@ -6,11 +6,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import io.github.chabelabela.worldengine.client.air.AirRenderer;
+import io.github.chabelabela.worldengine.client.air.CloudRenderer;
 import io.github.chabelabela.worldengine.client.air.SkyFlash;
 import io.github.chabelabela.worldengine.client.far.FarRenderer;
 import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
+import io.github.chabelabela.worldengine.level.Outside;
 import io.github.chabelabela.worldengine.planet.Planets;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -51,11 +53,12 @@ abstract class SkyRendererMixin {
                 ? SpaceView.at(level, camera.position(), partialTick) : null;
         worldengine$view = view;
         FarTerrain.look(view);
+        CloudRenderer.prepare(level, view, camera.position(), partialTick);
         if (view != null) {
             // Minecraft's sun hurries at some hours and dawdles at others; the air is lit by the real one.
             state.sunAngle = view.sunAngle();
             state.starAngle = view.sunAngle();
-            state.rainBrightness += (float) view.bare() * (1 - state.rainBrightness);
+            state.rainBrightness = 1 - (1 - state.rainBrightness) * (float) Outside.weather(level, camera.position());
             AirRenderer.prepare(level, camera.position(), partialTick,
                     ((SkyFlash) level).worldengine$skyFlashTime() > 0);
         }
@@ -132,6 +135,7 @@ abstract class SkyRendererMixin {
             FarRenderer.draw(renderTarget, worldengine$view, camera.pos, camera.projectionMatrix,
                     state.rainBrightness);
             AirRenderer.draw(renderTarget, worldengine$view, camera);
+            CloudRenderer.upload(camera);
         }
     }
 
