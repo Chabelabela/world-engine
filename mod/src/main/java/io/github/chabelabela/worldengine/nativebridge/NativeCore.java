@@ -27,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 10;
+    public static final int EXPECTED_ABI_VERSION = 11;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -73,6 +73,7 @@ public final class NativeCore {
     private final MethodHandle readShipSpacesFn;
     private final MethodHandle readShipLevelsFn;
     private final NativeOrbits orbits;
+    private final NativeFar far;
 
     private NativeCore(SymbolLookup lib) {
         abiVersionFn = handle(lib, "we_abi_version", FunctionDescriptor.of(JAVA_INT));
@@ -119,6 +120,7 @@ public final class NativeCore {
         readShipSpacesFn = handle(lib, "we_physics_read_ship_spaces", readOfShip);
         readShipLevelsFn = handle(lib, "we_physics_read_ship_levels", readOfShip);
         orbits = new NativeOrbits(lib);
+        far = new NativeFar(lib);
     }
 
     /** Load the library at {@code library} for the lifetime of the JVM and check its ABI version. */
@@ -279,6 +281,11 @@ public final class NativeCore {
     /** The celestial bodies and orbits about them. */
     public NativeOrbits orbits() {
         return orbits;
+    }
+
+    /** The far terrain: tiles of planets' ground, and what they are drawn with. */
+    public NativeFar far() {
+        return far;
     }
 
     /** A new, empty physics world (we-sim): terrain sections and ships, on planets and in orbit, stepped at 60 Hz. */

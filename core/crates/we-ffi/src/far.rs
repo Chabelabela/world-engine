@@ -1,0 +1,272 @@
+//! The far terrain (M4): tiles of it, and the quads they are drawn with. Stateless: no handle, no globals.
+
+use crate::{WE_ERR_INVALID, WE_ERR_NULL, WE_OK, guard};
+use we_frames::{CubeSphere, Face};
+use we_planet::{
+    PARENT_DATA, PlanetKind, Surface, TILE_DATA, Terrain, TileId, fill_tile, tile_quads,
+};
+
+/// The most quads [`we_far_quads`] writes: every top and all four sides of every cell.
+pub const WE_FAR_MAX_QUADS: usize = we_planet::TILE * we_planet::TILE * 5;
+
+const COLUMNS: usize = TILE_DATA * TILE_DATA;
+const PARENT_COLUMNS: usize = PARENT_DATA * PARENT_DATA;
+
+/// The columns of a tile of the far terrain (`we_planet::fill_tile`) of the planet with `cells` blocks per face edge
+/// generated from `seed` as `kind`: tile (`x`, `z`) of `level` on `face`. No trees stand within `bare` blocks of a
+/// face's edge.
+///
+/// Writes 66 × 66 heights and covers, row by row: the tile's 64 × 64 and one more on every side.
+///
+/// Returns `WE_OK`, `WE_ERR_NULL` for a null output, or `WE_ERR_INVALID` if there is no such planet or tile.
+///
+/// # Safety
+/// `out_heights` must be valid for writing 4,356 `i16`s, `out_cover` for as many bytes. Neither needs to be aligned.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn we_far_tile(
+    seed: u64,
+    cells: u32,
+    kind: u32,
+    face: u32,
+    level: u32,
+    x: u32,
+    z: u32,
+    bare: u32,
+    out_heights: *mut i16,
+    out_cover: *mut u8,
+) -> i32 {
+    if out_heights.is_null() || out_cover.is_null() {
+        return WE_ERR_NULL;
+    }
+    let (Some(sphere), Some(kind), Some(face)) = (
+        CubeSphere::try_new(cells),
+        PlanetKind::from_index(kind),
+        u8::try_from(face).ok().and_then(Face::from_index),
+    ) else {
+        return WE_ERR_INVALID;
+    };
+    guard(|| {
+        let id = TileId { face, level, x, z };
+        let Some(tile) = fill_tile(sphere, Terrain::new(seed, kind, sphere), id, bare) else {
+            return WE_ERR_INVALID;
+        };
+        // Byte-wise copies: the caller's buffers need not be aligned.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                tile.heights.as_ptr().cast::<u8>(),
+                out_heights.cast::<u8>(),
+                COLUMNS * size_of::<i16>(),
+            );
+            std::ptr::copy_nonoverlapping(tile.cover.as_ptr(), out_cover, COLUMNS);
+        }
+        WE_OK
+    })
+}
+
+/// The quads a tile is drawn with (`we_planet::tile_quads`), 4 `u32`s each (`we_planet::Quad::pack`).
+///
+/// `heights`, `tops` and `sides` are 66 × 66 columns of the tile, as [`we_far_tile`] writes them, with the colours
+/// (0xRRGGBB) seen of them; `parent_heights`, `parent_tops` and `parent_sides` are 34 × 34 of the next coarser level:
+/// those over the same ground, and one more on every side.
+///
+/// Returns how many quads it wrote, at most [`WE_FAR_MAX_QUADS`]; `WE_ERR_NULL` for a null pointer; or
+/// `WE_ERR_INVALID` if there are more than `capacity`.
+///
+/// # Safety
+/// The inputs must be valid for reading that many values and `out` for writing `4 * capacity` `u32`s, all of them
+/// aligned as their types are.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn we_far_quads(
+    heights: *const i16,
+    tops: *const u32,
+    sides: *const u32,
+    parent_heights: *const i16,
+    parent_tops: *const u32,
+    parent_sides: *const u32,
+    out: *mut u32,
+    capacity: u32,
+) -> i32 {
+    if heights.is_null()
+        || tops.is_null()
+        || sides.is_null()
+        || parent_heights.is_null()
+        || parent_tops.is_null()
+        || parent_sides.is_null()
+        || out.is_null()
+    {
+        return WE_ERR_NULL;
+    }
+    guard(|| {
+        // SAFETY: the caller guarantees that many values, aligned.
+        let (own, parent) = unsafe {
+            (
+                Surface {
+                    heights: std::slice::from_raw_parts(heights, COLUMNS),
+                    tops: std::slice::from_raw_parts(tops, COLUMNS),
+                    sides: std::slice::from_raw_parts(sides, COLUMNS),
+                },
+                Surface {
+                    heights: std::slice::from_raw_parts(parent_heights, PARENT_COLUMNS),
+                    tops: std::slice::from_raw_parts(parent_tops, PARENT_COLUMNS),
+                    sides: std::slice::from_raw_parts(parent_sides, PARENT_COLUMNS),
+                },
+            )
+        };
+        let quads = tile_quads(own, parent);
+        if quads.len() > capacity as usize {
+            return WE_ERR_INVALID;
+        }
+        // SAFETY: the caller guarantees room for `capacity` quads.
+        let out = unsafe { std::slice::from_raw_parts_mut(out.cast::<[u32; 4]>(), quads.len()) };
+        for (place, quad) in out.iter_mut().zip(&quads) {
+            *place = quad.pack();
+        }
+        quads.len() as i32
+    })
+}
+
+/// Where grid points of a face point to from the middle of the planet (`we_frames::CubeSphere::direction`): `points`
+/// has `count` pairs of x and z, `out` gets as many unit vectors along the planet's own axes.
+///
+/// Returns `WE_OK`, `WE_ERR_NULL` for a null pointer with points to work out, or `WE_ERR_INVALID` for a bad `cells` or
+/// face.
+///
+/// # Safety
+/// `points` must be valid for reading `2 * count` `f64`s and `out` for writing `3 * count`. Neither needs to be aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_sphere_directions(
+    cells: u32,
+    face: u32,
+    count: u32,
+    points: *const f64,
+    out: *mut f64,
+) -> i32 {
+    if count > 0 && (points.is_null() || out.is_null()) {
+        return WE_ERR_NULL;
+    }
+    let (Some(sphere), Some(face)) = (
+        CubeSphere::try_new(cells),
+        u8::try_from(face).ok().and_then(Face::from_index),
+    ) else {
+        return WE_ERR_INVALID;
+    };
+    guard(|| {
+        for i in 0..count as usize {
+            // SAFETY: the caller guarantees `count` points and as many results.
+            unsafe {
+                let x = points.add(2 * i).read_unaligned();
+                let z = points.add(2 * i + 1).read_unaligned();
+                let direction = sphere.direction(face, x, z).to_array();
+                for (axis, value) in direction.into_iter().enumerate() {
+                    out.add(3 * i + axis).write_unaligned(value);
+                }
+            }
+        }
+        WE_OK
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::{null, null_mut};
+    use we_planet::Quad;
+
+    fn tile(level: u32, x: u32, z: u32) -> (i32, Vec<i16>, Vec<u8>) {
+        let (mut heights, mut cover) = (vec![0; COLUMNS], vec![0; COLUMNS]);
+        let (h, c) = (heights.as_mut_ptr(), cover.as_mut_ptr());
+        let status = unsafe { we_far_tile(42, 16_384, 0, 1, level, x, z, 144, h, c) };
+        (status, heights, cover)
+    }
+
+    #[test]
+    fn tiles_match_we_planet() {
+        let (status, heights, cover) = tile(3, 4, 5);
+        assert_eq!(status, WE_OK);
+        let sphere = CubeSphere::new(16_384);
+        let terrain = Terrain::new(42, PlanetKind::Terrestrial, sphere);
+        let id = TileId {
+            face: Face::E1,
+            level: 3,
+            x: 4,
+            z: 5,
+        };
+        let real = fill_tile(sphere, terrain, id, 144).unwrap();
+        assert_eq!((heights, cover), (real.heights, real.cover));
+        assert_eq!(tile(9, 0, 0).0, WE_ERR_INVALID);
+        assert_eq!(tile(3, 32, 0).0, WE_ERR_INVALID);
+        let status = unsafe { we_far_tile(42, 16_384, 0, 1, 0, 0, 0, 144, null_mut(), null_mut()) };
+        assert_eq!(status, WE_ERR_NULL);
+        let (mut h, mut c) = (vec![0; COLUMNS], vec![0; COLUMNS]);
+        for (cells, kind, face) in [(16_000, 0, 0), (16_384, 2, 0), (16_384, 0, 6), (7, 0, 0)] {
+            let status = unsafe {
+                we_far_tile(
+                    1,
+                    cells,
+                    kind,
+                    face,
+                    0,
+                    0,
+                    0,
+                    0,
+                    h.as_mut_ptr(),
+                    c.as_mut_ptr(),
+                )
+            };
+            assert_eq!(status, WE_ERR_INVALID, "{cells} {kind} {face}");
+        }
+    }
+
+    #[test]
+    fn quads_come_back_packed() {
+        let heights: Vec<i16> = (0..COLUMNS).map(|i| (i % TILE_DATA / 9) as i16).collect();
+        let colors = vec![0x123456; COLUMNS];
+        let parent = vec![3; PARENT_COLUMNS];
+        let call = |out: &mut Vec<u32>, heights: *const i16| unsafe {
+            we_far_quads(
+                heights,
+                colors.as_ptr(),
+                colors.as_ptr(),
+                parent.as_ptr(),
+                colors.as_ptr(),
+                colors.as_ptr(),
+                out.as_mut_ptr(),
+                out.len() as u32 / 4,
+            )
+        };
+        let mut out = vec![u32::MAX; WE_FAR_MAX_QUADS * 4];
+        let count = call(&mut out, heights.as_ptr());
+        assert!(count > 16);
+        let quads: Vec<Quad> = out[..count as usize * 4]
+            .chunks_exact(4)
+            .map(|w| Quad::unpack([w[0], w[1], w[2], w[3]]).unwrap())
+            .collect();
+        assert!(quads.iter().all(|q| q.color == [0x123456; 2]));
+        assert!(out[count as usize * 4..].iter().all(|w| *w == u32::MAX));
+        assert_eq!(call(&mut vec![0; 40], heights.as_ptr()), WE_ERR_INVALID);
+        assert_eq!(call(&mut out, null()), WE_ERR_NULL);
+    }
+
+    #[test]
+    fn directions_match_we_frames() {
+        let points = [0.0, 0.0, 8_192.0, 8_192.0, 1_000.5, 16_384.0];
+        let mut out = [f64::NAN; 9];
+        let status =
+            unsafe { we_sphere_directions(16_384, 4, 3, points.as_ptr(), out.as_mut_ptr()) };
+        assert_eq!(status, WE_OK);
+        let sphere = CubeSphere::new(16_384);
+        for (point, there) in points.chunks_exact(2).zip(out.chunks_exact(3)) {
+            let real = sphere.direction(Face::from_index(4).unwrap(), point[0], point[1]);
+            assert_eq!(real.to_array(), there);
+        }
+        let bad = |cells, face, count, points: *const f64| unsafe {
+            we_sphere_directions(cells, face, count, points, null_mut())
+        };
+        assert_eq!(bad(16_384, 0, 0, null()), WE_OK);
+        assert_eq!(bad(16_384, 0, 1, null()), WE_ERR_NULL);
+        assert_eq!(bad(16_384, 6, 0, null()), WE_ERR_INVALID);
+        assert_eq!(bad(3, 0, 0, null()), WE_ERR_INVALID);
+    }
+}

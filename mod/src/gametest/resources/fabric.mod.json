@@ -20,7 +20,8 @@
       "io.github.chabelabela.worldengine.gametest.ShipSeamGameTests",
       "io.github.chabelabela.worldengine.gametest.WeightGameTests",
       "io.github.chabelabela.worldengine.gametest.OrbitGameTests",
-      "io.github.chabelabela.worldengine.gametest.SpaceGameTests"
+      "io.github.chabelabela.worldengine.gametest.SpaceGameTests",
+      "io.github.chabelabela.worldengine.gametest.FarGameTests"
     ],
     "fabric-client-gametest": [
       "io.github.chabelabela.worldengine.gametest.client.SkyClientGameTest",

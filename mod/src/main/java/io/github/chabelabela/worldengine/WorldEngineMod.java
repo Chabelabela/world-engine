@@ -1,6 +1,8 @@
 package io.github.chabelabela.worldengine;
 
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.far.FarPayloads;
+import io.github.chabelabela.worldengine.level.FarTiles;
 import io.github.chabelabela.worldengine.level.Globes;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseBiomeSource;
@@ -54,6 +56,7 @@ public final class WorldEngineMod implements ModInitializer {
         // Ship payloads too, so clients and servers agree on them whether or not either has the core.
         ShipPayloads.register();
         SpacePayloads.register();
+        FarPayloads.register();
 
         NativeCore loaded = loadCore();
         core = loaded;
@@ -61,6 +64,7 @@ public final class WorldEngineMod implements ModInitializer {
             SeamCrossingHandler.register();
             ShipHost.register(loaded);
             Globes.register();
+            FarTiles.register();
             ServerLifecycleEvents.SERVER_STARTED.register(server -> checkWorldStamp(server, loaded));
         }
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->

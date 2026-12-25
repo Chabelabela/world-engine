@@ -13,9 +13,13 @@
 mod columns;
 mod hash;
 mod noise;
+mod quads;
 mod terrain;
+mod tiles;
 
 pub use columns::{ColumnsError, MAX_COLUMNS, fill_columns};
 pub use hash::{hash3, layer_seed, mix};
 pub use noise::{fbm, gradient};
+pub use quads::{BLOCK, Facing, HEIGHT_OFFSET, PARENT_DATA, Quad, Surface, tile_quads};
 pub use terrain::{Biome, Column, MAX_HEIGHT, MIN_HEIGHT, PlanetKind, TERRAIN_VERSION, Terrain};
+pub use tiles::{LEAVES, TILE, TILE_DATA, TileData, TileId, column_of, fill_tile, top_level};
