@@ -125,7 +125,7 @@ public final class AirRenderer {
             uniforms.rotate();
         }
         // The far terrain or a ball stands for the ground; without either, nothing does near it.
-        boolean shown = FarTerrain.shows(sight.body()) && (view.share() == 1 || !sight.own() || FarTerrain.fills());
+        boolean shown = FarTerrain.shows(sight.body()) && (view.share() == 1 || !sight.own() || FarTerrain.known());
         boolean far = shown || !sight.own();
         double ground = far ? 1 : GlobeRenderer.knows(sight.body()) ? view.share() : 0;
         try (GpuBufferSlice.MappedView bytes = uniforms.currentBuffer().map(false, true)) {

@@ -96,7 +96,8 @@ public final class CloudRenderer {
     public static void prepare(ClientLevel level, SpaceView view, Vec3 camera,
             float partialTick) {
         sight = null;
-        CloudStatus status = Minecraft.getInstance().options.getCloudStatus();
+        // What the player chose. With a shaderpack that has clouds of its own Iris says there are none to be drawn.
+        CloudStatus status = Minecraft.getInstance().options.cloudStatus().get();
         if (view != null && status != CloudStatus.OFF) {
             for (SpaceView.Sight one : view.sights()) {
                 if (Planets.ALL.get(one.body()).hasAir()) {

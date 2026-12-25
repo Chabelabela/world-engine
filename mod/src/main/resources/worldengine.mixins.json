@@ -38,6 +38,7 @@
     "client.FogRendererMixin",
     "client.GameRendererMixin",
     "client.InventoryScreenMixin",
+    "client.IrisWorldTimeMixin",
     "client.LevelExtractorMixin",
     "client.LevelRendererMixin",
     "client.LivingEntityRendererMixin",

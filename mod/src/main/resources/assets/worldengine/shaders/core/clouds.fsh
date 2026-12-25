@@ -98,8 +98,13 @@ bool march(vec3 way, float along, float aside2, float from, float to, int side, 
         float next = min(min(byEast, bySouth), to);
         tall = thick(densityAt(face, cell));
         if (tall > 0.0) {
-            float height = length(place) - Eye.w;
-            if (height <= tall) {
+            // Where the line of sight goes in through this height and out again. That is the same for all cells as high:
+            // told by the place itself, there would be sides to see here and there where two of them meet.
+            float top = Eye.w + tall;
+            float half2 = top * top - aside2;
+            float half1 = sqrt(max(half2, 0.0));
+            float down = -along - half1;
+            if (half2 > 0.0 && down < t && t < -along + half1) {
                 if (!within) {
                     at = t;
                     seen = side;
@@ -107,10 +112,7 @@ bool march(vec3 way, float along, float aside2, float from, float to, int side, 
                 }
             } else {
                 within = false;
-                float top = Eye.w + tall;
-                float half2 = top * top - aside2;
-                float down = half2 > 0.0 ? -along - sqrt(half2) : -1.0;
-                if (down > t && down < next) {
+                if (half2 > 0.0 && down >= t && down < next) {
                     at = down;
                     seen = TOP_SIDE;
                     return true;

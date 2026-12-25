@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.client.far;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.client.ShaderPacks;
 import io.github.chabelabela.worldengine.client.Clock;
 import io.github.chabelabela.worldengine.client.far.TileTree.Node;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
@@ -89,6 +90,8 @@ public final class FarTerrain {
     private static Detail detail = new Detail(FarSettings.NORMAL.reach);
     private static int meshing;
     private static boolean filled;
+    /** Whether a shaderpack draws the level. */
+    private static boolean packed;
 
     private FarTerrain() {
     }
@@ -136,8 +139,16 @@ public final class FarTerrain {
         return planet != null && planet.ready();
     }
 
-    /** Whether the ground goes on beyond Minecraft's chunks where the camera is. */
+    /**
+     * Whether the ground goes on beyond Minecraft's chunks where the camera is, and they give way to it. Not to one that
+     * is only drawn over a shaderpack's picture.
+     */
     public static boolean fills() {
+        return filled && !packed;
+    }
+
+    /** Whether there is ground to be drawn all around the camera. */
+    public static boolean known() {
         return filled;
     }
 
@@ -163,8 +174,9 @@ public final class FarTerrain {
         filled = false;
         OtherHorizons.update(view != null && FarSettings.get() != FarSettings.OFF
                 && ClientPlayNetworking.canSend(FarPayloads.Ask.TYPE));
+        packed = ShaderPacks.inUse();
         choose(view);
-        if (filled) {
+        if (fills()) {
             Minecraft minecraft = Minecraft.getInstance();
             ChunkCover.update(minecraft.level, minecraft.gameRenderer.mainCamera().position(),
                     Clock.seconds());

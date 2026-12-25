@@ -114,6 +114,19 @@ public final class UniverseTime {
         builder.addPositionalLayer(attribute, (value, position, interpolator) -> value);
     }
 
+    /**
+     * What a clock reads at {@code position} when the world's reads {@code worldTicks}: the local time there, or on a
+     * ship in space the one that its sunlight stands for.
+     */
+    public static long localTicks(Level level, Vec3 position, long worldTicks) {
+        RideShip ship = Plots.at(level, position.x, position.z);
+        if (ship != null && ship.berthed()) {
+            return Daylight.ticks(ship.daylight());
+        }
+        LocalSkies.Place place = LocalSkies.at(position.x, position.z);
+        return place == null ? worldTicks : place.planet().localTicks(worldTicks, place.sky().longitude());
+    }
+
     /** Clocks that read the local time where an attribute is being sampled, or the world's time elsewhere. */
     public static final class LocalClocks implements ClockManager {
         private final ClockManager world;
@@ -131,16 +144,7 @@ public final class UniverseTime {
             if (position == null) {
                 return instance;
             }
-            RideShip ship = Plots.at(level, position.x, position.z);
-            if (ship != null && ship.berthed()) {
-                return new LocalClock(Daylight.ticks(ship.daylight()), instance);
-            }
-            LocalSkies.Place place = LocalSkies.at(position.x, position.z);
-            if (place == null) {
-                return instance;
-            }
-            return new LocalClock(place.planet().localTicks(instance.totalTicks(), place.sky().longitude()),
-                    instance);
+            return new LocalClock(localTicks(level, position, instance.totalTicks()), instance);
         }
     }
 

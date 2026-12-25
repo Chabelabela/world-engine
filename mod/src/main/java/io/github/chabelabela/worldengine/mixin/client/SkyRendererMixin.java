@@ -2,9 +2,13 @@ package io.github.chabelabela.worldengine.mixin.client;
 
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.commands.RenderPass;
+import io.github.chabelabela.worldengine.client.OverPack;
+import io.github.chabelabela.worldengine.client.PlanetSky;
+import io.github.chabelabela.worldengine.client.ShaderPacks;
 import io.github.chabelabela.worldengine.client.air.AirRenderer;
 import io.github.chabelabela.worldengine.client.air.CloudRenderer;
 import io.github.chabelabela.worldengine.client.air.SkyFlash;
@@ -14,6 +18,8 @@ import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
 import io.github.chabelabela.worldengine.level.Outside;
 import io.github.chabelabela.worldengine.planet.Planets;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -39,12 +45,21 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * are those of the air before them (M4, {@link AirRenderer}).
  */
 @Mixin(SkyRenderer.class)
-abstract class SkyRendererMixin {
+abstract class SkyRendererMixin implements PlanetSky {
     @Shadow
     @Final
     private RenderTarget renderTarget;
     @Unique
     private SpaceView worldengine$view;
+    /** Whether the planets are drawn over a shaderpack's picture now. */
+    @Unique
+    private boolean worldengine$over;
+
+    @Shadow
+    private void renderSunMoonAndStars(RenderPass pass, PoseStack poseStack, float sunAngle, float moonAngle,
+            float starAngle, MoonPhase moonPhase, float rainBrightness, float starBrightness) {
+        throw new AssertionError();
+    }
 
     @Inject(method = "extractRenderState", at = @At("TAIL"))
     private void worldengine$lookOut(ClientLevel level, float partialTick, Camera camera, SkyRenderState state,
@@ -64,10 +79,14 @@ abstract class SkyRendererMixin {
         }
     }
 
-    /** Whether the sky is drawn as the air makes it look, and not as Minecraft's: not from under water. */
+    /**
+     * Whether the sky is drawn as the air makes it look, and not as Minecraft's: not from under water, and not while a
+     * shaderpack draws its own.
+     */
     @Unique
     private boolean worldengine$aired() {
-        return worldengine$view != null && worldengine$camera().fogType == FogType.NONE;
+        return worldengine$view != null && worldengine$camera().fogType == FogType.NONE
+                && (worldengine$over || !ShaderPacks.inUse());
     }
 
     @Unique
@@ -116,7 +135,8 @@ abstract class SkyRendererMixin {
     private boolean worldengine$ownMoon(SkyRenderer renderer, RenderPass pass, MoonPhase phase, float rainBrightness,
             PoseStack poseStack) {
         int moon = Planets.ALL.indexOf(Planets.MOON);
-        return worldengine$view == null || !FarTerrain.shows(moon) && !GlobeRenderer.knows(moon);
+        return worldengine$view == null || !worldengine$aired() && ShaderPacks.inUse()
+                || !FarTerrain.shows(moon) && !GlobeRenderer.knows(moon);
     }
 
     @Inject(method = "renderSunMoonAndStars", at = @At("TAIL"))
@@ -131,11 +151,41 @@ abstract class SkyRendererMixin {
     @Inject(method = "render", at = @At("TAIL"))
     private void worldengine$farTerrain(GpuBufferSlice skyFog, SkyRenderState state, CallbackInfo ci) {
         if (worldengine$aired()) {
-            CameraRenderState camera = worldengine$camera();
-            FarRenderer.draw(renderTarget, worldengine$view, camera.pos, camera.projectionMatrix,
-                    state.rainBrightness);
-            AirRenderer.draw(renderTarget, worldengine$view, camera);
-            CloudRenderer.upload(camera);
+            worldengine$drawPlanets(renderTarget, state, worldengine$camera());
+        }
+    }
+
+    @Unique
+    private void worldengine$drawPlanets(RenderTarget target, SkyRenderState state, CameraRenderState camera) {
+        FarRenderer.draw(target, worldengine$view, camera.pos, camera.projectionMatrix, state.rainBrightness);
+        AirRenderer.draw(target, worldengine$view, camera);
+        CloudRenderer.upload(camera);
+    }
+
+    @Override
+    public void worldengine$overPack(SkyRenderState state, CameraRenderState camera) {
+        if (worldengine$view == null || !ShaderPacks.inUse() || camera.fogType != FogType.NONE) {
+            return;
+        }
+        double share = OverPack.share(worldengine$view);
+        if (share == 0) {
+            return;
+        }
+        worldengine$over = true;
+        try {
+            OverPack.draw(renderTarget, camera, share, target -> {
+                try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                        () -> "World Engine sky", target.getColorTextureView(), Optional.empty(),
+                        target.getDepthTextureView(), OptionalDouble.empty())) {
+                    RenderSystem.bindDefaultUniforms(pass);
+                    renderSunMoonAndStars(pass, new PoseStack(), state.sunAngle, state.moonAngle, state.starAngle,
+                            state.moonPhase, state.rainBrightness, state.starBrightness);
+                }
+                worldengine$drawPlanets(target, state, camera);
+                CloudRenderer.draw(target);
+            });
+        } finally {
+            worldengine$over = false;
         }
     }
 
