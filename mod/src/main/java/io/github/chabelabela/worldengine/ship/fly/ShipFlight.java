@@ -1,29 +1,39 @@
 package io.github.chabelabela.worldengine.ship.fly;
 
+import io.github.chabelabela.worldengine.content.LandingLegBlock;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
+import io.github.chabelabela.worldengine.nativebridge.FlightParts;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
-import io.github.chabelabela.worldengine.nativebridge.ShipForce;
+import io.github.chabelabela.worldengine.nativebridge.ShipTank;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Flies and steers a host's ships: works their throttles, rudders and ballast tanks as their pilots do, and gives the
- * physics world what their parts do whenever that changes. A ship nobody sits in keeps its throttle, its wheels go on
- * holding it, and its pumps its depth.
+ * Flies and steers a host's ships: works their throttles, rudders, legs and ballast tanks as their pilots do, and gives
+ * the physics world what their parts do whenever that changes. A ship nobody sits in keeps its throttle, its reaction
+ * wheels go on holding it, its pumps its depth, and its brakes are on.
  */
 public final class ShipFlight {
     /** The throttle goes from nothing to full in this many ticks. */
     static final int THROTTLE_TICKS = 20;
 
-    /** All that decides what a ship's thrusters and wheels do; {@code parts} is its {@link ShipParts#version}. */
-    private record Controls(int parts, float throttle, boolean assist, Vec3 command) {
+    /** All that decides what a ship has at work to fly; {@code parts} is its {@link ShipParts#version}. */
+    private record Working(int parts, float throttle, boolean braked) {
+    }
+
+    /** All that decides how it is steered. */
+    private record Steered(int parts, boolean assist, Vec3 command, Vec3 push) {
     }
 
     /** All that decides what its parts in the water do. */
@@ -32,8 +42,11 @@ public final class ShipFlight {
 
     /** What is remembered of a ship from tick to tick. */
     private static final class Memory {
-        Controls controls;
+        Working working;
+        Steered steered;
         Fitted fitted;
+        /** The {@link ShipParts#tankVersion} that the physics world has the tanks of. */
+        Integer tanks;
         /** 1 or -1 while the throttle stays at zero because it came there that way and is still pushed on, or 0. */
         int stopped;
         final DepthHold depth = new DepthHold();
@@ -48,10 +61,13 @@ public final class ShipFlight {
         }
     }
 
+    private final ServerLevel level;
     private final PhysicsThread physics;
     private final Map<Integer, Memory> memories = new HashMap<>();
 
-    public ShipFlight(PhysicsThread physics) {
+    /** Flies ships whose plots are in {@code level}. */
+    public ShipFlight(ServerLevel level, PhysicsThread physics) {
+        this.level = level;
         this.physics = physics;
     }
 
@@ -66,7 +82,10 @@ public final class ShipFlight {
         ShipParts parts = ship.parts();
         boolean assist = ship.assist();
         boolean cut = false;
+        boolean gear = false;
+        boolean piloted = false;
         Vec3 command = Vec3.ZERO;
+        Vec3 push = Vec3.ZERO;
         int lever = 0;
         int turn = 0;
         int lean = 0;
@@ -76,7 +95,10 @@ public final class ShipFlight {
             if (seat.ship() == ship) {
                 PilotKeys keys = seat.takeKeys();
                 forward = seat.facing();
+                piloted = true;
                 command = command.add(keys.command(forward));
+                push = push.add(keys.push(forward));
+                gear ^= (keys.bits() & PilotKeys.GEAR) != 0;
                 lever += keys.lever();
                 turn += keys.turn();
                 lean += keys.lean();
@@ -97,18 +119,26 @@ public final class ShipFlight {
         changed |= ballast != ship.ballast();
         ship.setBallast(ballast);
 
+        if (gear) {
+            fold(ship);
+        }
+        giveTanks(memory, ship);
+
         int id = ship.id();
-        Controls controls = new Controls(parts.version(), throttle, assist, new Vec3(Mth.clamp(command.x, -1, 1),
-                Mth.clamp(command.y, -1, 1), Mth.clamp(command.z, -1, 1)));
-        if (!controls.equals(memory.controls)) {
-            memory.controls = controls;
-            List<ShipForce> forces = parts.forces(Math.max(throttle, 0));
+        Working working = new Working(parts.version(), Math.max(throttle, 0),
+                !piloted || throttle == 0 && lever < 0);
+        if (!working.equals(memory.working)) {
+            memory.working = working;
+            FlightParts flight = parts.flight(working.throttle, working.braked ? 1 : 0);
+            physics.submit(world -> world.setShipParts(id, flight));
+        }
+        Steered steered = new Steered(parts.version(), assist, unit(command), unit(push));
+        if (!steered.equals(memory.steered)) {
+            memory.steered = steered;
+            ship.setCommand(steered.command, steered.push);
             double torque = parts.torque();
-            physics.submit(world -> {
-                world.setShipControls(id, forces, 0, 0, 0);
-                world.setShipSteering(id, torque, controls.command.x, controls.command.y, controls.command.z,
-                        controls.assist);
-            });
+            physics.submit(world -> world.setShipSteering(id, torque, steered.command.x, steered.command.y,
+                    steered.command.z, steered.assist, steered.push.x, steered.push.y, steered.push.z));
         }
         Fitted fitted = new Fitted(parts.version(), throttle, ship.helm(), ballast);
         if (!fitted.equals(memory.fitted)) {
@@ -117,6 +147,44 @@ public final class ShipFlight {
             physics.submit(world -> world.setShipFittings(id, fittings));
         }
         return changed;
+    }
+
+    private static Vec3 unit(Vec3 v) {
+        return new Vec3(Mth.clamp(v.x, -1, 1), Mth.clamp(v.y, -1, 1), Mth.clamp(v.z, -1, 1));
+    }
+
+    /** Folds all legs of {@code ship} out, or in if they are. */
+    private void fold(ShipRecord ship) {
+        List<ShipParts.Leg> legs = List.copyOf(ship.parts().legs());
+        boolean out = legs.stream().anyMatch(leg -> !leg.out());
+        for (ShipParts.Leg leg : legs) {
+            BlockPos pos = ship.anchor().offset(leg.x(), leg.y(), leg.z());
+            BlockState state = level.getBlockState(pos);
+            if (leg.out() != out && state.getBlock() instanceof LandingLegBlock) {
+                LandingLegBlock.fold(level, pos, state, out);
+            }
+        }
+    }
+
+    /** Tells the physics world of {@code ship}'s tanks if they have changed. It knows best what is in those it had. */
+    private void giveTanks(Memory memory, ShipRecord ship) {
+        ShipParts parts = ship.parts();
+        if (memory.tanks != null && memory.tanks == parts.tankVersion()) {
+            return;
+        }
+        boolean first = memory.tanks == null;
+        memory.tanks = parts.tankVersion();
+        if (first && parts.tanks().isEmpty()) {
+            return;
+        }
+        List<ShipTank> tanks = new ArrayList<>(parts.tanks().size());
+        for (ShipParts.Tank tank : parts.tanks()) {
+            tanks.add(new ShipTank(tank.x(), tank.y(), tank.z(), tank.oxidizer(), 0, tank.capacity(),
+                    ship.propellant().in(tank)));
+        }
+        int id = ship.id();
+        physics.submit(world -> world.setShipTanks(id, tanks));
+        ship.propellant().told(parts.tanks(), physics.queuedTicks());
     }
 
     /**
@@ -146,7 +214,7 @@ public final class ShipFlight {
      */
     private static double ballast(Memory memory, ShipRecord ship, int way) {
         ShipParts parts = ship.parts();
-        double most = parts.tanks() * ShipParts.TANK;
+        double most = parts.ballastTanks() * ShipParts.TANK;
         double now = Math.min(ship.ballast(), most);
         double rate = parts.pumps() * ShipParts.PUMPING * 1000 / 20;
         Afloat afloat = ship.afloat();

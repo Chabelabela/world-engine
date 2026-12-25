@@ -1,0 +1,225 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "worldengine:block/landing_leg",
+    "plate": "worldengine:block/landing_leg",
+    "strut": "worldengine:block/landing_leg_strut",
+    "rod": "worldengine:block/landing_leg_rod",
+    "foot": "worldengine:block/landing_leg_foot"
+  },
+  "elements": [
+    {
+      "from": [
+        6.5,
+        15.0,
+        6.5
+      ],
+      "to": [
+        9.5,
+        32.0,
+        9.5
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            6.5,
+            6.5,
+            9.5,
+            9.5
+          ],
+          "texture": "#strut"
+        },
+        "up": {
+          "uv": [
+            6.5,
+            6.5,
+            9.5,
+            9.5
+          ],
+          "texture": "#strut"
+        },
+        "north": {
+          "uv": [
+            6.5,
+            0,
+            9.5,
+            16
+          ],
+          "texture": "#strut"
+        },
+        "south": {
+          "uv": [
+            6.5,
+            0,
+            9.5,
+            16
+          ],
+          "texture": "#strut"
+        },
+        "west": {
+          "uv": [
+            6.5,
+            0,
+            9.5,
+            16
+          ],
+          "texture": "#strut"
+        },
+        "east": {
+          "uv": [
+            6.5,
+            0,
+            9.5,
+            16
+          ],
+          "texture": "#strut"
+        }
+      }
+    },
+    {
+      "from": [
+        7.1,
+        3.0,
+        7.1
+      ],
+      "to": [
+        8.9,
+        15.0,
+        8.9
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            7.1,
+            7.1,
+            8.9,
+            8.9
+          ],
+          "texture": "#rod"
+        },
+        "up": {
+          "uv": [
+            7.1,
+            7.1,
+            8.9,
+            8.9
+          ],
+          "texture": "#rod"
+        },
+        "north": {
+          "uv": [
+            7.1,
+            1.0,
+            8.9,
+            13.0
+          ],
+          "texture": "#rod"
+        },
+        "south": {
+          "uv": [
+            7.1,
+            1.0,
+            8.9,
+            13.0
+          ],
+          "texture": "#rod"
+        },
+        "west": {
+          "uv": [
+            7.1,
+            1.0,
+            8.9,
+            13.0
+          ],
+          "texture": "#rod"
+        },
+        "east": {
+          "uv": [
+            7.1,
+            1.0,
+            8.9,
+            13.0
+          ],
+          "texture": "#rod"
+        }
+      }
+    },
+    {
+      "from": [
+        4.4,
+        2.3,
+        4.4
+      ],
+      "to": [
+        11.6,
+        3.7,
+        11.6
+      ],
+      "rotation": {
+        "origin": [
+          8,
+          3.0,
+          8
+        ],
+        "axis": "x",
+        "angle": -30
+      },
+      "faces": {
+        "down": {
+          "uv": [
+            4.4,
+            4.4,
+            11.6,
+            11.6
+          ],
+          "texture": "#foot"
+        },
+        "up": {
+          "uv": [
+            4.4,
+            4.4,
+            11.6,
+            11.6
+          ],
+          "texture": "#foot"
+        },
+        "north": {
+          "uv": [
+            4.4,
+            12.3,
+            11.6,
+            13.7
+          ],
+          "texture": "#foot"
+        },
+        "south": {
+          "uv": [
+            4.4,
+            12.3,
+            11.6,
+            13.7
+          ],
+          "texture": "#foot"
+        },
+        "west": {
+          "uv": [
+            4.4,
+            12.3,
+            11.6,
+            13.7
+          ],
+          "texture": "#foot"
+        },
+        "east": {
+          "uv": [
+            4.4,
+            12.3,
+            11.6,
+            13.7
+          ],
+          "texture": "#foot"
+        }
+      }
+    }
+  ]
+}

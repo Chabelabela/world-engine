@@ -16,7 +16,9 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 
@@ -33,6 +35,17 @@ public final class WorldEngineBlocks {
     private static Block ballastTank;
     private static Block pump;
     private static Block artificialGravity;
+    private static Block vacuumEngine;
+    private static Block fuelTank;
+    private static Block oxidizerTank;
+    private static Block endlessTank;
+    private static Block gasJets;
+    private static Block wing;
+    private static Block landingLeg;
+    private static Block landingWheel;
+    private static Block airframe;
+    private static Block airframeStairs;
+    private static Block airframeSlab;
     private static EntityType<SeatEntity> seat;
 
     private WorldEngineBlocks() {
@@ -79,6 +92,50 @@ public final class WorldEngineBlocks {
         return artificialGravity;
     }
 
+    public static Block vacuumEngine() {
+        return vacuumEngine;
+    }
+
+    public static Block fuelTank() {
+        return fuelTank;
+    }
+
+    public static Block oxidizerTank() {
+        return oxidizerTank;
+    }
+
+    public static Block endlessTank() {
+        return endlessTank;
+    }
+
+    public static Block gasJets() {
+        return gasJets;
+    }
+
+    public static Block wing() {
+        return wing;
+    }
+
+    public static Block landingLeg() {
+        return landingLeg;
+    }
+
+    public static Block landingWheel() {
+        return landingWheel;
+    }
+
+    public static Block airframe() {
+        return airframe;
+    }
+
+    public static Block airframeStairs() {
+        return airframeStairs;
+    }
+
+    public static Block airframeSlab() {
+        return airframeSlab;
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
@@ -100,6 +157,18 @@ public final class WorldEngineBlocks {
         pump = register("pump", Block::new, metal());
         artificialGravity = register("artificial_gravity", ArtificialGravityBlock::new,
                 metal().lightLevel(state -> state.getValue(ArtificialGravityBlock.POWERED) ? 7 : 0));
+        vacuumEngine = register("vacuum_engine", ThrusterBlock::new, metal().noOcclusion());
+        fuelTank = register("fuel_tank", Block::new, metal());
+        oxidizerTank = register("oxidizer_tank", Block::new, metal());
+        endlessTank = register("endless_tank", Block::new, metal());
+        gasJets = register("gas_jets", GasJetsBlock::new, metal().noOcclusion());
+        wing = register("wing", WingBlock::new, metal().noOcclusion());
+        landingLeg = register("landing_leg", LandingLegBlock::new, metal().noOcclusion());
+        landingWheel = register("landing_wheel", LandingWheelBlock::new, metal().noOcclusion());
+        airframe = register("airframe", Block::new, metal());
+        airframeStairs = register("airframe_stairs",
+                properties -> new StairBlock(airframe.defaultBlockState(), properties), metal());
+        airframeSlab = register("airframe_slab", SlabBlock::new, metal());
         CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
                 .register(output -> ALL.forEach(output::accept));
 

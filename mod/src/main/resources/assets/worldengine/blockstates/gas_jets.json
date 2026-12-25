@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "worldengine:block/gas_jets"
+    },
+    "facing=south": {
+      "model": "worldengine:block/gas_jets",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "worldengine:block/gas_jets",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "worldengine:block/gas_jets",
+      "y": 90
+    },
+    "facing=up": {
+      "model": "worldengine:block/gas_jets",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "worldengine:block/gas_jets",
+      "x": 90
+    }
+  }
+}

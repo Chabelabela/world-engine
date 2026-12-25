@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.core.Vec3i;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.phys.Vec3;
@@ -14,7 +15,7 @@ final class PartSound extends AbstractTickableSoundInstance {
     private static final float STEP = 0.08F;
 
     enum Kind {
-        THRUSTERS("thruster"), PROPELLERS("propeller");
+        THRUSTERS("thruster"), PROPELLERS("propeller"), JETS("gas_jets");
 
         private final SoundEvent event;
 
@@ -24,19 +25,32 @@ final class PartSound extends AbstractTickableSoundInstance {
 
         /** How many {@code ship} has. */
         private int count(ClientShip ship) {
-            return this == THRUSTERS ? ship.parts.thrusters().size() : ship.parts.propellers().size();
+            return switch (this) {
+                case THRUSTERS -> ship.parts.thrusters().size();
+                case PROPELLERS -> ship.parts.propellers().size();
+                case JETS -> ship.parts.jets().size();
+            };
         }
 
         /** Adds up how hard they run, and where. */
         private Running of(ClientShip ship) {
             Running running = new Running();
-            if (this == THRUSTERS) {
-                for (ShipParts.Thruster t : ship.parts.thrusters()) {
-                    running.add(t.x(), t.y(), t.z(), t.power(ship.throttle()));
+            switch (this) {
+                case THRUSTERS -> {
+                    for (ShipParts.Thruster t : ship.parts.thrusters()) {
+                        running.add(t.x(), t.y(), t.z(), ship.fed() ? t.power(ship.throttle()) : 0);
+                    }
                 }
-            } else {
-                for (ShipParts.Propeller p : ship.parts.propellers()) {
-                    running.add(p.x(), p.y(), p.z(), Math.abs(p.power(ship.throttle())));
+                case PROPELLERS -> {
+                    for (ShipParts.Propeller p : ship.parts.propellers()) {
+                        running.add(p.x(), p.y(), p.z(), Math.abs(p.power(ship.throttle())));
+                    }
+                }
+                case JETS -> {
+                    boolean on = ship.fed() && !(ship.command().equals(Vec3i.ZERO) && ship.push().equals(Vec3i.ZERO));
+                    for (ShipParts.Jets j : ship.parts.jets()) {
+                        running.add(j.x(), j.y(), j.z(), on ? 1 : 0);
+                    }
                 }
             }
             return running;

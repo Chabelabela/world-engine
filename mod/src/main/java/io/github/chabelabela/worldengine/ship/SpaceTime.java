@@ -181,7 +181,7 @@ public final class SpaceTime {
             Integer last = before.get(ship.id());
             ends |= last != null && last != state.orbit().body()
                     && (pilots.isEmpty() || pilots.containsValue(ship.id()));
-            ends |= !ship.parts().forces(Math.max(ship.throttle(), 0)).isEmpty();
+            ends |= ship.burns();
             // Never more than half the way at once, as what is known of it is a tick or two old.
             double left = latest.clock().ships() + state.orbit().untilLow() - flown - LEAD;
             most = Math.min(most, left / 2 * TICKS_PER_SECOND);

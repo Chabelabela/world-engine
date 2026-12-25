@@ -4,6 +4,7 @@ import com.google.common.primitives.Doubles;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
+import io.github.chabelabela.worldengine.nativebridge.ShipAir;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
@@ -11,6 +12,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
 import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
+import io.github.chabelabela.worldengine.ship.fly.PropellantAboard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
@@ -21,6 +23,7 @@ import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * One ship as the server keeps it: its id, its {@link Shipyard} plot, the box its blocks fill around the plot's
@@ -48,13 +51,15 @@ public final class ShipRecord implements RideShip {
             Codec.doubleRange(0, Double.MAX_VALUE).optionalFieldOf("ballast", 0.0).forGetter(ShipRecord::ballast),
             Codec.INT.optionalFieldOf("orbits").forGetter(s -> Optional.ofNullable(s.orbit).map(ShipOrbit::body)),
             Codec.DOUBLE.listOf(13, 13).optionalFieldOf("in_orbit").forGetter(
-                    s -> Optional.ofNullable(s.inOrbit).map(ShipRecord::motionList)))
+                    s -> Optional.ofNullable(s.inOrbit).map(ShipRecord::motionList)),
+            Codec.DOUBLE.listOf().optionalFieldOf("propellant", List.of()).forGetter(s -> s.propellant.save()))
             .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water, ballast, orbits,
-                    inOrbit) -> {
+                    inOrbit, propellant) -> {
                 ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
                         new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
                 ship.setControls(throttle, assist);
                 ship.setBallast(ballast);
+                ship.propellant.load(propellant);
                 ship.water = water.size() % 4 == 0 ? Doubles.toArray(water) : new double[0];
                 if (orbits.isPresent() && inOrbit.isPresent()) {
                     ship.setOrbit(new ShipOrbit(orbits.get(), 0, 0), motionOf(inOrbit.get()));
@@ -84,6 +89,12 @@ public final class ShipRecord implements RideShip {
     private boolean assist = true;
     private Helm helm = Helm.MIDSHIPS;
     private double ballast;
+    private final PropellantAboard propellant = new PropellantAboard();
+    /** How hard the pilot turns the ship about each of its axes and has gas jets push it along each, -1 to 1. */
+    private Vec3 command = Vec3.ZERO;
+    private Vec3 push = Vec3.ZERO;
+    private ShipAir air = ShipAir.NONE;
+    private long weighedSince = -1;
     private double gravity;
     private Afloat afloat = Afloat.NOT;
     private ShipHolds holds = ShipHolds.NONE;
@@ -340,7 +351,60 @@ public final class ShipRecord implements RideShip {
         this.ballast = ballast;
     }
 
-    /** The ship's mass properties, or null until the physics thread has added it. */
+    /** What is in its tanks to burn. */
+    public PropellantAboard propellant() {
+        return propellant;
+    }
+
+    /** Whether its thrusters and jets have something to burn. */
+    public boolean fed() {
+        return parts.endless() || propellant.usable() > 0;
+    }
+
+    /** How its thrusters push it in a vacuum, in its frame, in newtons. */
+    public Vec3 thrust() {
+        return fed() ? parts.thrust(Math.max(throttle, 0), 0) : Vec3.ZERO;
+    }
+
+    /** Whether any of its thrusters burns. */
+    public boolean burns() {
+        return fed() && parts.burns(Math.max(throttle, 0));
+    }
+
+    /** How hard the pilot turns the ship about each of its axes, -1 to 1. */
+    public Vec3 command() {
+        return command;
+    }
+
+    /** How hard the pilot has gas jets push it along each of its axes, -1 to 1. */
+    public Vec3 push() {
+        return push;
+    }
+
+    public void setCommand(Vec3 command, Vec3 push) {
+        this.command = command;
+        this.push = push;
+    }
+
+    /** The air around it, and how it moves through that. */
+    public ShipAir air() {
+        return air;
+    }
+
+    void setAir(ShipAir air) {
+        this.air = air;
+    }
+
+    /** How many ticks of the physics world had been queued when its blocks last changed: it weighed otherwise then. */
+    long weighedSince() {
+        return weighedSince;
+    }
+
+    void weighedSince(long tick) {
+        weighedSince = tick;
+    }
+
+    /** The ship's mass properties, with what is in its tanks, or null until the physics thread has added it. */
     public ShipMass mass() {
         return mass;
     }

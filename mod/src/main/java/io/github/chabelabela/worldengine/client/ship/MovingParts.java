@@ -26,7 +26,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
-/** What turns on a ship: the blades of its propellers, with the bubbles they make, and its rudders. */
+/** What moves on a ship: the blades of its propellers, with the bubbles they make, its rudders, legs and wheels. */
 final class MovingParts {
     /** How far blades at full power turn in a tick, in radians. */
     static final double SPIN = 1.3;
@@ -36,12 +36,19 @@ final class MovingParts {
     private static final int BUBBLING = 6;
     private static final double BUBBLE_DISTANCE = 64;
 
+    /** Draws a model of a ship's block (x, y, z), whose frame {@code to} takes to the ship's. */
+    @FunctionalInterface
+    interface Drawer {
+        void draw(BlockState state, int x, int y, int z, Matrix4f to);
+    }
+
     private MovingParts() {
     }
 
     /** What of {@code state} is part of a ship's mesh: all of it, but for what turns. Null for nothing. */
     static BlockState fixed(BlockState state) {
-        if (state.is(WorldEngineBlocks.propeller())) {
+        if (state.is(WorldEngineBlocks.propeller()) || state.is(WorldEngineBlocks.landingLeg())
+                || state.is(WorldEngineBlocks.landingWheel())) {
             return state.setValue(PartShown.SHOWN, PartShown.FIXED);
         }
         return state.is(WorldEngineBlocks.rudder()) ? null : state;
@@ -50,50 +57,56 @@ final class MovingParts {
     /** Submits what turns on {@code ship}, whose frame {@code matrix} takes to where the camera sees it. */
     static void submit(ClientShip ship, Matrix4f matrix, float partialTick, SubmitNodeCollector collector) {
         ShipLight light = ship.light();
-        if (light == null || ship.parts.propellers().isEmpty() && ship.parts.rudders().isEmpty()) {
+        ShipParts parts = ship.parts;
+        if (light == null || parts.propellers().isEmpty() && parts.rudders().isEmpty() && parts.legs().isEmpty()
+                && parts.landingWheels().isEmpty()) {
             return;
         }
         PoseStack poses = new PoseStack();
         poses.mulPose(matrix);
-        for (ShipParts.Propeller propeller : ship.parts.propellers()) {
+        Drawer drawer = (state, x, y, z, to) -> {
+            List<BlockStateModelPart> model = new ArrayList<>();
+            Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state)
+                    .collectParts(RandomSource.create(42), model);
+            poses.pushPose();
+            poses.mulPose(to);
+            collector.submitBlockModel(poses, Sheets.cutoutBlockItemSheet(), model, NO_TINTS,
+                    LightCoordsUtil.pack(light.block(x, y, z), light.sky(x, y, z)), OverlayTexture.NO_OVERLAY,
+                    NO_OUTLINE);
+            poses.popPose();
+        };
+        for (ShipParts.Propeller propeller : parts.propellers()) {
             BlockState blades = WorldEngineBlocks.propeller().defaultBlockState()
                     .setValue(PropellerBlock.FACING, propeller.blades()).setValue(PartShown.SHOWN, PartShown.MOVING);
             // Seen from behind the ship, they go round clockwise when it goes ahead.
             Direction axis = propeller.blades().getOpposite();
-            submit(blades, propeller.x(), propeller.y(), propeller.z(),
-                    Axis.of(axis.step()).rotation((float) ship.turned(propeller, partialTick)), light, poses, collector);
+            drawer.draw(blades, propeller.x(), propeller.y(), propeller.z(), turned(propeller.x(), propeller.y(),
+                    propeller.z(), Axis.of(axis.step()).rotation((float) ship.turned(propeller, partialTick))));
         }
         if (ship.box() == null) {
             return;
         }
+        ship.undercarriage.draw(ship, partialTick, drawer);
         Vec3 middle = ship.box().getCenter();
         Helm before = ship.helmBefore();
         Helm now = ship.helm();
-        for (ShipParts.Rudder rudder : ship.parts.rudders()) {
+        for (ShipParts.Rudder rudder : parts.rudders()) {
             double angle = Mth.lerp(partialTick, rudder.angle(before, middle), rudder.angle(now, middle));
             Vec3 hinge = rudder.across().cross(Vec3.atLowerCornerOf(now.forward().getUnitVec3i()));
-            submit(WorldEngineBlocks.rudder().defaultBlockState().setValue(RudderBlock.AXIS, rudder.axis()),
-                    rudder.x(), rudder.y(), rudder.z(), new Quaternionf().rotationAxis((float) angle, (float) hinge.x,
-                            (float) hinge.y, (float) hinge.z), light, poses, collector);
+            drawer.draw(WorldEngineBlocks.rudder().defaultBlockState().setValue(RudderBlock.AXIS, rudder.axis()),
+                    rudder.x(), rudder.y(), rudder.z(), turned(rudder.x(), rudder.y(), rudder.z(), new Quaternionf()
+                            .rotationAxis((float) angle, (float) hinge.x, (float) hinge.y, (float) hinge.z)));
         }
     }
 
-    /** Submits the model of {@code state} at block (x, y, z), turned about the block's middle. */
-    private static void submit(BlockState state, int x, int y, int z, Quaternionf turn, ShipLight light,
-            PoseStack poses, SubmitNodeCollector collector) {
-        List<BlockStateModelPart> model = new ArrayList<>();
-        Minecraft.getInstance().getModelManager().getBlockStateModelSet().get(state)
-                .collectParts(RandomSource.create(42), model);
-        poses.pushPose();
-        poses.translate((float) x, (float) y, (float) z);
-        poses.rotateAround(turn, 0.5F, 0.5F, 0.5F);
-        collector.submitBlockModel(poses, Sheets.cutoutBlockItemSheet(), model, NO_TINTS,
-                LightCoordsUtil.pack(light.block(x, y, z), light.sky(x, y, z)), OverlayTexture.NO_OVERLAY, NO_OUTLINE);
-        poses.popPose();
+    /** To block (x, y, z), turned about its middle. */
+    private static Matrix4f turned(int x, int y, int z, Quaternionf turn) {
+        return new Matrix4f().translation(x + 0.5F, y + 0.5F, z + 0.5F).rotate(turn).translate(-0.5F, -0.5F, -0.5F);
     }
 
     /** A client tick of the bubbles behind {@code ship}'s propellers. They last only in water. */
     static void tick(ClientShip ship, ClientLevel level, Vec3 camera) {
+        ship.undercarriage.tick(ship, level, camera);
         if (ship.parts.propellers().isEmpty() || !ship.placed()) {
             return;
         }

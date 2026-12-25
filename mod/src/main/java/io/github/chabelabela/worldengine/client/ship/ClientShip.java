@@ -7,6 +7,9 @@ import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.planet.Daylight;
+import io.github.chabelabela.worldengine.planet.LevelShape;
+import io.github.chabelabela.worldengine.planet.PlanetHit;
+import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
@@ -33,7 +36,9 @@ import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.Mth;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.Level;
@@ -88,6 +93,7 @@ final class ClientShip implements RideShip, AutoCloseable {
     final PoseTrack track = new PoseTrack();
     /** What makes it fly: those of its blocks that burn and turn it. */
     final ShipParts parts = new ShipParts();
+    final Undercarriage undercarriage = new Undercarriage();
     private final PlotChunks plots;
     private ShipPayloads.Controls controls;
     private static final double[] NO_WATER = new double[0];
@@ -299,6 +305,33 @@ final class ClientShip implements RideShip, AutoCloseable {
         return controls == null || controls.assist();
     }
 
+    /** Whether its thrusters and gas jets have something to burn. */
+    boolean fed() {
+        return controls != null && controls.fed();
+    }
+
+    /** Which way its pilot turns it about its axes, and has gas jets push it along them. */
+    Vec3i command() {
+        return controls == null ? Vec3i.ZERO : controls.command();
+    }
+
+    Vec3i push() {
+        return controls == null ? Vec3i.ZERO : controls.push();
+    }
+
+    /** How dense the air around it is: 1 at the home planet's sea, 0 where there is none. */
+    double airAround() {
+        if (orbit != null) {
+            SpacePlace at = orbit.at(1);
+            NativeOrbits orbits = WorldEngineMod.core().orbits();
+            Vector3d from = at.place().sub(SpacePlace.centre(orbits, at.body(), at.clock().planets()), new Vector3d());
+            return Planets.ALL.get(at.body()).airAt(from.length() - orbits.body(at.body()).radius());
+        }
+        Vec3 middle = frame == null || box == null ? null : frame.toWorld(box.getCenter());
+        PlanetHit over = middle == null ? null : Planets.at(Mth.floor(middle.x), Mth.floor(middle.z));
+        return over == null ? 1 : over.planet().airAt(middle.y - LevelShape.SEA_LEVEL);
+    }
+
     /** Its mass in kg, or 0 while that isn't known. */
     float mass() {
         return controls == null ? 0 : controls.mass();
@@ -319,7 +352,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         return velocity.scale(2).subtract(velocityBehind);
     }
 
-    /** Starts the roar of its thrusters once one burns, and the churn of its propellers once one turns. */
+    /** Starts the noise of each kind of its parts once one of them runs. */
     void roar(SoundManager manager) {
         for (PartSound.Kind kind : PartSound.Kind.values()) {
             PartSound sound = sounds.get(kind);

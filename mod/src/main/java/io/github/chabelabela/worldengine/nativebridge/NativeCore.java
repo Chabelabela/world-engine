@@ -27,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 16;
+    public static final int EXPECTED_ABI_VERSION = 17;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -35,10 +35,10 @@ public final class NativeCore {
     private static final int SEAM_NOT_FOLDABLE = 1;
     /**
      * Doubles per ship record from {@code we_physics_read_ships}: the id, the motion, 1 if asleep, how it lies in the
-     * water and its hull's number, its orbit, how much of its weight something holds up, its mass, the air around it and
-     * how it moves through that.
+     * water and its hull's number, its orbit, how much of its weight something holds up, its mass, the air around it, how it
+     * moves through that, and its centre of mass.
      */
-    private static final int SHIP_RECORD = 32;
+    private static final int SHIP_RECORD = 35;
     private static final double[] NO_TANKS = new double[0];
 
     private final MethodHandle abiVersionFn;
@@ -757,7 +757,7 @@ public final class NativeCore {
                             r[o + 21] < 0 ? null
                                     : new ShipOrbit((int) r[o + 21], (int) (long) r[o + 22], r[o + 23]), r[o + 24],
                             r[o + 25], r[o + 26] == 0 ? ShipAir.NONE : new ShipAir(r[o + 26], r[o + 27], r[o + 28],
-                                    r[o + 29], r[o + 30], r[o + 31]), tanks(id)));
+                                    r[o + 29], r[o + 30], r[o + 31]), r[o + 32], r[o + 33], r[o + 34], tanks(id)));
                 }
                 last.clear();
                 ships.forEach(ship -> last.put(ship.id(), ship));

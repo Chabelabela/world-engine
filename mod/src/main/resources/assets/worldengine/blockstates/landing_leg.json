@@ -1,0 +1,121 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "facing": "north",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg"
+      }
+    },
+    {
+      "when": {
+        "facing": "south",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "facing": "west",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "east",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "facing": "north",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_base"
+      }
+    },
+    {
+      "when": {
+        "facing": "south",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_base",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "facing": "west",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_base",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "east",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_base",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "facing": "north",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_strut"
+      }
+    },
+    {
+      "when": {
+        "facing": "south",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_strut",
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "facing": "west",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_strut",
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "facing": "east",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_leg_strut",
+        "y": 90
+      }
+    }
+  ]
+}

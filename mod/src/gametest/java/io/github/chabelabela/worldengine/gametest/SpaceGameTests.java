@@ -70,6 +70,7 @@ public class SpaceGameTests {
     public void clientsWorkOutWhereAShipInOrbitIs(GameTestHelper helper) {
         Day day = new Day();
         try (Deck deck = WeightGameTests.inOrbit(helper, day)) {
+            WeightGameTests.put(deck, 0, -2, 1, WorldEngineBlocks.endlessTank().defaultBlockState());
             WeightGameTests.put(deck, 0, -2, 0, WorldEngineBlocks.thruster().defaultBlockState()
                     .setValue(ThrusterBlock.FACING, Direction.NORTH));
             ShipSyncGameTests.Viewer viewer = new ShipSyncGameTests.Viewer(deck.level, deck.at(0, 1, 0));
@@ -77,7 +78,7 @@ public class SpaceGameTests {
             OrbitGameTests.tick(deck, day, 25);
             helper.assertTrue(!viewer.received(SpacePayloads.Orbit.class).isEmpty(), "told as soon as they see it");
 
-            ShipMotion c = CircularOrbit.of(deck.host, deck.ship, 0, 2_000);
+            ShipMotion c = CircularOrbit.of(deck.host, deck.ship, 0, 3_000);
             deck.host.putInOrbit(deck.ship.id(), 0, new ShipMotion(c.x(), c.y(), c.z(), c.qx(), c.qy(), c.qz(), c.qw(),
                     c.vx(), c.vy(), c.vz(), 0, 0.3, 0));
             OrbitGameTests.tick(deck, day, 4);
@@ -87,8 +88,8 @@ public class SpaceGameTests {
 
             WeightGameTests.put(deck, 1, -2, 0, Blocks.REDSTONE_BLOCK.defaultBlockState());
             OrbitGameTests.tick(deck, day, 4);
-            // The engine isn't in line with its mass: it ends up turning at over 10 rad/s.
-            int pushed = follow(helper, deck, day, viewer, 100, 1.5, 0.08, "pushed");
+            // The engine isn't in line with its mass: it ends up turning at 20 rad/s.
+            int pushed = follow(helper, deck, day, viewer, 100, 1.5, 0.12, "pushed");
             helper.assertTrue(pushed <= 5 * 2_048, "sent while it is pushed: " + pushed + " bytes in 5 s");
             helper.assertTrue(viewer.received(SpacePayloads.Orbit.class).getLast().pull().aft().z < -0.01,
                     "told of what they feel");
@@ -116,7 +117,7 @@ public class SpaceGameTests {
             double radius = orbits().body(0).radius();
             for (boolean lit : new boolean[] {true, false}) {
                 deck.host.putInOrbit(deck.ship.id(), 0, CircularOrbit.of(orbits().body(0),
-                        new Vec3(lit ? 1 : -1, 0, 0), 2_000, new double[] {0, 0, 0, 1}));
+                        new Vec3(lit ? 1 : -1, 0, 0), 3_000, new double[] {0, 0, 0, 1}));
                 OrbitGameTests.tick(deck, day, 3);
                 Outside there = Outside.at(deck.level, deck.at(0, 1, 0));
                 helper.assertTrue(there.share() == 1 && there.daylight() == (lit ? 1 : 0), (lit ? "in the sun: "

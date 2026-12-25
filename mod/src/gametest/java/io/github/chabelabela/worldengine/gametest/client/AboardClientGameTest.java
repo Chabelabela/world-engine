@@ -119,6 +119,7 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
         command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x - 1, y, z, x - 1, y, z);
         command("fill %d %d %d %d %d %d worldengine:reaction_wheel", x + 1, y, z, x + 1, y, z);
         command("fill %d %d %d %d %d %d minecraft:gold_block", x - 1, y + 1, z, x + 1, y + 1, z);
+        command("setblock %d %d %d worldengine:endless_tank", x, y + 1, z + 1);
         command("fill %d %d %d %d %d %d minecraft:white_concrete replace air", x - 2, y + 1, z - 2, x + 2, y + 1,
                 z + 2);
         command("fill %d %d %d %d %d %d minecraft:white_concrete", x - 2, y + 2, z - 2, x + 2, y + 2, z + 2);

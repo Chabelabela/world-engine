@@ -35,7 +35,7 @@ public class WeightGameTests {
                 deck.level.getChunk((anchor.getX() >> 4) + x, (anchor.getZ() >> 4) + z);
             }
         }
-        helper.assertTrue(deck.host.putInOrbit(deck.ship.id(), 0, CircularOrbit.of(deck.host, deck.ship, 0, 2_000)),
+        helper.assertTrue(deck.host.putInOrbit(deck.ship.id(), 0, CircularOrbit.of(deck.host, deck.ship, 0, 3_000)),
                 "in orbit");
         OrbitGameTests.tick(deck, day, 2);
         return deck;
@@ -97,6 +97,7 @@ public class WeightGameTests {
     public void enginesPullThoseWhoFloat(GameTestHelper helper) {
         Day day = new Day();
         try (Deck deck = inOrbit(helper, day)) {
+            put(deck, 0, -2, 1, WorldEngineBlocks.endlessTank().defaultBlockState());
             put(deck, 0, -2, 0, WorldEngineBlocks.thruster().defaultBlockState().setValue(ThrusterBlock.FACING,
                     Direction.NORTH));
             OrbitGameTests.tick(deck, day, 2);
@@ -105,7 +106,7 @@ public class WeightGameTests {
                 put(deck, 1, -2, 0, Blocks.REDSTONE_BLOCK.defaultBlockState());
                 OrbitGameTests.tick(deck, day, 1, pig);
                 // The ship is pushed south, so they fall north, at so many times their usual weight.
-                double pull = 1.0e6 / deck.ship.mass().mass() / 9.81;
+                double pull = FlightGameTests.push(1) / deck.ship.mass().mass() / 9.81;
                 deck.near(deck.ship.pull().aft(), new Vec3(0, 0, -pull), 1e-6, "behind the ship");
                 Vec3 before = pig.getDeltaMovement();
                 OrbitGameTests.tick(deck, day, 1, pig);
@@ -223,7 +224,7 @@ public class WeightGameTests {
             Pig pig = deck.pig(deck.at(-1.5, 0.2, 1.5));
             try {
                 board(deck, day, pig);
-                double most = 4 * ShipParts.THRUST / deck.ship.mass().mass() / deck.ship.gravity();
+                double most = deck.ship.parts().thrust(1, deck.ship.air().pressure()).y / deck.ship.mass().mass() / deck.ship.gravity();
                 deck.ship.setControls((float) (0.5 / most), true);
                 OrbitGameTests.tick(deck, day, 20, pig);
                 double half = deck.ship.weight();

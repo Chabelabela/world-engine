@@ -31,6 +31,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerLevel;
@@ -673,9 +674,19 @@ public final class ShipSync {
 
     private static ShipPayloads.Controls controlsOf(ShipRecord ship) {
         ShipMass mass = ship.mass();
-        // Gravity to a tenth: it changes all the time as a ship climbs.
+        // Mass and gravity only so exactly: they change all the time as a ship climbs and burns.
         return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.helm(),
-                mass == null ? 0 : (float) mass.mass(), Math.round(ship.gravity() * 10) / 10F, (float) ship.weight());
+                mass == null ? 0 : roughly(mass.mass()), Math.round(ship.gravity() * 10) / 10F,
+                (float) ship.weight(), ship.fed(), signs(ship.command()), signs(ship.push()));
+    }
+
+    private static float roughly(double mass) {
+        float step = mass > 10_000 ? 100 : mass > 1_000 ? 10 : 1;
+        return Math.max(1, Math.round(mass / step) * step);
+    }
+
+    private static Vec3i signs(Vec3 way) {
+        return new Vec3i((int) Math.signum(way.x), (int) Math.signum(way.y), (int) Math.signum(way.z));
     }
 
     /** Tells everyone who sees {@code w} how it is set, what it lifts and what those aboard weigh, if that changed. */
@@ -752,7 +763,7 @@ public final class ShipSync {
         for (SeatEntity seat : seats) {
             Viewer v = seat.getFirstPassenger() == null ? null : known.get(seat.getFirstPassenger().getUUID());
             if (v != null && seat.ship() instanceof ShipRecord ship && seenBy(v.id()).contains(ship.id())) {
-                ShipPayloads.Gauges read = ShipPayloads.Gauges.of(ship.id(), ship.afloat(), ship.ballast());
+                ShipPayloads.Gauges read = ShipPayloads.Gauges.of(ship);
                 now.put(v.id(), read);
                 if (ticks % GAUGE_AGAIN_TICKS == 0 || !read.equals(gauges.get(v.id()))) {
                     v.send(read);

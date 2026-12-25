@@ -19,6 +19,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.Collection;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
@@ -356,6 +357,15 @@ public final class ClientShips {
         } finally {
             seenThrough = null;
         }
+    }
+
+    /**
+     * How far behind the ship this client's player flies the camera can go, up to {@code distance}, if something but the
+     * ship is there; {@code inLevel} tells how far that is in the level. In orbit there is nothing.
+     */
+    public static float roomBehind(float distance, UnaryOperator<Float> inLevel) {
+        ClientShip ship = PilotSeat.ship();
+        return ship != null && ship.berthed() ? distance : seeThrough(() -> inLevel.apply(distance));
     }
 
     /**

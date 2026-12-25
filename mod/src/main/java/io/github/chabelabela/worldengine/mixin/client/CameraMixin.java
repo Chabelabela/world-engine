@@ -133,7 +133,7 @@ abstract class CameraMixin implements HoldView.Eyes {
         matrixPropertiesDirty |= 3; // as setRotation does
         setPosition(view.at());
         if (view.distance() > 0) {
-            move(-ClientShips.seeThrough(() -> getMaxZoom(view.distance())), 0, 0);
+            move(-ClientShips.roomBehind(view.distance(), this::getMaxZoom), 0, 0);
         }
     }
 

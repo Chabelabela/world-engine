@@ -1,19 +1,21 @@
 package io.github.chabelabela.worldengine.ship.fly;
 
 import io.github.chabelabela.worldengine.content.ArtificialGravityBlock;
+import io.github.chabelabela.worldengine.content.GasJetsBlock;
+import io.github.chabelabela.worldengine.content.LandingLegBlock;
+import io.github.chabelabela.worldengine.content.LandingWheelBlock;
 import io.github.chabelabela.worldengine.content.PropellerBlock;
 import io.github.chabelabela.worldengine.content.RudderBlock;
 import io.github.chabelabela.worldengine.content.ThrusterBlock;
+import io.github.chabelabela.worldengine.content.WingBlock;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.nativebridge.FlightParts;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
-import io.github.chabelabela.worldengine.nativebridge.ShipForce;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -22,30 +24,93 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The blocks of a ship that move and steer it, kept up to date block by block: thrusters and reaction wheels, and in the
- * water propellers, rudders, ballast tanks and pumps; and what gives those aboard their weight in orbit. The server
- * moves the ship by them; clients draw what burns and turns.
+ * The blocks of a ship that move and steer it, kept up to date block by block: thrusters with the tanks they burn from,
+ * gas jets and reaction wheels; wings, legs and wheels; in the water propellers, rudders, ballast tanks and pumps; and
+ * what gives those aboard their weight in orbit. The server moves the ship by them; clients draw what burns and turns.
  */
 public final class ShipParts {
-    /** A thruster's push at full power, in newtons: it lifts 100 t on the home planet. */
-    public static final double THRUST = 1.0e6;
     /** A reaction wheel's torque about each axis, in N m: it holds a thruster that is a block off centre. */
     public static final double WHEEL_TORQUE = 1.0e6;
 
     /** A propeller's push at full power and at a standstill, in newtons. */
     public static final double PROPULSION = 2.0e5;
-    /** How far a rudder turns, in radians, and what the core takes its area for, in m². */
+    /** How far a rudder turns, in radians, in water and in air, and what the core takes its area for, in m². */
     public static final double RUDDER_ANGLE = Math.toRadians(35);
+    private static final double FLAP_ANGLE = 0.35;
     private static final double RUDDER_AREA = 1;
+    /** The area of a wing block, in m². */
+    private static final double WING_AREA = 1;
     /** The water a ballast tank holds, in kg. */
     public static final double TANK = 900;
     /** What a pump moves, in m³/s: into and out of the tanks, and out of the space it stands in. */
     public static final double PUMPING = 0.5;
     /** Parts of each kind that count, at most: together no more than the core takes. */
     private static final int MOST = ShipFittings.MOST / 4;
+    private static final int MOST_ENGINES = FlightParts.MOST / 4;
+    private static final int MOST_WINGS = FlightParts.MOST / 4;
+    /** Of each other kind that flies. */
+    private static final int MOST_OTHERS = FlightParts.MOST / 8;
+
+    /** What a block of propellant weighs, in kg: liquid methane, and the liquid oxygen that burns it. */
+    public static final double FUEL = 423;
+    public static final double OXIDIZER = 1_141;
+    /** The air's pressure at the home planet's sea, in Pa, which thrusters' {@link Engine#dense} is for. */
+    public static final double SEA_PRESSURE = 304_000;
+
+    /**
+     * What thrusters there are: how hard one pushes at full power in a vacuum, in newtons, which share of that is left at
+     * the home planet's sea, and how fast its gas leaves it in a vacuum, in m/s.
+     */
+    public enum Engine {
+        /** Lifts 100 t on the home planet. */
+        THRUSTER(1.25e6, 0.8, 2_850),
+        /** For space: weaker, but it gets more out of what it burns. */
+        VACUUM(4.0e5, 0.2, 3_380);
+
+        /** How far a nozzle can swivel to steer, in radians. */
+        private static final double SWIVEL = 0.1;
+
+        public final double push;
+        public final double dense;
+        public final double gas;
+
+        Engine(double push, double dense, double gas) {
+            this.push = push;
+            this.dense = dense;
+            this.gas = gas;
+        }
+
+        /** What it pushes with in air of {@code pressure} Pa, in newtons. */
+        public double push(double pressure) {
+            return push * Math.max(0, 1 - (1 - dense) * pressure / SEA_PRESSURE);
+        }
+
+        /** What it burns at full power, in kg/s. */
+        public double flow() {
+            return push / gas;
+        }
+    }
+
+    /** What gas jets push with, in newtons, and what they take for that, in kg/s. */
+    private static final double JET = 2.0e4;
+    private static final double JET_FLOW = JET / 2_400;
+
+    /**
+     * How a leg folds out: from its hinge, so far behind the middle of its block and above the block's bottom, its foot
+     * is a leg's length away, and comes to rest at such an angle from straight down.
+     */
+    public static final double HINGE_BACK = 0.35;
+    public static final double HINGE_UP = 0.15;
+    public static final double LEG = 1.85;
+    public static final double LEG_ANGLE = Math.toRadians(30);
+    /** How far the ship can sink onto a leg and a wheel, in metres, and the most each holds, in newtons. */
+    public static final double LEG_GIVES = 0.7;
+    private static final double LEG_HOLDS = 1.0e6;
+    public static final double WHEEL_GIVES = 0.35;
+    private static final double WHEEL_HOLDS = 5.0e5;
 
     /** A thruster at block ({@code x}, {@code y}, {@code z}) of the ship, whose nozzle points along {@code nozzle}. */
-    public record Thruster(int x, int y, int z, Direction nozzle, int signal) {
+    public record Thruster(int x, int y, int z, Direction nozzle, int signal, Engine engine) {
         /** How hard it burns, 0 to 1: with the pilot's {@code throttle} or its redstone signal, whichever is more. */
         public double power(double throttle) {
             return Math.max(throttle, signal / 15.0);
@@ -88,27 +153,90 @@ public final class ShipParts {
         }
     }
 
+    /** A tank at block ({@code x}, {@code y}, {@code z}) of the ship, for oxidizer or for fuel. */
+    public record Tank(int x, int y, int z, boolean oxidizer) {
+        public long key() {
+            return ShipCells.pack(x, y, z);
+        }
+
+        /** What fits in, in kg. */
+        public double capacity() {
+            return oxidizer ? OXIDIZER : FUEL;
+        }
+    }
+
+    /** Gas jets at block ({@code x}, {@code y}, {@code z}) of the ship, on the side of what is behind {@code facing}. */
+    public record Jets(int x, int y, int z, Direction facing) {
+    }
+
+    /** A leg at block ({@code x}, {@code y}, {@code z}) of the ship, on a wall that faces {@code facing}. */
+    public record Leg(int x, int y, int z, Direction facing, boolean out) {
+        /** Where its hinge is, in the ship's frame. */
+        public Vec3 hinge() {
+            return new Vec3(x + 0.5 - HINGE_BACK * facing.getStepX(), y + HINGE_UP,
+                    z + 0.5 - HINGE_BACK * facing.getStepZ());
+        }
+
+        /** Right above where its foot comes to rest, as high as its hinge. */
+        public Vec3 overFoot() {
+            return hinge().add(Vec3.atLowerCornerOf(facing.getUnitVec3i()).scale(LEG * Math.sin(LEG_ANGLE)));
+        }
+
+        /** How far its foot is below its hinge. */
+        public static double reach() {
+            return LEG * Math.cos(LEG_ANGLE);
+        }
+    }
+
+    /** A wheel at block ({@code x}, {@code y}, {@code z}) of the ship, which rolls along {@code axis}. */
+    public record LandingWheel(int x, int y, int z, Direction.Axis axis) {
+        /** How far the ground is below the middle of its block while nothing rests on it. */
+        public static final double REACH = 0.5;
+    }
+
     private final TreeMap<Long, Thruster> thrusters = new TreeMap<>();
+    private final TreeMap<Long, Tank> tanks = new TreeMap<>();
+    private final LongSet endless = new LongOpenHashSet();
+    private final TreeMap<Long, Jets> jets = new TreeMap<>();
+    private final TreeMap<Long, Direction.Axis> wings = new TreeMap<>();
+    private final TreeMap<Long, Leg> legs = new TreeMap<>();
+    private final TreeMap<Long, LandingWheel> landingWheels = new TreeMap<>();
     private final TreeMap<Long, Propeller> propellers = new TreeMap<>();
     private final TreeMap<Long, Rudder> rudders = new TreeMap<>();
     private final LongSet wheels = new LongOpenHashSet();
-    private final LongSet tanks = new LongOpenHashSet();
+    private final LongSet ballastTanks = new LongOpenHashSet();
     private final LongSet pumps = new LongOpenHashSet();
     /** Artificial-gravity blocks that have a signal. */
     private final LongSet gravity = new LongOpenHashSet();
     private int version;
+    private int tankVersion;
 
     /** Block (x, y, z) of the ship is {@code state} now. */
     public void set(int x, int y, int z, BlockState state) {
         long key = ShipCells.pack(x, y, z);
-        boolean changed = put(thrusters, key, state.is(WorldEngineBlocks.thruster())
-                ? new Thruster(x, y, z, state.getValue(ThrusterBlock.FACING), state.getValue(ThrusterBlock.POWER)) : null);
+        boolean tank = state.is(WorldEngineBlocks.oxidizerTank()) || state.is(WorldEngineBlocks.fuelTank());
+        boolean changed = put(tanks, key, tank ? new Tank(x, y, z, state.is(WorldEngineBlocks.oxidizerTank())) : null);
+        if (changed) {
+            tankVersion++;
+        }
+        changed |= put(endless, key, state.is(WorldEngineBlocks.endlessTank()));
+        Engine engine = state.is(WorldEngineBlocks.thruster()) ? Engine.THRUSTER
+                : state.is(WorldEngineBlocks.vacuumEngine()) ? Engine.VACUUM : null;
+        changed |= put(thrusters, key, engine == null ? null : new Thruster(x, y, z,
+                state.getValue(ThrusterBlock.FACING), state.getValue(ThrusterBlock.POWER), engine));
+        changed |= put(jets, key, state.is(WorldEngineBlocks.gasJets())
+                ? new Jets(x, y, z, state.getValue(GasJetsBlock.FACING)) : null);
+        changed |= put(wings, key, state.is(WorldEngineBlocks.wing()) ? state.getValue(WingBlock.AXIS) : null);
+        changed |= put(legs, key, state.is(WorldEngineBlocks.landingLeg()) ? new Leg(x, y, z,
+                state.getValue(LandingLegBlock.FACING), state.getValue(LandingLegBlock.OPEN)) : null);
+        changed |= put(landingWheels, key, state.is(WorldEngineBlocks.landingWheel())
+                ? new LandingWheel(x, y, z, state.getValue(LandingWheelBlock.AXIS)) : null);
         changed |= put(propellers, key, state.is(WorldEngineBlocks.propeller()) ? new Propeller(x, y, z,
                 state.getValue(PropellerBlock.FACING), state.getValue(PropellerBlock.POWER)) : null);
         changed |= put(rudders, key, state.is(WorldEngineBlocks.rudder())
                 ? new Rudder(x, y, z, state.getValue(RudderBlock.AXIS)) : null);
         changed |= put(wheels, key, state.is(WorldEngineBlocks.reactionWheel()));
-        changed |= put(tanks, key, state.is(WorldEngineBlocks.ballastTank()));
+        changed |= put(ballastTanks, key, state.is(WorldEngineBlocks.ballastTank()));
         changed |= put(pumps, key, state.is(WorldEngineBlocks.pump()));
         changed |= put(gravity, key, state.is(WorldEngineBlocks.artificialGravity())
                 && state.getValue(ArtificialGravityBlock.POWERED));
@@ -127,13 +255,20 @@ public final class ShipParts {
 
     public void clear() {
         thrusters.clear();
+        tanks.clear();
+        endless.clear();
+        jets.clear();
+        wings.clear();
+        legs.clear();
+        landingWheels.clear();
         propellers.clear();
         rudders.clear();
         wheels.clear();
-        tanks.clear();
+        ballastTanks.clear();
         pumps.clear();
         gravity.clear();
         version++;
+        tankVersion++;
     }
 
     /** Counts up whenever a part comes, goes or gets another signal. */
@@ -141,8 +276,40 @@ public final class ShipParts {
         return version;
     }
 
+    /** Counts up whenever a tank for propellant comes or goes. */
+    public int tankVersion() {
+        return tankVersion;
+    }
+
     public Collection<Thruster> thrusters() {
         return Collections.unmodifiableCollection(thrusters.values());
+    }
+
+    /** The tanks for propellant, always in the same order. */
+    public Collection<Tank> tanks() {
+        return Collections.unmodifiableCollection(tanks.values());
+    }
+
+    /** Whether the ship flies without using anything up. */
+    public boolean endless() {
+        return !endless.isEmpty();
+    }
+
+    public Collection<Jets> jets() {
+        return Collections.unmodifiableCollection(jets.values());
+    }
+
+    /** How many wing blocks there are. */
+    public int wings() {
+        return wings.size();
+    }
+
+    public Collection<Leg> legs() {
+        return Collections.unmodifiableCollection(legs.values());
+    }
+
+    public Collection<LandingWheel> landingWheels() {
+        return Collections.unmodifiableCollection(landingWheels.values());
     }
 
     public Collection<Propeller> propellers() {
@@ -153,8 +320,8 @@ public final class ShipParts {
         return Collections.unmodifiableCollection(rudders.values());
     }
 
-    public int tanks() {
-        return tanks.size();
+    public int ballastTanks() {
+        return ballastTanks.size();
     }
 
     public int pumps() {
@@ -175,31 +342,62 @@ public final class ShipParts {
         return wheels.size() * WHEEL_TORQUE;
     }
 
+    /** Whether there is anything to turn the ship with but the air and the water that flow past it. */
+    public boolean steers() {
+        return !wheels.isEmpty() || !jets.isEmpty() || !thrusters.isEmpty();
+    }
+
     /**
-     * What the thrusters do at {@code throttle}, in the ship's frame. Those that push the same way make up one force at
-     * their weighted middle, which moves the ship just as they do, so there are at most six.
+     * How the thrusters push the ship at {@code throttle} in air of {@code pressure} Pa, in its frame, in newtons, if
+     * they have something to burn. Those that push against each other don't push it.
      */
-    public List<ShipForce> forces(double throttle) {
-        List<ShipForce> forces = new ArrayList<>(6);
-        for (Direction nozzle : Direction.values()) {
-            double power = 0;
-            double x = 0;
-            double y = 0;
-            double z = 0;
-            for (Thruster thruster : thrusters.values()) {
-                double p = thruster.nozzle == nozzle ? thruster.power(throttle) : 0;
-                power += p;
-                x += p * (thruster.x + 0.5);
-                y += p * (thruster.y + 0.5);
-                z += p * (thruster.z + 0.5);
-            }
-            if (power > 0) {
-                double push = -power * THRUST;
-                forces.add(new ShipForce(push * nozzle.getStepX(), push * nozzle.getStepY(), push * nozzle.getStepZ(),
-                        x / power, y / power, z / power));
-            }
+    public Vec3 thrust(double throttle, double pressure) {
+        double[] push = new double[3];
+        for (Thruster t : thrusters.values()) {
+            double p = -t.power(throttle) * t.engine.push(pressure);
+            push[0] += p * t.nozzle.getStepX();
+            push[1] += p * t.nozzle.getStepY();
+            push[2] += p * t.nozzle.getStepZ();
         }
-        return forces;
+        return new Vec3(push[0], push[1], push[2]);
+    }
+
+    /** Whether any thruster would burn at {@code throttle}. */
+    public boolean burns(double throttle) {
+        return thrusters.values().stream().anyMatch(t -> t.power(throttle) > 0);
+    }
+
+    /**
+     * What the ship has to fly with: its thrusters at {@code throttle}, and its wheels braked by {@code brake}, 0 to 1.
+     */
+    public FlightParts flight(double throttle, double brake) {
+        FlightParts parts = new FlightParts();
+        int number = endless() ? FlightParts.ENDLESS : 0;
+        thrusters.values().stream().filter(t -> t.power(throttle) > 0).limit(MOST_ENGINES).forEach(t -> {
+            Engine e = t.engine;
+            parts.engine(t.x + 0.5, t.y + 0.5, t.z + 0.5, -e.push * t.nozzle.getStepX(), -e.push * t.nozzle.getStepY(),
+                    -e.push * t.nozzle.getStepZ(), e.dense, e.flow(), Engine.SWIVEL, t.power(throttle), number);
+        });
+        jets.values().stream().limit(MOST_OTHERS).forEach(j ->
+                parts.jet(j.x + 0.5, j.y + 0.5, j.z + 0.5, JET, JET_FLOW, number));
+        wings.entrySet().stream().limit(MOST_WINGS).forEach(wing -> surface(parts, ShipCells.x(wing.getKey()),
+                ShipCells.y(wing.getKey()), ShipCells.z(wing.getKey()), wing.getValue(), WING_AREA, 0));
+        rudders.values().stream().limit(MOST_OTHERS).forEach(r ->
+                surface(parts, r.x, r.y, r.z, r.axis, RUDDER_AREA, FLAP_ANGLE));
+        legs.values().stream().filter(Leg::out).limit(MOST_OTHERS).forEach(l -> {
+            Vec3 at = l.overFoot();
+            parts.leg(at.x, at.y, at.z, 0, -1, 0, Leg.reach(), LEG_GIVES, LEG_HOLDS, 0, 0, 0, 0);
+        });
+        landingWheels.values().stream().limit(MOST_OTHERS).forEach(w -> parts.leg(w.x + 0.5, w.y + 0.5, w.z + 0.5, 0,
+                -1, 0, LandingWheel.REACH, WHEEL_GIVES, WHEEL_HOLDS, w.axis == Direction.Axis.X ? 1 : 0, 0,
+                w.axis == Direction.Axis.Z ? 1 : 0, brake));
+        return parts;
+    }
+
+    private static void surface(FlightParts parts, int x, int y, int z, Direction.Axis across, double area,
+            double turns) {
+        parts.surface(x + 0.5, y + 0.5, z + 0.5, across == Direction.Axis.X ? 1 : 0, across == Direction.Axis.Y ? 1 : 0,
+                across == Direction.Axis.Z ? 1 : 0, area, turns);
     }
 
     /**
@@ -225,7 +423,7 @@ public final class ShipParts {
         if (ballast > 0) {
             // How many there are in each cube of 4 blocks, and the sum of their places.
             Map<Long, double[]> groups = new TreeMap<>();
-            for (long key : tanks) {
+            for (long key : ballastTanks) {
                 int x = ShipCells.x(key);
                 int y = ShipCells.y(key);
                 int z = ShipCells.z(key);
@@ -235,7 +433,7 @@ public final class ShipParts {
                 group[2] += z + 0.5;
                 group[3]++;
             }
-            double each = ballast / tanks.size();
+            double each = ballast / ballastTanks.size();
             groups.values().stream().limit(MOST).forEach(g ->
                     fittings.ballast(g[0] / g[3], g[1] / g[3], g[2] / g[3], each * g[3]));
         }

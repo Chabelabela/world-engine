@@ -1,0 +1,61 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "axis": "z",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel"
+      }
+    },
+    {
+      "when": {
+        "axis": "x",
+        "shown": "whole"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "axis": "z",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel_base"
+      }
+    },
+    {
+      "when": {
+        "axis": "x",
+        "shown": "fixed"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel_base",
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "axis": "z",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel_tyre"
+      }
+    },
+    {
+      "when": {
+        "axis": "x",
+        "shown": "moving"
+      },
+      "apply": {
+        "model": "worldengine:block/landing_wheel_tyre",
+        "y": 90
+      }
+    }
+  ]
+}

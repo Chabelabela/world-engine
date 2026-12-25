@@ -107,7 +107,9 @@ public class SeamClientGameTest extends AboardClientGameTest {
                 throw new AssertionError(when + ": moved from " + last.world() + " to " + now.world());
             }
             near(now.place(), before.place(), 0.02, when + ": the player's place");
-            near(now.look(), before.look(), 0.01, when + ": the player's look");
+            // The ship leans a little in the wind, and who stands on it looks as high as before.
+            near(now.look(), last.look(), 0.01, when + ": the player's look");
+            near(now.look(), before.look(), 0.08, when + ": the player's look since the start");
             near(now.pig(), before.pig(), 0.02, when + ": the pig's place");
             Vec3 there = serverPlace();
             near(there, before.place(), 0.05, when + ": the player's place on the server");

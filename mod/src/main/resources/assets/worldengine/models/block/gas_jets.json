@@ -1,0 +1,486 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "worldengine:block/gas_jets",
+    "base": "worldengine:block/gas_jets",
+    "nozzle": "worldengine:block/gas_jets_nozzle"
+  },
+  "elements": [
+    {
+      "from": [
+        3,
+        3,
+        14
+      ],
+      "to": [
+        13,
+        13,
+        16
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            3,
+            0,
+            13,
+            2
+          ],
+          "texture": "#base"
+        },
+        "up": {
+          "uv": [
+            3,
+            14,
+            13,
+            16
+          ],
+          "texture": "#base"
+        },
+        "north": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#base"
+        },
+        "south": {
+          "uv": [
+            3,
+            3,
+            13,
+            13
+          ],
+          "texture": "#base"
+        },
+        "west": {
+          "uv": [
+            14,
+            3,
+            16,
+            13
+          ],
+          "texture": "#base"
+        },
+        "east": {
+          "uv": [
+            0,
+            3,
+            2,
+            13
+          ],
+          "texture": "#base"
+        }
+      }
+    },
+    {
+      "from": [
+        4.5,
+        4.5,
+        10.5
+      ],
+      "to": [
+        11.5,
+        11.5,
+        14
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            4.5,
+            2,
+            11.5,
+            5.5
+          ],
+          "texture": "#base"
+        },
+        "up": {
+          "uv": [
+            4.5,
+            10.5,
+            11.5,
+            14.0
+          ],
+          "texture": "#base"
+        },
+        "north": {
+          "uv": [
+            4.5,
+            4.5,
+            11.5,
+            11.5
+          ],
+          "texture": "#base"
+        },
+        "south": {
+          "uv": [
+            4.5,
+            4.5,
+            11.5,
+            11.5
+          ],
+          "texture": "#base"
+        },
+        "west": {
+          "uv": [
+            10.5,
+            4.5,
+            14.0,
+            11.5
+          ],
+          "texture": "#base"
+        },
+        "east": {
+          "uv": [
+            2,
+            4.5,
+            5.5,
+            11.5
+          ],
+          "texture": "#base"
+        }
+      }
+    },
+    {
+      "from": [
+        11,
+        6.5,
+        10.8
+      ],
+      "to": [
+        13,
+        9.5,
+        13.8
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            11,
+            2.2,
+            13,
+            5.2
+          ],
+          "texture": "#nozzle"
+        },
+        "up": {
+          "uv": [
+            11,
+            10.8,
+            13,
+            13.8
+          ],
+          "texture": "#nozzle"
+        },
+        "north": {
+          "uv": [
+            3,
+            6.5,
+            5,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "south": {
+          "uv": [
+            11,
+            6.5,
+            13,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "west": {
+          "uv": [
+            10.8,
+            6.5,
+            13.8,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "east": {
+          "uv": [
+            2.2,
+            6.5,
+            5.2,
+            9.5
+          ],
+          "texture": "#nozzle"
+        }
+      }
+    },
+    {
+      "from": [
+        3,
+        6.5,
+        10.8
+      ],
+      "to": [
+        5,
+        9.5,
+        13.8
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            3,
+            2.2,
+            5,
+            5.2
+          ],
+          "texture": "#nozzle"
+        },
+        "up": {
+          "uv": [
+            3,
+            10.8,
+            5,
+            13.8
+          ],
+          "texture": "#nozzle"
+        },
+        "north": {
+          "uv": [
+            11,
+            6.5,
+            13,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "south": {
+          "uv": [
+            3,
+            6.5,
+            5,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "west": {
+          "uv": [
+            10.8,
+            6.5,
+            13.8,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "east": {
+          "uv": [
+            2.2,
+            6.5,
+            5.2,
+            9.5
+          ],
+          "texture": "#nozzle"
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        11,
+        10.8
+      ],
+      "to": [
+        9.5,
+        13,
+        13.8
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            6.5,
+            2.2,
+            9.5,
+            5.2
+          ],
+          "texture": "#nozzle"
+        },
+        "up": {
+          "uv": [
+            6.5,
+            10.8,
+            9.5,
+            13.8
+          ],
+          "texture": "#nozzle"
+        },
+        "north": {
+          "uv": [
+            6.5,
+            3,
+            9.5,
+            5
+          ],
+          "texture": "#nozzle"
+        },
+        "south": {
+          "uv": [
+            6.5,
+            3,
+            9.5,
+            5
+          ],
+          "texture": "#nozzle"
+        },
+        "west": {
+          "uv": [
+            10.8,
+            3,
+            13.8,
+            5
+          ],
+          "texture": "#nozzle"
+        },
+        "east": {
+          "uv": [
+            2.2,
+            3,
+            5.2,
+            5
+          ],
+          "texture": "#nozzle"
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        3,
+        10.8
+      ],
+      "to": [
+        9.5,
+        5,
+        13.8
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            6.5,
+            2.2,
+            9.5,
+            5.2
+          ],
+          "texture": "#nozzle"
+        },
+        "up": {
+          "uv": [
+            6.5,
+            10.8,
+            9.5,
+            13.8
+          ],
+          "texture": "#nozzle"
+        },
+        "north": {
+          "uv": [
+            6.5,
+            11,
+            9.5,
+            13
+          ],
+          "texture": "#nozzle"
+        },
+        "south": {
+          "uv": [
+            6.5,
+            11,
+            9.5,
+            13
+          ],
+          "texture": "#nozzle"
+        },
+        "west": {
+          "uv": [
+            10.8,
+            11,
+            13.8,
+            13
+          ],
+          "texture": "#nozzle"
+        },
+        "east": {
+          "uv": [
+            2.2,
+            11,
+            5.2,
+            13
+          ],
+          "texture": "#nozzle"
+        }
+      }
+    },
+    {
+      "from": [
+        6.5,
+        6.5,
+        9
+      ],
+      "to": [
+        9.5,
+        9.5,
+        10.5
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            6.5,
+            5.5,
+            9.5,
+            7.0
+          ],
+          "texture": "#nozzle"
+        },
+        "up": {
+          "uv": [
+            6.5,
+            9,
+            9.5,
+            10.5
+          ],
+          "texture": "#nozzle"
+        },
+        "north": {
+          "uv": [
+            6.5,
+            6.5,
+            9.5,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "south": {
+          "uv": [
+            6.5,
+            6.5,
+            9.5,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "west": {
+          "uv": [
+            9,
+            6.5,
+            10.5,
+            9.5
+          ],
+          "texture": "#nozzle"
+        },
+        "east": {
+          "uv": [
+            5.5,
+            6.5,
+            7.0,
+            9.5
+          ],
+          "texture": "#nozzle"
+        }
+      }
+    }
+  ]
+}

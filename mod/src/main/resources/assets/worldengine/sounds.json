@@ -16,5 +16,16 @@
         "attenuation_distance": 32
       }
     ]
+  },
+  "gas_jets": {
+    "subtitle": "subtitles.worldengine.gas_jets",
+    "sounds": [
+      {
+        "name": "worldengine:thruster",
+        "pitch": 1.9,
+        "volume": 0.3,
+        "attenuation_distance": 24
+      }
+    ]
   }
 }

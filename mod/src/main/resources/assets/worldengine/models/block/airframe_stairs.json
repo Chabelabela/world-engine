@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/stairs",
+  "textures": {
+    "bottom": "worldengine:block/airframe",
+    "side": "worldengine:block/airframe",
+    "top": "worldengine:block/airframe"
+  }
+}

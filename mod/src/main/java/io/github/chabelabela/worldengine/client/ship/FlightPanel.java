@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.ship.fly.PropellantAboard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.nav.Course;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -15,6 +16,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -103,6 +105,7 @@ final class FlightPanel {
         if (orbit != null) {
             add(lines, OrbitReadout.place(orbit));
             lines.add(new Line("mass", number("%.1f t", ship.mass() / 1000), VALUE));
+            propellant(lines, ship);
             lines.add(assist(ship));
             return lines;
         }
@@ -127,33 +130,64 @@ final class FlightPanel {
         double mass = ship.mass() + (water == null ? 0 : water.ballast() + 1000 * water.aboard());
         double weight = mass * ship.gravity();
         if (weight > 0 && (!parts.thrusters().isEmpty() || parts.propellers().isEmpty())) {
-            // What all of it that pushes down could do at full throttle, against what has to be lifted.
-            double lift = parts.thrusters().stream().filter(t -> t.nozzle().getStepY() < 0).count()
-                    * ShipParts.THRUST / weight;
-            lines.add(new Line("lift", number("%.2f", lift), lift > 1 ? GOOD : BAD));
+            // What all that pushes it up could do here at full throttle, against what has to be lifted. A plane has
+            // nothing that does, but wings.
+            double pressure = water == null ? 0 : water.pressure();
+            boolean lifts = parts.thrusters().stream().anyMatch(t -> t.nozzle() == Direction.DOWN);
+            double push = !lifts ? parts.thrust(1, pressure).length() : parts.thrusters().stream()
+                    .filter(t -> t.nozzle() == Direction.DOWN).mapToDouble(t -> t.engine().push(pressure)).sum();
+            lines.add(new Line("lift", number("%.2f", push / weight), !lifts ? VALUE : push > weight ? GOOD : BAD));
         }
         lines.add(new Line("mass", number("%.1f t", mass / 1000), VALUE));
+        propellant(lines, ship);
         if (water != null && water.aboard() >= 0.05) {
             lines.add(new Line("aboard", number("%.1f t", water.aboard()), BAD));
         }
-        if (parts.tanks() > 0) {
+        if (parts.ballastTanks() > 0) {
             lines.add(parts.pumps() == 0 ? new Line("tanks", "hud.worldengine.no_pumps", BAD) : new Line("tanks",
-                    number("%.0f %%", water == null ? 0 : 100 * water.ballast() / (parts.tanks() * ShipParts.TANK)),
+                    number("%.0f %%", water == null ? 0 : 100 * water.ballast() / (parts.ballastTanks() * ShipParts.TANK)),
                     VALUE));
             if (water != null && water.capacity() > 0) {
                 // What lifts it when it is wholly under water: it goes down once this is below nothing.
                 lines.add(new Line("buoyancy", number("%+.1f t", water.capacity() - mass / 1000), VALUE));
             }
         }
-        // Assist works the wheels, and the tanks of a ship that dives; a boat needs neither.
-        if (parts.wheels() > 0 || parts.tanks() > 0 || parts.propellers().isEmpty()) {
+        // Assist works all that turns a ship, and the tanks of one that dives; a boat needs neither.
+        if (parts.steers() || parts.ballastTanks() > 0 || parts.propellers().isEmpty()) {
             lines.add(assist(ship));
         }
         return lines;
     }
 
+    /** What is left to burn, and how much that can change the ship's speed in a vacuum. */
+    private static void propellant(List<Line> lines, ClientShip ship) {
+        ShipParts parts = ship.parts;
+        if (parts.thrusters().isEmpty() && parts.jets().isEmpty()) {
+            return;
+        }
+        if (parts.endless()) {
+            lines.add(new Line("propellant", "hud.worldengine.endless", GOOD));
+            return;
+        }
+        double full = PropellantAboard.usableIn(parts.tanks());
+        if (full <= 0) {
+            lines.add(new Line("propellant", "hud.worldengine.no_tanks", BAD));
+            return;
+        }
+        ShipPayloads.Gauges gauges = ship.gauges();
+        double left = gauges == null ? 0 : gauges.propellant();
+        lines.add(new Line("propellant", number("%.0f %%", 100 * left / full), left < 0.1 * full ? BAD : VALUE));
+        // All thrusters together, each with its share of what is burnt.
+        double push = parts.thrusters().stream().mapToDouble(t -> t.engine().push).sum();
+        double flow = parts.thrusters().stream().mapToDouble(t -> t.engine().flow()).sum();
+        if (flow > 0 && ship.mass() > left) {
+            lines.add(new Line("reserve", number("%.0f m/s", push / flow * Math.log(ship.mass()
+                    / (ship.mass() - left))), VALUE));
+        }
+    }
+
     private static Line assist(ClientShip ship) {
-        return ship.parts.wheels() == 0 && ship.parts.tanks() == 0
+        return !ship.parts.steers() && ship.parts.ballastTanks() == 0
                 ? new Line("assist", "hud.worldengine.no_wheels", BAD)
                 : new Line("assist", ship.assist() ? "hud.worldengine.on" : "hud.worldengine.off",
                         ship.assist() ? GOOD : BAD);

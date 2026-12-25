@@ -219,7 +219,8 @@ public class OrbitGameTests {
                 helper.assertTrue(!below.copies.containsKey(id), "out of sight from below");
                 SpaceState later = state(deck.ship.inOrbit());
                 SpaceState coasted = orbits().propagate(0, is, 40 * TICK);
-                deck.near(place(later), place(coasted), 1e-3, "it coasts");
+                // The last of the air slows it a little.
+                deck.near(place(later), place(coasted), 0.2, "it coasts");
 
                 // Down, with something that floats over it.
                 floating = EntityTypes.ARMOR_STAND.create(deck.level, EntitySpawnReason.COMMAND);
@@ -376,7 +377,7 @@ public class OrbitGameTests {
     @GameTest
     public void anOrbitIsKeptUnderWarpAndSaved(GameTestHelper helper) {
         Day day = new Day();
-        double altitude = 2_000;
+        double altitude = 3_000;
         Ships saved;
         SpaceState from;
         double began;

@@ -10,6 +10,10 @@ import java.util.Objects;
  */
 public record PlanetSpec(String name, long seedSalt, PlanetKind kind, PlanetLayout layout, int dayTicks,
         int dayOffset, double surfaceGravity) {
+    /** Up to where there is air, and by how much one has to climb for e times less of it, in metres (we-sim). */
+    private static final double TOP_OF_AIR = 2_400;
+    private static final double SCALE_HEIGHT = 298;
+
     public PlanetSpec {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(kind, "kind");
@@ -51,6 +55,14 @@ public record PlanetSpec(String name, long seedSalt, PlanetKind kind, PlanetLayo
     /** Whether there is air round it. Without, its sky is black by day too, and it has no weather. */
     public boolean hasAir() {
         return kind == PlanetKind.TERRESTRIAL;
+    }
+
+    /**
+     * The air's pressure at {@code altitude} metres above the datum, as a share of that at the datum. The core has it by
+     * layers; this is for what is only seen.
+     */
+    public double airAt(double altitude) {
+        return !hasAir() || altitude > TOP_OF_AIR ? 0 : Math.exp(-Math.max(0, altitude) / SCALE_HEIGHT);
     }
 
     /** Blocks per face edge. */

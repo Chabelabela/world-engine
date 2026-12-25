@@ -23,8 +23,15 @@ public record PilotKeys(int bits) {
     public static final int RISE = 1 << 11;
     /** The pumps fill the ballast tanks. */
     public static final int DIVE = 1 << 12;
+    /** Gas jets push the ship along, and up and down with {@link #RISE} and {@link #DIVE}. */
+    public static final int PUSH_FORWARD = 1 << 13;
+    public static final int PUSH_BACK = 1 << 14;
+    public static final int PUSH_LEFT = 1 << 15;
+    public static final int PUSH_RIGHT = 1 << 16;
+    /** Pressed: the legs fold out, or in if they are out. */
+    public static final int GEAR = 1 << 17;
     /** The keys that are held rather than pressed. */
-    public static final int HELD = CUT - 1 | RISE | DIVE;
+    public static final int HELD = CUT - 1 | RISE | DIVE | PUSH_FORWARD | PUSH_BACK | PUSH_LEFT | PUSH_RIGHT;
 
     public static final PilotKeys NONE = new PilotKeys(0);
 
@@ -64,5 +71,14 @@ public record PilotKeys(int bits) {
         return right.scale(lean())
                 .add(up.scale(turn()))
                 .add(forward.scale(between(bits, ROLL_RIGHT, ROLL_LEFT)));
+    }
+
+    /** Which way gas jets push the ship of a pilot whose seat faces {@code facing}, along each of its axes, -1 to 1. */
+    public Vec3 push(Direction facing) {
+        Vec3 forward = new Vec3(facing.getStepX(), facing.getStepY(), facing.getStepZ());
+        Vec3 up = new Vec3(0, 1, 0);
+        return forward.scale(between(bits, PUSH_FORWARD, PUSH_BACK))
+                .add(forward.cross(up).scale(between(bits, PUSH_RIGHT, PUSH_LEFT)))
+                .add(up.scale(between(bits, RISE, DIVE)));
     }
 }

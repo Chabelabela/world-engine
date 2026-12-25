@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
@@ -14,6 +15,7 @@ import java.util.List;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -548,11 +550,12 @@ public final class ShipPayloads {
 
     /**
      * How a ship's pilot has set it: its throttle, -1 to 1, whether its reaction wheels hold it steady, and its rudders;
-     * what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s²; and how much
-     * of their {@code weight} those aboard feel ({@code RideShip.weight}).
+     * what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s²; how much
+     * of their {@code weight} those aboard feel ({@code RideShip.weight}); whether its thrusters and gas jets are {@code
+     * fed}; and which way the pilot turns it about its axes and has jets push it along them, -1, 0 or 1 each.
      */
-    public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight)
-            implements CustomPacketPayload {
+    public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight,
+            boolean fed, Vec3i command, Vec3i push) implements CustomPacketPayload {
         public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
                 Controls::write, Controls::read);
@@ -567,12 +570,30 @@ public final class ShipPayloads {
             buf.writeFloat(mass);
             buf.writeFloat(gravity);
             buf.writeFloat(weight);
+            buf.writeBoolean(fed);
+            buf.writeShort(pack(command) * 27 + pack(push));
+        }
+
+        private static int pack(Vec3i way) {
+            return (way.getX() + 1) * 9 + (way.getY() + 1) * 3 + way.getZ() + 1;
+        }
+
+        private static Vec3i unpack(int packed) {
+            return new Vec3i(packed / 9 % 3 - 1, packed / 3 % 3 - 1, packed % 3 - 1);
         }
 
         private static Controls read(RegistryFriendlyByteBuf buf) {
-            return new Controls(buf.readVarInt(), buf.readFloat(), buf.readBoolean(), new Helm(buf.readFloat(),
-                    buf.readFloat(), Direction.from3DDataValue(buf.readByte())), buf.readFloat(), buf.readFloat(),
-                    buf.readFloat());
+            int ship = buf.readVarInt();
+            float throttle = buf.readFloat();
+            boolean assist = buf.readBoolean();
+            Helm helm = new Helm(buf.readFloat(), buf.readFloat(), Direction.from3DDataValue(buf.readByte()));
+            float mass = buf.readFloat();
+            float gravity = buf.readFloat();
+            float weight = buf.readFloat();
+            boolean fed = buf.readBoolean();
+            int ways = buf.readShort();
+            return new Controls(ship, throttle, assist, helm, mass, gravity, weight, fed, unpack(ways / 27),
+                    unpack(ways % 27));
         }
 
         @Override
@@ -584,19 +605,25 @@ public final class ShipPayloads {
     /**
      * How a ship lies in the water, for those who sit in it: how high the {@code surface} is in the world (NaN if there
      * is none), what the ship displaces and what it would under water, and the water {@code aboard}, all in m³, and the
-     * water in its tanks in kg.
+     * water in its tanks in kg. And how it flies: the {@code propellant} it can burn, in kg, and the {@code pressure} of
+     * the air around it, in Pa.
      */
-    public record Gauges(int ship, float surface, float displaced, float capacity, float aboard, float ballast)
-            implements CustomPacketPayload {
+    public record Gauges(int ship, float surface, float displaced, float capacity, float aboard, float ballast,
+            float propellant, float pressure) implements CustomPacketPayload {
         public static final Type<Gauges> TYPE = new Type<>(WorldEngineMod.id("ship_gauges"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Gauges> CODEC = CustomPacketPayload.codec(
                 Gauges::write, Gauges::read);
 
-        /** The gauges of a ship whose tanks hold {@code ballast} kg, coarse enough to stand still at rest. */
-        public static Gauges of(int ship, Afloat afloat, double ballast) {
+        /** The gauges of {@code ship}, coarse enough to stand still at rest. */
+        public static Gauges of(ShipRecord ship) {
+            return of(ship.id(), ship.afloat(), ship.ballast(), ship.propellant().usable(), ship.air().pressure());
+        }
+
+        static Gauges of(int ship, Afloat afloat, double ballast, double propellant, double pressure) {
             boolean dry = afloat.surface() == Double.NEGATIVE_INFINITY;
             return new Gauges(ship, dry ? Float.NaN : round(afloat.surface()), round(afloat.displaced()),
-                    round(afloat.capacity()), round(afloat.aboard()), Math.round(ballast));
+                    round(afloat.capacity()), round(afloat.aboard()), Math.round(ballast), Math.round(propellant),
+                    Math.round(pressure / 1000) * 1000F);
         }
 
         private static float round(double value) {
@@ -610,11 +637,13 @@ public final class ShipPayloads {
             buf.writeFloat(capacity);
             buf.writeFloat(aboard);
             buf.writeFloat(ballast);
+            buf.writeFloat(propellant);
+            buf.writeFloat(pressure);
         }
 
         private static Gauges read(RegistryFriendlyByteBuf buf) {
             return new Gauges(buf.readVarInt(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                    buf.readFloat());
+                    buf.readFloat(), buf.readFloat(), buf.readFloat());
         }
 
         @Override

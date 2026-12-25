@@ -1,0 +1,30 @@
+{
+  "variants": {
+    "facing=down": {
+      "model": "worldengine:block/vacuum_engine"
+    },
+    "facing=up": {
+      "model": "worldengine:block/vacuum_engine",
+      "x": 180
+    },
+    "facing=south": {
+      "model": "worldengine:block/vacuum_engine",
+      "x": 90
+    },
+    "facing=north": {
+      "model": "worldengine:block/vacuum_engine",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west": {
+      "model": "worldengine:block/vacuum_engine",
+      "x": 90,
+      "y": 90
+    },
+    "facing=east": {
+      "model": "worldengine:block/vacuum_engine",
+      "x": 90,
+      "y": 270
+    }
+  }
+}

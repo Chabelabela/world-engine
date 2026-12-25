@@ -9,6 +9,17 @@
     "worldengine:rudder",
     "worldengine:ballast_tank",
     "worldengine:pump",
-    "worldengine:artificial_gravity"
+    "worldengine:artificial_gravity",
+    "worldengine:vacuum_engine",
+    "worldengine:fuel_tank",
+    "worldengine:oxidizer_tank",
+    "worldengine:endless_tank",
+    "worldengine:gas_jets",
+    "worldengine:wing",
+    "worldengine:landing_leg",
+    "worldengine:landing_wheel",
+    "worldengine:airframe",
+    "worldengine:airframe_stairs",
+    "worldengine:airframe_slab"
   ]
 }

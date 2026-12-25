@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "type=bottom": {
+      "model": "worldengine:block/airframe_slab"
+    },
+    "type=double": {
+      "model": "worldengine:block/airframe"
+    },
+    "type=top": {
+      "model": "worldengine:block/airframe_slab_top"
+    }
+  }
+}

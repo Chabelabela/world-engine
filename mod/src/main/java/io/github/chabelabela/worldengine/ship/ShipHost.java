@@ -8,7 +8,6 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
-import io.github.chabelabela.worldengine.nativebridge.ShipForce;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
@@ -190,7 +189,7 @@ public final class ShipHost implements AutoCloseable {
         this.gravity = gravity;
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
         this.riders = new HostRiders(level);
-        this.flight = new ShipFlight(physics);
+        this.flight = new ShipFlight(level, physics);
         this.seams = seams;
         this.time = day == null ? null : new SpaceTime(day, ships);
         if (time != null) {
@@ -636,6 +635,7 @@ public final class ShipHost implements AutoCloseable {
         }
         ship.setBox(low, high);
         ship.setBlockCount(blocks.size());
+        ship.weighedSince(physics.queuedTicks());
         physics.submit(world -> {
             world.rebuildShip(id, blocks);
             ship.setMass(world.shipMass(id));
@@ -851,16 +851,20 @@ public final class ShipHost implements AutoCloseable {
 
     /**
      * {@code pilot} would like time in orbit to go {@code times} as fast, if they fly a ship there. All others who do
-     * and want it slower are told, as it is up to them now. With burning engines there is no warp, so then nothing is
-     * wished for, and they are told that.
+     * and want it slower are told, as it is up to them now. With burning engines or in the air there is no warp, so then
+     * nothing is wished for, and they are told that.
      */
     public void wish(ServerPlayer pilot, double times) {
         ShipRecord flown = inOrbit(pilot);
         if (time == null || flown == null) {
             return;
         }
-        if (times > 1 && !flown.parts().forces(Math.max(flown.throttle(), 0)).isEmpty()) {
+        if (times > 1 && flown.burns()) {
             pilot.sendOverlayMessage(Component.translatable("hud.worldengine.wish.engines"));
+            return;
+        }
+        if (times > 1 && flown.air().density() > 0) {
+            pilot.sendOverlayMessage(Component.translatable("hud.worldengine.wish.air"));
             return;
         }
         double before = time.wish(pilot.getUUID());
@@ -896,6 +900,13 @@ public final class ShipHost implements AutoCloseable {
                 continue;
             }
             moved |= ship.setAfloat(state.afloat(), state.holds());
+            moved |= ship.propellant().take(state.tanks(), latest.tick());
+            ship.setAir(state.air());
+            ShipMass mass = ship.mass();
+            if (mass != null && latest.tick() > ship.weighedSince() && (mass.mass() != state.mass() || mass.cx() != state.cx() || mass.cy() != state.cy()
+                    || mass.cz() != state.cz())) {
+                ship.setMass(new ShipMass(state.mass(), state.cx(), state.cy(), state.cz(), mass.inertia()));
+            }
             if (latest.tick() <= put.getOrDefault(ship.id(), -1L)) {
                 continue;
             }
@@ -1000,13 +1011,8 @@ public final class ShipHost implements AutoCloseable {
     /** What pulls on those aboard {@code ship}, which is in orbit. */
     private static Pull pullOf(ShipRecord ship) {
         ShipMass mass = ship.mass();
-        Vec3 aft = Vec3.ZERO;
-        if (mass != null && !ship.parts().thrusters().isEmpty()) {
-            for (ShipForce push : ship.parts().forces(Math.max(ship.throttle(), 0))) {
-                aft = aft.subtract(push.fx(), push.fy(), push.fz());
-            }
-            aft = aft.scale(1 / (mass.mass() * Planets.HOME.surfaceGravity()));
-        }
+        Vec3 aft = mass == null ? Vec3.ZERO
+                : ship.thrust().scale(-1 / (mass.mass() * Planets.HOME.surfaceGravity()));
         return new Pull(ship.parts().gravity(), aft);
     }
 

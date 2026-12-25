@@ -1,0 +1,16 @@
+{
+  "variants": {
+    "axis=y": {
+      "model": "worldengine:block/wing"
+    },
+    "axis=z": {
+      "model": "worldengine:block/wing",
+      "x": 90
+    },
+    "axis=x": {
+      "model": "worldengine:block/wing",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

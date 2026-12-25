@@ -43,6 +43,7 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 | [docs/superpowers/plans/2026-12-25-m4f-exit-test.md](docs/superpowers/plans/2026-12-25-m4f-exit-test.md) | Design record of M4f: the recorded ascent, other render mods, how to try it, and the known limits of M4, done |
 | [docs/superpowers/plans/2026-12-25-m5-overview.md](docs/superpowers/plans/2026-12-25-m5-overview.md) | Overview of M5, spacecraft engineering and the Ultimate Test: phases M5a–M5h, the design decisions and the numbers they rest on, in progress |
 | [docs/superpowers/plans/2026-12-25-m5a-rocket-science.md](docs/superpowers/plans/2026-12-25-m5a-rocket-science.md) | Design record of M5a: air, engines, wings, parachutes, legs and splitting in the core, and a headless flight to the moon and back, done |
+| [docs/superpowers/plans/2026-12-25-m5b-rockets-and-planes.md](docs/superpowers/plans/2026-12-25-m5b-rockets-and-planes.md) | Design record of M5b: tanks, engines, gas jets, wings, legs and wheels in the game, and how to build a lander and a plane, done |
 
 ## Building
 

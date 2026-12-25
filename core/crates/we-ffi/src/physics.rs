@@ -7,7 +7,7 @@
 //!   how fast the second runs against the first.
 //! - **orbit**: a body's index and a motion whose position is that of the
 //!   ship's centre of mass, all about that body along axes that don't turn.
-//! - **ship record**, 32 doubles: the id, the motion, 1 if asleep or 0, then
+//! - **ship record**, 35 doubles: the id, the motion, 1 if asleep or 0, then
 //!   how it lies in the water (`we_physics::Afloat`): how high the water
 //!   around it stands (−∞ for none), what it displaces and could displace,
 //!   the water inside it, all in m³, what its pumps throw out in m³/s, and
@@ -18,7 +18,8 @@
 //!   holds up (`we_physics::ShipState::weight`; 1 in orbit); then its mass, with
 //!   what is in its tanks; the density (kg/m³), pressure (Pa) and temperature (K)
 //!   of the air around it, all 0 for none, and how it moves through that (x, y, z)
-//!   in its own frame. In orbit, its motion is an orbit's.
+//!   in its own frame; and its centre of mass (x, y, z), there too. In orbit, its
+//!   motion is an orbit's.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
@@ -66,7 +67,7 @@ pub const WE_ERR_NO_PLANET: i32 = -6;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 32;
+pub const WE_PHYSICS_SHIP_LEN: usize = 35;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
@@ -1095,7 +1096,7 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `32 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `35 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -1145,7 +1146,10 @@ pub unsafe extern "C" fn we_physics_read_ships(
                     ]);
                 }
                 let world = world.0.world();
-                record[25] = world.ship_mass(s.id).map_or(0.0, |m| m.mass);
+                if let Some(m) = world.ship_mass(s.id) {
+                    record[25] = m.mass;
+                    record[32..35].copy_from_slice(&m.center);
+                }
                 if let Some((air, flow)) = world.ship_air(s.id) {
                     record[26..29].copy_from_slice(&[air.density, air.pressure, air.temperature]);
                     record[29..32].copy_from_slice(&flow);
@@ -1390,6 +1394,12 @@ mod tests {
         assert!((r[9] - 7.44).abs() < 0.02, "{r:?}");
         assert!((r[25] - 5_360.0).abs() < 1.0, "{r:?}");
         assert_eq!(r[26..32], [0.0; 6], "no planet, no air");
+        // Fuel in the second block, more oxidizer in the third.
+        let middle = (4_000.0 * 2.0 + left[0] * 1.5 + left[1] * 2.5) / r[25];
+        assert!(
+            (r[33] - middle).abs() < 1e-3 && (r[32] - 0.5).abs() < 1e-9,
+            "{r:?}"
+        );
 
         // Straight up it goes already; along x it has to turn, for which it has a wheel.
         let command = [0.0; 6];

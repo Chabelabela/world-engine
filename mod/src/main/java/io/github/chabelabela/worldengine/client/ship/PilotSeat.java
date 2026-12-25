@@ -43,6 +43,11 @@ public final class PilotSeat {
     private static KeyMapping assist;
     private static KeyMapping rise;
     private static KeyMapping dive;
+    private static KeyMapping pushForward;
+    private static KeyMapping pushBack;
+    private static KeyMapping pushLeft;
+    private static KeyMapping pushRight;
+    private static KeyMapping gear;
 
     /** The seat the player sits in, once its ship is known here, or null. */
     private static SeatEntity seat;
@@ -74,6 +79,11 @@ public final class PilotSeat {
         // One above the other on most keyboards.
         rise = key("rise", InputConstants.KEY_H, category);
         dive = key("dive", InputConstants.KEY_N, category);
+        pushForward = key("push_forward", InputConstants.KEY_UP, category);
+        pushBack = key("push_back", InputConstants.KEY_DOWN, category);
+        pushLeft = key("push_left", InputConstants.KEY_LEFT, category);
+        pushRight = key("push_right", InputConstants.KEY_RIGHT, category);
+        gear = key("gear", InputConstants.KEY_G, category);
         ClientTickEvents.END_CLIENT_TICK.register(PilotSeat::sendKeys);
         Navigator.register(category);
     }
@@ -84,7 +94,7 @@ public final class PilotSeat {
 
     /** The keys that fly a ship, but for those that move the player. */
     public static List<KeyMapping> keys() {
-        return List.of(rollLeft, rollRight, cut, assist, rise, dive);
+        return List.of(rollLeft, rollRight, cut, assist, rise, dive, pushForward, pushBack, pushLeft, pushRight, gear);
     }
 
     /** The seat this client's player flies from, or null. */
@@ -110,6 +120,9 @@ public final class PilotSeat {
         while (assist.consumeClick()) {
             pressed ^= PilotKeys.ASSIST;
         }
+        while (gear.consumeClick()) {
+            pressed ^= PilotKeys.GEAR;
+        }
         boolean getUp = player != null && player.input.keyPresses.shift();
         if (getUp && !gettingUp) {
             // Vanilla's server only looks whether it is down when it ticks, and misses a tap in between.
@@ -129,6 +142,8 @@ public final class PilotSeat {
                 | bit(input.left(), PilotKeys.TURN_LEFT) | bit(input.right(), PilotKeys.TURN_RIGHT)
                 | bit(rollLeft.isDown(), PilotKeys.ROLL_LEFT) | bit(rollRight.isDown(), PilotKeys.ROLL_RIGHT)
                 | bit(rise.isDown(), PilotKeys.RISE) | bit(dive.isDown(), PilotKeys.DIVE)
+                | bit(pushForward.isDown(), PilotKeys.PUSH_FORWARD) | bit(pushBack.isDown(), PilotKeys.PUSH_BACK)
+                | bit(pushLeft.isDown(), PilotKeys.PUSH_LEFT) | bit(pushRight.isDown(), PilotKeys.PUSH_RIGHT)
                 | bit(input.jump(), PilotKeys.MORE_THROTTLE) | bit(input.sprint(), PilotKeys.LESS_THROTTLE);
         if ((held != sent || pressed != 0) && ClientPlayNetworking.canSend(ShipPayloads.Pilot.TYPE)) {
             ClientPlayNetworking.send(new ShipPayloads.Pilot(held | pressed));
@@ -168,7 +183,7 @@ public final class PilotSeat {
         Component more = minecraft.options.keyJump.getTranslatedKeyMessage();
         Component less = minecraft.options.keySprint.getTranslatedKeyMessage();
         Component up = minecraft.options.keyShift.getTranslatedKeyMessage();
-        minecraft.gui.hud.setOverlayMessage(ship.parts.tanks() == 0
+        minecraft.gui.hud.setOverlayMessage(ship.parts.ballastTanks() == 0
                 ? Component.translatable("hud.worldengine.hint", more, less, up)
                 : Component.translatable("hud.worldengine.hint_tanks", more, less, rise.getTranslatedKeyMessage(),
                         dive.getTranslatedKeyMessage(), up), false);

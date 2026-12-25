@@ -1,0 +1,284 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "worldengine:block/landing_wheel_tyre",
+    "strut": "worldengine:block/landing_leg",
+    "hub": "worldengine:block/landing_leg_rod",
+    "tyre": "worldengine:block/landing_wheel_tyre",
+    "tread": "worldengine:block/landing_wheel_tread"
+  },
+  "elements": [
+    {
+      "from": [
+        4,
+        14,
+        4
+      ],
+      "to": [
+        12,
+        16,
+        12
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            4,
+            4,
+            12,
+            12
+          ],
+          "texture": "#strut"
+        },
+        "up": {
+          "uv": [
+            4,
+            4,
+            12,
+            12
+          ],
+          "texture": "#strut"
+        },
+        "north": {
+          "uv": [
+            4,
+            0,
+            12,
+            2
+          ],
+          "texture": "#strut"
+        },
+        "south": {
+          "uv": [
+            4,
+            0,
+            12,
+            2
+          ],
+          "texture": "#strut"
+        },
+        "west": {
+          "uv": [
+            4,
+            0,
+            12,
+            2
+          ],
+          "texture": "#strut"
+        },
+        "east": {
+          "uv": [
+            4,
+            0,
+            12,
+            2
+          ],
+          "texture": "#strut"
+        }
+      }
+    },
+    {
+      "from": [
+        4,
+        5.5,
+        6
+      ],
+      "to": [
+        4.9,
+        14,
+        10
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            4,
+            6,
+            4.9,
+            10
+          ],
+          "texture": "#strut"
+        },
+        "up": {
+          "uv": [
+            4,
+            6,
+            4.9,
+            10
+          ],
+          "texture": "#strut"
+        },
+        "north": {
+          "uv": [
+            11.1,
+            2,
+            12.0,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "south": {
+          "uv": [
+            4,
+            2,
+            4.9,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "west": {
+          "uv": [
+            6,
+            2,
+            10,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "east": {
+          "uv": [
+            6,
+            2,
+            10,
+            10.5
+          ],
+          "texture": "#strut"
+        }
+      }
+    },
+    {
+      "from": [
+        11.1,
+        5.5,
+        6
+      ],
+      "to": [
+        12,
+        14,
+        10
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            11.1,
+            6,
+            12.0,
+            10
+          ],
+          "texture": "#strut"
+        },
+        "up": {
+          "uv": [
+            11.1,
+            6,
+            12.0,
+            10
+          ],
+          "texture": "#strut"
+        },
+        "north": {
+          "uv": [
+            4,
+            2,
+            4.9,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "south": {
+          "uv": [
+            11.1,
+            2,
+            12.0,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "west": {
+          "uv": [
+            6,
+            2,
+            10,
+            10.5
+          ],
+          "texture": "#strut"
+        },
+        "east": {
+          "uv": [
+            6,
+            2,
+            10,
+            10.5
+          ],
+          "texture": "#strut"
+        }
+      }
+    },
+    {
+      "from": [
+        4.6,
+        6.2,
+        7.2
+      ],
+      "to": [
+        11.4,
+        7.8,
+        8.8
+      ],
+      "faces": {
+        "down": {
+          "uv": [
+            4.6,
+            7.2,
+            11.4,
+            8.8
+          ],
+          "texture": "#hub"
+        },
+        "up": {
+          "uv": [
+            4.6,
+            7.2,
+            11.4,
+            8.8
+          ],
+          "texture": "#hub"
+        },
+        "north": {
+          "uv": [
+            4.6,
+            8.2,
+            11.4,
+            9.8
+          ],
+          "texture": "#hub"
+        },
+        "south": {
+          "uv": [
+            4.6,
+            8.2,
+            11.4,
+            9.8
+          ],
+          "texture": "#hub"
+        },
+        "west": {
+          "uv": [
+            7.2,
+            8.2,
+            8.8,
+            9.8
+          ],
+          "texture": "#hub"
+        },
+        "east": {
+          "uv": [
+            7.2,
+            8.2,
+            8.8,
+            9.8
+          ],
+          "texture": "#hub"
+        }
+      }
+    }
+  ]
+}

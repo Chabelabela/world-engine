@@ -49,7 +49,15 @@ public class FlightGameTests {
         return WorldEngineBlocks.controlSeat().defaultBlockState().setValue(ControlSeatBlock.FACING, facing);
     }
 
-    /** A thruster under each corner, wheels under the middle, and a seat that faces north at (0, 0, -2). */
+    /** What {@code count} thrusters push with in a vacuum, in newtons. */
+    static double push(int count) {
+        return count * ShipParts.Engine.THRUSTER.push;
+    }
+
+    /**
+     * A thruster under each corner, wheels under the middle, something to burn that never ends, and a seat that faces
+     * north at (0, 0, -2).
+     */
     static void rocket(Deck deck) {
         for (int[] at : new int[][] {{-3, -3}, {3, -3}, {-3, 3}, {3, 3}}) {
             set(deck, at[0], -2, at[1], thruster(Direction.DOWN));
@@ -57,6 +65,7 @@ public class FlightGameTests {
         for (int x = -1; x <= 1; x++) {
             set(deck, x, -2, 0, WorldEngineBlocks.reactionWheel().defaultBlockState());
         }
+        set(deck, 0, -2, 1, WorldEngineBlocks.endlessTank().defaultBlockState());
         set(deck, 0, 0, -2, seat(Direction.NORTH));
         deck.tick(3);
     }
@@ -111,7 +120,7 @@ public class FlightGameTests {
     }
 
     @GameTest
-    public void theSameForcesFromFewer(GameTestHelper helper) {
+    public void thrustersAddUp(GameTestHelper helper) {
         ShipParts parts = new ShipParts();
         parts.set(0, 0, 0, thruster(Direction.DOWN));
         parts.set(4, 0, 0, thruster(Direction.DOWN).setValue(ThrusterBlock.POWER, 15));
@@ -119,16 +128,15 @@ public class FlightGameTests {
         int version = parts.version();
         parts.set(9, 2, 0, thruster(Direction.WEST));
         helper.assertTrue(parts.version() == version, "nothing changed");
-        var forces = parts.forces(0);
-        helper.assertTrue(forces.size() == 1 && forces.get(0).fy() == ShipParts.THRUST && forces.get(0).px() == 4.5,
-                "only the one with a signal: " + forces);
-        forces = parts.forces(0.5);
-        helper.assertTrue(forces.size() == 2, "one each way: " + forces);
-        helper.assertTrue(forces.get(0).fy() == 1.5 * ShipParts.THRUST
-                && Math.abs(forces.get(0).px() - (0.5 * 0.5 + 4.5) / 1.5) < 1.0E-9, "at their middle: " + forces);
-        helper.assertTrue(forces.get(1).fx() == 0.5 * ShipParts.THRUST && forces.get(1).py() == 2.5, "east");
+        helper.assertTrue(parts.burns(0) && parts.thrust(0, 0).equals(new Vec3(0, push(1), 0)),
+                "only the one with a signal: " + parts.thrust(0, 0));
+        helper.assertTrue(parts.flight(0, 0).size() == 1, "and nothing else to fly with");
+        helper.assertTrue(parts.thrust(0.5, 0).equals(new Vec3(0.5 * push(1), 1.5 * push(1), 0)),
+                "one each way: " + parts.thrust(0.5, 0));
+        helper.assertTrue(Math.abs(parts.thrust(0, ShipParts.SEA_PRESSURE).y - 1.0e6) < 1, "less in thick air: "
+                + parts.thrust(0, ShipParts.SEA_PRESSURE));
         parts.set(4, 0, 0, Blocks.AIR.defaultBlockState());
-        helper.assertTrue(parts.forces(0).isEmpty() && parts.thrusters().size() == 2, "gone");
+        helper.assertTrue(!parts.burns(0) && parts.thrusters().size() == 2, "gone");
         helper.succeed();
     }
 
@@ -153,7 +161,7 @@ public class FlightGameTests {
             double before = velocity(deck).y;
             deck.tick(20);
             double gained = velocity(deck).y - before;
-            double wanted = 4 * ShipParts.THRUST / deck.ship.mass().mass() * 20 * TICK;
+            double wanted = push(4) / deck.ship.mass().mass() * 20 * TICK;
             helper.assertTrue(Math.abs(gained - wanted) < 0.06 * wanted, "gained " + gained + ", wanted " + wanted);
             helper.assertTrue(spin(deck) < 0.01, "without turning: " + spin(deck));
             deck.near(deck.place(player), SEATED, 1.0E-6, "still on the cushion");
@@ -217,6 +225,7 @@ public class FlightGameTests {
             for (int x = -1; x <= 1; x++) {
                 set(deck, x, -2, 0, WorldEngineBlocks.reactionWheel().defaultBlockState());
             }
+            set(deck, 0, -2, 1, WorldEngineBlocks.endlessTank().defaultBlockState());
             set(deck, 2, -2, 0, thruster(Direction.DOWN));
             set(deck, 2, -3, 0, Blocks.REDSTONE_BLOCK.defaultBlockState());
             deck.tick(60);
@@ -244,7 +253,7 @@ public class FlightGameTests {
                 set(deck, -3, y - 1, 0, Blocks.OAK_PLANKS.defaultBlockState());
                 double before = velocity(deck).y;
                 deck.tick(10);
-                double wanted = 4 * ShipParts.THRUST / deck.ship.mass().mass() * 10 * TICK;
+                double wanted = push(4) / deck.ship.mass().mass() * 10 * TICK;
                 double gained = velocity(deck).y - before;
                 helper.assertTrue(gained > 0.6 * wanted, "it flies on: " + gained + " of " + wanted);
             }
@@ -401,7 +410,7 @@ public class FlightGameTests {
             deck.viewers.add(first);
             deck.tick(ShipSync.TRACK_TICKS + 1);
             helper.assertTrue(first.controls.size() == 1 && first.controls.get(0).throttle() == 0, "at first");
-            helper.assertTrue(first.controls.get(0).mass() == (float) deck.ship.mass().mass(), "and its mass");
+            helper.assertTrue(Math.abs(first.controls.get(0).mass() - deck.ship.mass().mass()) <= 50, "and its mass");
             deck.ship.setControls(0.5F, true);
             deck.tick(3);
             helper.assertTrue(first.controls.size() == 2 && first.controls.get(1).throttle() == 0.5F, "once more: "
