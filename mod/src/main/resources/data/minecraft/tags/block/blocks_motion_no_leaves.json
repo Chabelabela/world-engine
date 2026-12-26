@@ -1,0 +1,30 @@
+{
+  "values": [
+    "worldengine:ship_core",
+    "worldengine:thruster",
+    "worldengine:reaction_wheel",
+    "worldengine:control_seat",
+    "worldengine:hull_plating",
+    "worldengine:propeller",
+    "worldengine:rudder",
+    "worldengine:ballast_tank",
+    "worldengine:pump",
+    "worldengine:artificial_gravity",
+    "worldengine:vacuum_engine",
+    "worldengine:fuel_tank",
+    "worldengine:oxidizer_tank",
+    "worldengine:endless_tank",
+    "worldengine:gas_jets",
+    "worldengine:wing",
+    "worldengine:landing_leg",
+    "worldengine:landing_wheel",
+    "worldengine:airframe",
+    "worldengine:decoupler",
+    "worldengine:heat_shield",
+    "worldengine:parachute",
+    "worldengine:life_support",
+    "worldengine:moon_rock",
+    "worldengine:dark_regolith",
+    "worldengine:regolith"
+  ]
+}

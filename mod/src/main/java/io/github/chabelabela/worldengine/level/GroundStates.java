@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.level;
 
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.planet.Ground;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -20,6 +21,9 @@ final class GroundStates {
         put(Ground.SANDSTONE, Blocks.SANDSTONE);
         put(Ground.GRAVEL, Blocks.GRAVEL);
         put(Ground.SNOW, Blocks.SNOW_BLOCK);
+        put(Ground.REGOLITH, WorldEngineBlocks.regolith());
+        put(Ground.DARK_REGOLITH, WorldEngineBlocks.darkRegolith());
+        put(Ground.MOON_ROCK, WorldEngineBlocks.moonRock());
     }
 
     private GroundStates() {

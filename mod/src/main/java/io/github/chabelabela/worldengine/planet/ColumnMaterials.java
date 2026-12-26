@@ -5,7 +5,8 @@ import io.github.chabelabela.worldengine.nativebridge.PlanetKind;
 
 /**
  * Turns one terrain column (height and biome from the core) into blocks: bedrock at the bottom, stone,
- * three blocks of biome subsoil, a biome top block, then water up to sea level on terrestrial planets.
+ * three blocks of biome subsoil, a biome top block, then water up to sea level on terrestrial planets. Barren worlds are
+ * rock under a few blocks of the dust that aeons of impacts have made of it.
  */
 public final class ColumnMaterials {
     /** Blocks of subsoil (dirt, sand, ...) between the top block and stone. */
@@ -39,7 +40,7 @@ public final class ColumnMaterials {
         if (depth <= SUBSOIL_DEPTH) {
             return subsoil(biome);
         }
-        return Ground.STONE;
+        return hasOceans(kind) ? Ground.STONE : Ground.MOON_ROCK;
     }
 
     private static boolean hasOceans(PlanetKind kind) {
@@ -48,7 +49,9 @@ public final class ColumnMaterials {
 
     private static Ground top(PlanetBiome biome, boolean underWater) {
         return switch (biome) {
-            case DEEP_OCEAN, BARREN -> Ground.GRAVEL;
+            case DEEP_OCEAN -> Ground.GRAVEL;
+            case BARREN -> Ground.REGOLITH;
+            case MARE -> Ground.DARK_REGOLITH;
             case OCEAN, BEACH, DESERT -> Ground.SAND;
             case MOUNTAINS -> Ground.STONE;
             case SNOWY_PEAKS -> Ground.SNOW;
@@ -61,7 +64,9 @@ public final class ColumnMaterials {
             case DEEP_OCEAN -> Ground.GRAVEL;
             case OCEAN, BEACH -> Ground.SAND;
             case DESERT -> Ground.SANDSTONE;
-            case MOUNTAINS, SNOWY_PEAKS, BARREN -> Ground.STONE;
+            case MOUNTAINS, SNOWY_PEAKS -> Ground.STONE;
+            case BARREN -> Ground.REGOLITH;
+            case MARE -> Ground.DARK_REGOLITH;
             case PLAINS, FOREST, TAIGA, TUNDRA, SAVANNA, JUNGLE -> Ground.DIRT;
         };
     }

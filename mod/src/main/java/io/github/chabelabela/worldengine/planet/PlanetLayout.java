@@ -39,6 +39,12 @@ public record PlanetLayout(int originX, int originZ, int cells) {
         return new FaceCell(face, (int) (rx - column * cells), (int) (rz - row * cells));
     }
 
+    /** Whether the level place ({@code x}, {@code z}) is on the net or at most {@code beside} blocks off its bounds. */
+    public boolean isAround(double x, double z, double beside) {
+        return x >= originX - beside && x < originX + 4.0 * cells + beside
+                && z >= originZ - (double) cells - beside && z < originZ + 2.0 * cells + beside;
+    }
+
     /** Block x of cell x = 0 on {@code face}. */
     public int faceOriginX(PlanetFace face) {
         return originX + column(face) * cells;

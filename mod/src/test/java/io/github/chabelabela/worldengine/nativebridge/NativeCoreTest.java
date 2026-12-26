@@ -31,7 +31,7 @@ class NativeCoreTest {
 
     @Test
     void reportsTerrainVersion() {
-        assertEquals(1, core.terrainVersion());
+        assertEquals(2, core.terrainVersion());
     }
 
     @Test

@@ -12,6 +12,7 @@
 
 mod clouds;
 mod columns;
+mod craters;
 mod hash;
 mod noise;
 mod quads;

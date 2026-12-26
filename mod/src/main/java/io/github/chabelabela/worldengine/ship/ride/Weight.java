@@ -1,5 +1,7 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
+import io.github.chabelabela.worldengine.level.UniverseTime;
+import io.github.chabelabela.worldengine.planet.GroundWeight;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -8,11 +10,12 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * The weight of everything aboard ships. In orbit (M3c), it is as much of its usual one as the ship's {@link Pull} makes
- * it, and none while the ship coasts; on a planet's side, as much as something holds the ship up ({@link
- * RideShip#weight}), and none while it falls freely. Whoever has none floats. They push themselves off and along what is
- * near them, about as fast as they walk; away from everything they only have the little jets of their suit, and drift on
- * for ever.
+ * The weight of everything in the universe. On a planet's ground it is what the planet makes it (M5g, {@link
+ * GroundWeight}): on the moon, a sixth of what it is at home. Aboard ships it is up to the ship. In orbit (M3c), it is as
+ * much of its usual one as the ship's {@link Pull} makes it, and none while the ship coasts; on a planet's side, as much
+ * as something holds the ship up ({@link RideShip#weight}), and none while it falls freely. Whoever has none floats. They
+ * push themselves off and along what is near them, about as fast as they walk; away from everything they only have the
+ * little jets of their suit, and drift on for ever.
  *
  * <p>This is asked for every entity that moves, so what has nothing to do with ships costs next to nothing.
  */
@@ -54,8 +57,25 @@ public final class Weight {
 
     /** What of its {@code usual} weight {@code entity} has downwards ({@code EntityMixin}). */
     public static double of(Entity entity, double usual) {
-        RideShip ship = usual == 0 ? null : with(entity);
-        return ship == null ? usual : usual * Math.max(0, -pull(ship, entity).y);
+        if (usual == 0) {
+            return usual;
+        }
+        RideShip ship = with(entity);
+        return ship == null ? usual * onGround(entity) : usual * Math.max(0, -pull(ship, entity).y);
+    }
+
+    /** What {@code entity} weighs on the ground under it, in times of its usual weight. */
+    private static double onGround(Entity entity) {
+        double share = GroundWeight.share(entity.getX(), entity.getZ());
+        return share == 1 || !UniverseTime.isUniverse(entity.level()) ? 1 : share;
+    }
+
+    /**
+     * How far {@code entity} would have fallen at home to hit the ground as hard as after {@code distance} here
+     * ({@code LivingEntityMixin}).
+     */
+    public static double fallen(Entity entity, double distance) {
+        return distance * onGround(entity);
     }
 
     /** What pulls {@code entity} any other way than down, in blocks per tick². */

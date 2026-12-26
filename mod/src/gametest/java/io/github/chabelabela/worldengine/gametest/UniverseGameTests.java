@@ -76,7 +76,7 @@ public class UniverseGameTests {
         check(helper, overworld.generator() instanceof UniverseChunkGenerator, "the overworld uses the universe generator");
         DimensionType type = overworld.type().value();
         check(helper, type.minY() == LevelShape.MIN_Y && type.height() == LevelShape.HEIGHT, "the level is y -384..895");
-        for (String id : new String[] {BiomeTable.VOID, "worldengine:barren"}) {
+        for (String id : new String[] {BiomeTable.VOID, "worldengine:barren", "worldengine:mare"}) {
             check(helper, registries.lookupOrThrow(Registries.BIOME).get(biome(id)).isPresent(), id + " is loaded");
         }
         helper.succeed();

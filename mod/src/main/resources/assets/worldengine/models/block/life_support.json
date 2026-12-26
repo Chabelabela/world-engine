@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/orientable",
+  "textures": {
+    "front": "worldengine:block/life_support_front",
+    "side": "worldengine:block/life_support_side",
+    "top": "worldengine:block/life_support_side"
+  }
+}

@@ -26,6 +26,7 @@
       "io.github.chabelabela.worldengine.gametest.WeightGameTests",
       "io.github.chabelabela.worldengine.gametest.OrbitGameTests",
       "io.github.chabelabela.worldengine.gametest.SpaceGameTests",
+      "io.github.chabelabela.worldengine.gametest.MoonGameTests",
       "io.github.chabelabela.worldengine.gametest.FarGameTests",
       "io.github.chabelabela.worldengine.level.RealGroundGameTests"
     ],
@@ -48,6 +49,7 @@
       "io.github.chabelabela.worldengine.gametest.client.HomeClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CrashClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CockpitClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.MoonClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.AirClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CloudClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest",

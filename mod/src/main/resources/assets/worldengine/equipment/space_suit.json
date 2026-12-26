@@ -1,0 +1,14 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "worldengine:space_suit"
+      }
+    ],
+    "humanoid_leggings": [
+      {
+        "texture": "worldengine:space_suit"
+      }
+    ]
+  }
+}

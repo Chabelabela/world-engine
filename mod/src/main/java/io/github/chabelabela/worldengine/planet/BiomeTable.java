@@ -28,6 +28,7 @@ public final class BiomeTable {
             case MOUNTAINS -> "minecraft:stony_peaks";
             case SNOWY_PEAKS -> "minecraft:frozen_peaks";
             case BARREN -> "worldengine:barren";
+            case MARE -> "worldengine:mare";
         };
     }
 }

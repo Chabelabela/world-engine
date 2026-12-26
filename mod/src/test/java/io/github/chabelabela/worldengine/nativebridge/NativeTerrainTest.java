@@ -42,7 +42,7 @@ class NativeTerrainTest {
             for (int dx = 0; dx < 16; dx++) {
                 int height = chunk.height(dx, dz);
                 assertTrue(height >= TerrainColumns.MIN_HEIGHT && height <= TerrainColumns.MAX_HEIGHT, "height " + height);
-                assertTrue(chunk.biome(dx, dz) != PlanetBiome.BARREN);
+                assertTrue(chunk.biome(dx, dz) != PlanetBiome.BARREN && chunk.biome(dx, dz) != PlanetBiome.MARE);
             }
         }
     }
@@ -72,7 +72,7 @@ class NativeTerrainTest {
         TerrainColumns moon = core.terrainColumns(42, MOON_CELLS, PlanetKind.BARREN, 4, 1_000, 1_000, 8, 8);
         for (int dz = 0; dz < 8; dz++) {
             for (int dx = 0; dx < 8; dx++) {
-                assertEquals(PlanetBiome.BARREN, moon.biome(dx, dz));
+                assertTrue(moon.biome(dx, dz) == PlanetBiome.BARREN || moon.biome(dx, dz) == PlanetBiome.MARE);
             }
         }
     }
@@ -177,12 +177,13 @@ class NativeTerrainTest {
 
     @Test
     void biomeIdsMatchTheAbi() {
-        assertEquals(13, PlanetBiome.values().length);
+        assertEquals(14, PlanetBiome.values().length);
         assertEquals(0, PlanetBiome.DEEP_OCEAN.id());
         assertEquals(4, PlanetBiome.FOREST.id());
         assertEquals(12, PlanetBiome.BARREN.id());
+        assertEquals(13, PlanetBiome.MARE.id());
         assertEquals(PlanetBiome.SNOWY_PEAKS, PlanetBiome.fromId(11));
-        assertThrows(NativeCoreException.class, () -> PlanetBiome.fromId(13));
+        assertThrows(NativeCoreException.class, () -> PlanetBiome.fromId(14));
         assertEquals(1, PlanetKind.BARREN.id());
     }
 }

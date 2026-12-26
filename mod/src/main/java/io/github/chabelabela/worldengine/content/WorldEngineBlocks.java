@@ -1,11 +1,13 @@
 package io.github.chabelabela.worldengine.content;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.air.LifeSupportEntity;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -19,7 +21,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
 import net.minecraft.world.level.material.MapColor;
 
 /** World Engine's blocks and their items, and the entity that comes with one of them. */
@@ -49,6 +53,11 @@ public final class WorldEngineBlocks {
     private static Block decoupler;
     private static Block heatShield;
     private static Block parachute;
+    private static Block lifeSupport;
+    private static Block regolith;
+    private static Block darkRegolith;
+    private static Block moonRock;
+    private static BlockEntityType<LifeSupportEntity> lifeSupportEntity;
     private static EntityType<SeatEntity> seat;
 
     private WorldEngineBlocks() {
@@ -151,14 +160,37 @@ public final class WorldEngineBlocks {
         return parachute;
     }
 
+    public static Block lifeSupport() {
+        return lifeSupport;
+    }
+
+    /** The dust that covers the moon. */
+    public static Block regolith() {
+        return regolith;
+    }
+
+    /** The same on its dark plains. */
+    public static Block darkRegolith() {
+        return darkRegolith;
+    }
+
+    /** What the moon is made of under its dust. */
+    public static Block moonRock() {
+        return moonRock;
+    }
+
+    public static BlockEntityType<LifeSupportEntity> lifeSupportEntity() {
+        return lifeSupportEntity;
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
     }
 
     /**
-     * Registers the blocks and their items, and puts the items in the creative Functional Blocks tab. Call once, from
-     * the mod initializer.
+     * Registers the blocks and their items, and puts the items in the creative Functional Blocks tab, the moon's ground
+     * in Natural Blocks. Call once, from the mod initializer.
      */
     public static void register() {
         shipCore = register("ship_core", ShipCoreBlock::new, metal().sound(SoundType.LODESTONE));
@@ -188,14 +220,31 @@ public final class WorldEngineBlocks {
         heatShield = register("heat_shield", Block::new, metal().mapColor(MapColor.TERRACOTTA_BROWN)
                 .sound(SoundType.TUFF_BRICKS));
         parachute = register("parachute", ParachuteBlock::new, metal());
+        lifeSupport = register("life_support", LifeSupportBlock::new,
+                metal().lightLevel(state -> state.getValue(LifeSupportBlock.LIT) ? 5 : 0));
+        List<Block> parts = List.copyOf(ALL);
         CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
-                .register(output -> ALL.forEach(output::accept));
+                .register(output -> parts.forEach(output::accept));
+        lifeSupportEntity = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, WorldEngineMod.id("life_support"),
+                FabricBlockEntityTypeBuilder.create(LifeSupportEntity::new, lifeSupport).build());
+
+        regolith = register("regolith", Block::new, dust(MapColor.COLOR_LIGHT_GRAY));
+        darkRegolith = register("dark_regolith", Block::new, dust(MapColor.STONE));
+        moonRock = register("moon_rock", Block::new, BlockBehaviour.Properties.of().mapColor(MapColor.STONE)
+                .instrument(NoteBlockInstrument.BASEDRUM).requiresCorrectToolForDrops().strength(1.5F, 6.0F));
+        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.NATURAL_BLOCKS)
+                .register(output -> List.of(regolith, darkRegolith, moonRock).forEach(output::accept));
 
         ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, WorldEngineMod.id("seat"));
         seat = Registry.register(BuiltInRegistries.ENTITY_TYPE, key,
                 EntityType.Builder.<SeatEntity>of(SeatEntity::new, MobCategory.MISC).noSummon().noLootTable()
                         .fireImmune().sized(0.25F, 0.25F).passengerAttachments(0.0F).clientTrackingRange(32)
                         .updateInterval(Integer.MAX_VALUE).dontTrackDeltas().build(key));
+    }
+
+    private static BlockBehaviour.Properties dust(MapColor color) {
+        return BlockBehaviour.Properties.of().mapColor(color).instrument(NoteBlockInstrument.SNARE).strength(0.5F)
+                .sound(SoundType.SAND);
     }
 
     private static BlockBehaviour.Properties metal() {

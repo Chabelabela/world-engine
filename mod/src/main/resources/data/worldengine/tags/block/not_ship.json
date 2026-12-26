@@ -27,6 +27,9 @@
     "minecraft:seagrass",
     "minecraft:tall_seagrass",
     "minecraft:kelp",
-    "minecraft:kelp_plant"
+    "minecraft:kelp_plant",
+    "worldengine:regolith",
+    "worldengine:dark_regolith",
+    "worldengine:moon_rock"
   ]
 }

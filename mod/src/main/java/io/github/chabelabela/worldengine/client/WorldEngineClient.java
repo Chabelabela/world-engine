@@ -1,5 +1,6 @@
 package io.github.chabelabela.worldengine.client;
 
+import io.github.chabelabela.worldengine.client.air.SuitGauge;
 import io.github.chabelabela.worldengine.client.far.FarOption;
 import io.github.chabelabela.worldengine.client.far.FarTerrain;
 import io.github.chabelabela.worldengine.client.ship.ClientShips;
@@ -15,6 +16,7 @@ public final class WorldEngineClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientShips.register();
+        SuitGauge.register();
         ShipRenderer.register();
         GlobeRenderer.register();
         FarTerrain.register();

@@ -1,0 +1,21 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "worldengine:block/moon_rock"
+      },
+      {
+        "model": "worldengine:block/moon_rock",
+        "y": 90
+      },
+      {
+        "model": "worldengine:block/moon_rock",
+        "y": 180
+      },
+      {
+        "model": "worldengine:block/moon_rock",
+        "y": 270
+      }
+    ]
+  }
+}

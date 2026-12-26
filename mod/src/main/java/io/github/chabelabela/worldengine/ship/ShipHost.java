@@ -18,6 +18,7 @@ import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import io.github.chabelabela.worldengine.nativebridge.TerrainSection;
 import io.github.chabelabela.worldengine.physics.PhysicsSnapshot;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
+import io.github.chabelabela.worldengine.planet.GroundWeight;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetHit;
@@ -1199,7 +1200,7 @@ public final class ShipHost implements AutoCloseable {
             if (state.orbit() != null) {
                 int body = ship.orbit() == null ? -1 : ship.orbit().body();
                 goUp(ship, state.orbit(), state.motion());
-                ship.setWeight(0, false); // for when it comes down again: clients then know it already
+                ship.setWeight(0, 1, false); // for when it comes down again: clients then know it already
                 if (body != state.orbit().body()) {
                     updateGravity(ship);
                 }
@@ -1208,12 +1209,12 @@ public final class ShipHost implements AutoCloseable {
             }
             if (ship.orbit() != null) {
                 comeDown(ship, state.motion());
-                ship.setWeight(state.weight(), true);
+                ship.setWeight(state.weight(), GroundWeight.share(ship.motion().x(), ship.motion().z()), true);
                 updateGravity(ship);
                 moved = true;
                 continue;
             }
-            ship.setWeight(state.weight(), false);
+            ship.setWeight(state.weight(), GroundWeight.share(ship.motion().x(), ship.motion().z()), false);
             SeamJumps jumped = jumps.get(state.id());
             ShipMotion motion = jumped == null ? state.motion() : jumped.catchUp(latest.tick(), state.motion());
             if (!motion.equals(ship.motion())) {

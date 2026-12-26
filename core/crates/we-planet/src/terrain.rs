@@ -1,3 +1,4 @@
+use crate::craters;
 use crate::hash::layer_seed;
 use crate::noise::fbm;
 use glam::DVec3;
@@ -10,7 +11,7 @@ use we_frames::CubeSphere;
 pub enum PlanetKind {
     /// Oceans, climate bands and biomes (the home planet).
     Terrestrial = 0,
-    /// Airless, waterless rolling regolith (the moon).
+    /// Airless and waterless: craters, highlands and dark plains (the moon).
     Barren = 1,
 }
 
@@ -47,10 +48,12 @@ pub enum Biome {
     Mountains = 10,
     SnowyPeaks = 11,
     Barren = 12,
+    /// The dark plains of a barren world.
+    Mare = 13,
 }
 
 impl Biome {
-    pub const ALL: [Biome; 13] = [
+    pub const ALL: [Biome; 14] = [
         Biome::DeepOcean,
         Biome::Ocean,
         Biome::Beach,
@@ -64,6 +67,7 @@ impl Biome {
         Biome::Mountains,
         Biome::SnowyPeaks,
         Biome::Barren,
+        Biome::Mare,
     ];
 
     pub fn index(self) -> u8 {
@@ -81,7 +85,7 @@ impl Biome {
 
 /// Version of the terrain model's output for a given seed. It is part of the
 /// world format: bump it whenever `TERRAIN_GOLDEN` has to change.
-pub const TERRAIN_VERSION: u32 = 1;
+pub const TERRAIN_VERSION: u32 = 2;
 
 /// Guaranteed lower bound of [`Column::height`], in metres. M1d uses it to
 /// size the Minecraft level. The model's analytic range is about -348..660 m;
@@ -136,6 +140,10 @@ const DRY_BELT_HALF_WIDTH: f64 = 0.25;
 const DRY_BELT_PEAK: f64 = 0.6;
 const DRY_BELT_HOT_FROM: f64 = 18.0;
 const DRY_BELT_HOT_TO: f64 = 26.0;
+
+// Barren worlds: from where to where the highlands go over into plains, by how high the rolling ground is (-1 to 1).
+const PLAIN_FROM: f64 = -0.08;
+const PLAIN_TO: f64 = -0.2;
 
 fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -275,14 +283,23 @@ impl Terrain {
     }
 
     fn barren(self, p: DVec3, corner: f64) -> Column {
-        let mut height =
-            fbm(self.layer(1), p / 1_500.0, 5) * 90.0 + fbm(self.layer(3), p / 120.0, 3) * 12.0;
+        // Where the ground was low, lava once filled it up: dark plains, almost level.
+        let rolling = fbm(self.layer(1), p / 1_500.0, 5);
+        let plain = smoothstep(PLAIN_FROM, PLAIN_TO, rolling);
+        let fine = fbm(self.layer(3), p / 120.0, 3);
+        let mut height = lerp(rolling * 110.0, PLAIN_TO * 110.0 + rolling * 12.0, plain);
+        height += fine * lerp(7.0, 2.5, plain);
+        height += craters::relief(self.layer(6), self.radius, p, fine, plain);
         height = lerp(height, BARREN_CORNER_FLOOR, corner).clamp(MIN_HEIGHT, MAX_HEIGHT);
         Column {
             height,
             temperature: -40.0,
             moisture: 0.0,
-            biome: Biome::Barren,
+            biome: if plain > 0.5 {
+                Biome::Mare
+            } else {
+                Biome::Barren
+            },
         }
     }
 }
@@ -293,7 +310,7 @@ mod tests {
     use we_frames::{Face, SurfacePoint};
 
     const SEED: u64 = 42;
-    const TERRAIN_GOLDEN: u64 = 0x7d35_6930_66e2_9f28;
+    const TERRAIN_GOLDEN: u64 = 0x8de8_a059_135b_3304;
 
     fn home() -> (CubeSphere, Terrain) {
         let sphere = CubeSphere::new(16_384);
@@ -416,7 +433,7 @@ mod tests {
             "only {} biomes: {biomes:?}",
             biomes.len()
         );
-        assert!(!biomes.contains(&Biome::Barren));
+        assert!(!biomes.contains(&Biome::Barren) && !biomes.contains(&Biome::Mare));
     }
 
     #[test]
@@ -458,7 +475,7 @@ mod tests {
         let moon = Terrain::new(SEED, PlanetKind::Barren, sphere);
         for dir in planet_samples(sphere) {
             let column = moon.sample(dir);
-            assert_eq!(column.biome, Biome::Barren);
+            assert!(matches!(column.biome, Biome::Barren | Biome::Mare));
             assert!(
                 (MIN_HEIGHT..=MAX_HEIGHT).contains(&column.height),
                 "{column:?}"
@@ -488,7 +505,8 @@ mod tests {
             assert_eq!(Biome::from_index(biome.index()), Some(biome));
         }
         assert_eq!(Biome::Barren.index(), 12);
-        assert_eq!(Biome::from_index(13), None);
+        assert_eq!(Biome::Mare.index(), 13);
+        assert_eq!(Biome::from_index(14), None);
         assert_eq!(PlanetKind::from_index(1), Some(PlanetKind::Barren));
         assert_eq!(PlanetKind::from_index(2), None);
     }
@@ -544,7 +562,7 @@ mod tests {
         }
         for biome in Biome::ALL {
             assert!(
-                biome == Biome::Barren || seen.contains(&biome),
+                matches!(biome, Biome::Barren | Biome::Mare) || seen.contains(&biome),
                 "{biome:?} never appears"
             );
         }

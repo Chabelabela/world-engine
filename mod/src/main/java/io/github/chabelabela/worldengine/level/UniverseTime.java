@@ -41,13 +41,20 @@ public final class UniverseTime {
             ResourceKey.create(Registries.DIMENSION_TYPE, WorldEngineMod.id("universe"));
 
     private static final ThreadLocal<Vec3> SAMPLED = new ThreadLocal<>();
+    private static volatile Level tested;
 
     private UniverseTime() {
     }
 
     /** True if {@code level} is a World Engine universe level, on the server or the client. */
     public static boolean isUniverse(Level level) {
-        return level.dimensionTypeRegistration().is(UNIVERSE);
+        return level.dimensionTypeRegistration().is(UNIVERSE) || level == tested;
+    }
+
+    /** Has {@code level} count as a universe level until the answer is closed. For tests, on the server thread. */
+    public static AutoCloseable forTest(Level level) {
+        tested = level;
+        return () -> tested = null;
     }
 
     /** Runs {@code body} as sampling environment attributes at {@code position}, or, if null, without a position. */

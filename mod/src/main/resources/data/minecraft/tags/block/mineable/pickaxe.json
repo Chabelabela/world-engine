@@ -23,6 +23,8 @@
     "worldengine:airframe_slab",
     "worldengine:decoupler",
     "worldengine:heat_shield",
-    "worldengine:parachute"
+    "worldengine:parachute",
+    "worldengine:life_support",
+    "worldengine:moon_rock"
   ]
 }

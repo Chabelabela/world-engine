@@ -17,7 +17,9 @@ public enum PlanetBiome {
     JUNGLE,
     MOUNTAINS,
     SNOWY_PEAKS,
-    BARREN;
+    BARREN,
+    /** The dark plains of a barren world. */
+    MARE;
 
     private static final PlanetBiome[] BY_ID = values();
 

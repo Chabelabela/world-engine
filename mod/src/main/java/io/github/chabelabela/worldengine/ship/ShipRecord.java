@@ -274,15 +274,16 @@ public final class ShipRecord implements RideShip {
     }
 
     /**
-     * Something holds up this {@code share} of the ship's weight. Those aboard come to feel it over a few ticks, so that
-     * a bump doesn't lift anyone off their feet, or {@code atOnce}. They never feel more than their usual weight: they
-     * can still jump up a step while the engines push hard.
+     * Something holds up this {@code share} of the ship's weight, where things weigh {@code here} times what they do at
+     * home. Those aboard come to feel it over a few ticks, so that a bump doesn't lift anyone off their feet, or {@code
+     * atOnce}. They never feel more than their usual weight: they can still jump up a step while the engines push hard.
      */
-    void setWeight(double share, boolean atOnce) {
-        double now = parts.gravity() ? 1 : Mth.clamp(share, 0, 1);
+    void setWeight(double share, double here, boolean atOnce) {
+        double now = parts.gravity() ? 1 / here : Mth.clamp(share, 0, 1 / here);
         heldUp = atOnce ? now : (heldUp + now) / 2;
         // In steps, as every change is sent; and engines don't hold a hovering ship up quite evenly.
-        weight = heldUp > 0.9 ? 1 : Math.round(heldUp * 32) / 32.0;
+        double even = Math.abs(heldUp - 1) < 0.1 ? 1 : Math.round(heldUp * 32) / 32.0;
+        weight = Math.min(1, even * here);
     }
 
     /** The ship crosses a seam: it is where it was, and was a tick ago, on the other side. */

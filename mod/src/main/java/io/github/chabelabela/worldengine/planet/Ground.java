@@ -11,5 +11,8 @@ public enum Ground {
     SAND,
     SANDSTONE,
     GRAVEL,
-    SNOW
+    SNOW,
+    REGOLITH,
+    DARK_REGOLITH,
+    MOON_ROCK
 }

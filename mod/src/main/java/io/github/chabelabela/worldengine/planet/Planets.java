@@ -38,6 +38,16 @@ public final class Planets {
         return null;
     }
 
+    /** The planet whose net, or one of its overlap bands, is about ({@code x}, {@code z}); null far from all of them. */
+    public static PlanetSpec around(double x, double z) {
+        for (PlanetSpec planet : ALL) {
+            if (planet.layout().isAround(x, z, SeamBands.WIDTH)) {
+                return planet;
+            }
+        }
+        return null;
+    }
+
     /** The planet called {@code name}, or null. */
     public static PlanetSpec byName(String name) {
         for (PlanetSpec planet : ALL) {

@@ -73,7 +73,6 @@ public record Globe(int across, byte[] colors) {
             case TAIGA -> MapColor.TERRACOTTA_CYAN;
             case TUNDRA -> MapColor.CLAY;
             case SAVANNA -> MapColor.TERRACOTTA_YELLOW;
-            case BARREN -> height < 0 ? MapColor.STONE : MapColor.COLOR_LIGHT_GRAY;
             default -> GroundStates.of(ground).getBlock().defaultMapColor();
         };
         return color.getPackedId(slope > STEEP ? MapColor.Brightness.HIGH

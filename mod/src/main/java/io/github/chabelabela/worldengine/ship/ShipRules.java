@@ -5,11 +5,15 @@ import net.fabricmc.fabric.api.gamerule.v1.GameRuleBuilder;
 import net.minecraft.world.level.gamerules.GameRule;
 import net.minecraft.world.level.gamerules.GameRuleCategory;
 
-/** What a world's owner can turn off about ships. */
+/** What a world's owner can turn off about ships and space. */
 public final class ShipRules {
     /** Whether ships break and burn, and those aboard with them. */
     public static final GameRule<Boolean> DAMAGE = GameRuleBuilder.forBoolean(true).category(GameRuleCategory.MISC)
             .buildAndRegister(WorldEngineMod.id("ship_damage"));
+
+    /** Whether those who breathe need air in space and on worlds without it (M5g). */
+    public static final GameRule<Boolean> VACUUM = GameRuleBuilder.forBoolean(true).category(GameRuleCategory.PLAYER)
+            .buildAndRegister(WorldEngineMod.id("vacuum"));
 
     private ShipRules() {
     }

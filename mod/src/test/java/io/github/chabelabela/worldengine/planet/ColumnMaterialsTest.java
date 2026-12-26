@@ -70,8 +70,11 @@ class ColumnMaterialsTest {
 
     @Test
     void barrenPlanetsHaveNoWater() {
-        assertEquals(Ground.GRAVEL, ColumnMaterials.at(42, -20, PlanetBiome.BARREN, BARREN));
-        assertEquals(Ground.STONE, ColumnMaterials.at(41, -20, PlanetBiome.BARREN, BARREN));
+        assertEquals(Ground.REGOLITH, ColumnMaterials.at(42, -20, PlanetBiome.BARREN, BARREN));
+        assertEquals(Ground.REGOLITH, ColumnMaterials.at(39, -20, PlanetBiome.BARREN, BARREN));
+        assertEquals(Ground.MOON_ROCK, ColumnMaterials.at(38, -20, PlanetBiome.BARREN, BARREN));
+        assertEquals(Ground.DARK_REGOLITH, ColumnMaterials.at(42, -20, PlanetBiome.MARE, BARREN));
+        assertEquals(Ground.MOON_ROCK, ColumnMaterials.at(38, -20, PlanetBiome.MARE, BARREN));
         assertEquals(Ground.AIR, ColumnMaterials.at(50, -20, PlanetBiome.BARREN, BARREN));
         assertEquals(42, ColumnMaterials.topY(-20, BARREN));
     }

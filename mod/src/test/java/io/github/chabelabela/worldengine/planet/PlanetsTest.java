@@ -87,4 +87,17 @@ class PlanetsTest {
     private static long maxZ(PlanetSpec p) {
         return p.layout().originZ() + 2L * p.cells();
     }
+
+    @Test
+    void thingsWeighLessOnTheMoon() {
+        int x = Planets.MOON.centreX();
+        int z = Planets.MOON.centreZ();
+        assertEquals(Planets.MOON, Planets.around(x, z));
+        assertEquals(1.62 / 9.81, GroundWeight.share(x, z), 1e-12);
+        // Also in the overlap bands beyond its edges, but no further.
+        assertEquals(Planets.MOON, Planets.around(Planets.MOON.layout().originX() - 100, z));
+        assertEquals(null, Planets.around(Planets.MOON.layout().originX() - 200, z));
+        assertEquals(1, GroundWeight.share(Planets.HOME.centreX(), Planets.HOME.centreZ()));
+        assertEquals(1, GroundWeight.share(5_000_000, 5_000_000));
+    }
 }

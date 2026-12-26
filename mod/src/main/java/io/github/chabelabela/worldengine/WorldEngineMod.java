@@ -1,5 +1,7 @@
 package io.github.chabelabela.worldengine;
 
+import io.github.chabelabela.worldengine.air.Air;
+import io.github.chabelabela.worldengine.air.SpaceSuit;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.far.FarPayloads;
 import io.github.chabelabela.worldengine.level.FarTiles;
@@ -53,6 +55,8 @@ public final class WorldEngineMod implements ModInitializer {
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("universe"), UniverseBiomeSource.CODEC);
         // Blocks too, so a world with Ship Cores loads even without the core.
         WorldEngineBlocks.register();
+        SpaceSuit.register();
+        Air.register();
         BlockMatter.register();
         ShipRules.register();
         // Ship payloads too, so clients and servers agree on them whether or not either has the core.

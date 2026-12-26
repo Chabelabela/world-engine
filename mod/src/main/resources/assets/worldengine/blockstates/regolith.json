@@ -1,0 +1,21 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "worldengine:block/regolith"
+      },
+      {
+        "model": "worldengine:block/regolith",
+        "y": 90
+      },
+      {
+        "model": "worldengine:block/regolith",
+        "y": 180
+      },
+      {
+        "model": "worldengine:block/regolith",
+        "y": 270
+      }
+    ]
+  }
+}
