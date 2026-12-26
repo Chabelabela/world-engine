@@ -47,6 +47,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 
 /**
  * Keeps every player near a ship supplied with a copy of its blocks and with where it is (ADR 0001, option B), however
@@ -101,13 +102,15 @@ public final class ShipSync {
     private static final int GAUGE_AGAIN_TICKS = 40;
     /**
      * Where a ship in orbit is goes out again at most every 2 ticks, if it is this far off from where the last word of it
-     * leads (metres, radians, times home's gravity, seconds), and every 40 ticks anyway.
+     * leads (metres, metres per second, radians, times home's gravity, seconds), and every 40 ticks anyway.
      */
     static final int ORBIT_TICKS = 2;
     static final int ORBIT_AGAIN_TICKS = 40;
     private static final double ORBIT_PLACE = 0.5;
     /** The same if someone sees it from elsewhere: then it isn't all of space that is off, but it alone. */
     private static final double ORBIT_NEAR = 0.05;
+    /** While engines burn, a pilot goes by its speed: how much is left of a planned burn, and what orbit it makes. */
+    private static final double ORBIT_SPEED = 0.3;
     private static final double ORBIT_TURN = 0.002;
     private static final double ORBIT_PULL = 0.01;
     private static final double ORBIT_SECONDS = 0.2;
@@ -763,7 +766,8 @@ public final class ShipSync {
     private static ShipPayloads.Controls controlsOf(ShipRecord ship) {
         ShipMass mass = ship.mass();
         // Mass and gravity only so exactly: they change all the time as a ship climbs and burns.
-        return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.helm(),
+        return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.hold().heading(),
+                ship.nose() == null ? new Vector3f() : ship.nose().toVector3f(), ship.helm(),
                 mass == null ? 0 : roughly(mass.mass()), Math.round(ship.gravity() * 10) / 10F,
                 (float) ship.weight(), ship.fed(), strain(ship.strain()), signs(ship.command()), signs(ship.push()));
     }
@@ -858,7 +862,11 @@ public final class ShipSync {
         double dx = a.x() - b.x();
         double dy = a.y() - b.y();
         double dz = a.z() - b.z();
+        double vx = a.vx() - b.vx();
+        double vy = a.vy() - b.vy();
+        double vz = a.vz() - b.vz();
         return dx * dx + dy * dy + dz * dz > place * place || cos < Math.cos(ORBIT_TURN / 2)
+                || vx * vx + vy * vy + vz * vz > ORBIT_SPEED * ORBIT_SPEED
                 || told.centre().distanceToSqr(now.centre()) > ORBIT_NEAR * ORBIT_NEAR
                 || told.pull().aft().distanceToSqr(now.pull().aft()) > ORBIT_PULL * ORBIT_PULL
                 || Math.abs(now.clock().planets() - told.clock().planets() - told.clock().pace() * seconds)

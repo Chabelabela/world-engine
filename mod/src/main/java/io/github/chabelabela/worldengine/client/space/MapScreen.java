@@ -5,14 +5,19 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.ship.Navigator;
 import io.github.chabelabela.worldengine.client.ship.OrbitReadout;
 import io.github.chabelabela.worldengine.client.ship.PilotSeat;
+import io.github.chabelabela.worldengine.client.ship.PlannedBurn;
 import io.github.chabelabela.worldengine.nativebridge.Body;
+import io.github.chabelabela.worldengine.nativebridge.Conic;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
+import io.github.chabelabela.worldengine.nativebridge.SpaceState;
+import io.github.chabelabela.worldengine.ship.nav.Burn;
 import io.github.chabelabela.worldengine.ship.nav.Course;
 import io.github.chabelabela.worldengine.ship.nav.Warps;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import net.minecraft.client.KeyMapping;
@@ -74,8 +79,36 @@ public final class MapScreen extends Screen {
     private static double pitch = 0.75;
     private static double distance;
 
+    /** A number of the planned burn that can be changed: by its buttons, or a tenth of the smaller step by the wheel. */
+    private enum Row {
+        TIME(60, 5), PROGRADE(10, 1), NORMAL(10, 1), OUTWARDS(10, 1);
+
+        final double much;
+        final double little;
+
+        Row(double much, double little) {
+            this.much = much;
+            this.little = little;
+        }
+    }
+
+    private static final int BURN_WIDTH = 164;
+    private static final int ROW = 27;
+    private static final int BURN_TOP = 22;
+    /** So near to the way the ship goes, on the screen, a click is on it. */
+    private static final double NEAR = 8;
+    /** So many places along it are looked at for that. */
+    private static final int PLACES = 240;
+
     private final Map<Button, Integer> warps = new LinkedHashMap<>();
     private Button focused;
+    private Button plan;
+    private final List<Button> changes = new ArrayList<>();
+    /** How the ship's way was last drawn, to find out where on it the mouse is. */
+    private MapView drawn;
+    private Vector3d centre;
+    /** How far the mouse went with its button held down. */
+    private double dragged;
 
     public MapScreen() {
         super(Component.translatable("gui.worldengine.map"));
@@ -104,6 +137,141 @@ public final class MapScreen extends Screen {
         }
         focused = addRenderableWidget(Button.builder(Component.empty(), b -> nextFocus()).bounds(width - 124,
                 height - 24, 120, 20).build());
+        plan = addRenderableWidget(Button.builder(Component.empty(), b -> planOrNot()).bounds(width - BURN_WIDTH - 4,
+                BURN_TOP, BURN_WIDTH, 16).build());
+        changes.clear();
+        int wide = BURN_WIDTH / 4 - 2;
+        for (Row row : Row.values()) {
+            double[] steps = {-row.much, -row.little, row.little, row.much};
+            for (int i = 0; i < steps.length; i++) {
+                double by = steps[i];
+                changes.add(addRenderableWidget(Button.builder(Component.literal(String.format(Locale.ROOT, "%+.0f", by)),
+                        b -> change(row, by)).bounds(width - BURN_WIDTH - 3 + i * (wide + 2),
+                        rowTop(row) + 11, wide, 13).build()));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ a planned burn
+
+    private static int rowTop(Row row) {
+        return BURN_TOP + 20 + row.ordinal() * ROW;
+    }
+
+    /** For tests, and the button: plans a burn where the ship is highest, or lowest, or forgets the one that is planned. */
+    public void planOrNot() {
+        Course course = Navigator.course();
+        if (PlannedBurn.burn() != null) {
+            PlannedBurn.clear();
+        } else if (course != null) {
+            Conic path = course.path();
+            planAt(course.reaches(path.untilApoapsis()) && path.untilApoapsis() < course.after() ? path.untilApoapsis()
+                    : course.reaches(path.untilPeriapsis()) && path.untilPeriapsis() < course.after()
+                            ? path.untilPeriapsis() : course.after() / 2);
+        }
+    }
+
+    /** For tests, and the mouse: the burn is {@code after} seconds from now, and changes as much as it did. */
+    public void planAt(double after) {
+        Course course = Navigator.course();
+        if (course != null) {
+            Burn was = PlannedBurn.burn();
+            Burn now = Burn.on(WorldEngineMod.core().orbits(), course, Mth.clamp(after, 0, course.after()));
+            PlannedBurn.plan(was == null ? now : now.with(was.along(), was.normal(), was.outwards()));
+        }
+    }
+
+    private void change(Row row, double by) {
+        Burn burn = PlannedBurn.burn();
+        Navigator.Fix fix = Navigator.fix(1);
+        if (burn == null || fix == null) {
+            return;
+        }
+        switch (row) {
+            case TIME -> planAt(burn.at() - fix.clock().ships() + by);
+            case PROGRADE -> PlannedBurn.plan(burn.with(burn.along() + by, burn.normal(), burn.outwards()));
+            case NORMAL -> PlannedBurn.plan(burn.with(burn.along(), burn.normal() + by, burn.outwards()));
+            case OUTWARDS -> PlannedBurn.plan(burn.with(burn.along(), burn.normal(), burn.outwards() + by));
+        }
+    }
+
+    /** In how many seconds the ship is where the mouse is, or NaN if that isn't on its way. */
+    private double whenAt(double x, double y) {
+        Course course = Navigator.course();
+        if (course == null || drawn == null) {
+            return Double.NaN;
+        }
+        double step = course.after() / PLACES;
+        int nearest = -1;
+        double least = Double.POSITIVE_INFINITY;
+        for (int i = 0; i <= PLACES; i++) {
+            double off = off(course, i * step, x, y);
+            if (off < least) {
+                least = off;
+                nearest = i;
+            }
+        }
+        double from = Math.max(0, nearest - 1) * step;
+        double to = Math.min(PLACES, nearest + 1) * step;
+        for (int i = 0; i < 24; i++) {
+            double a = from + (to - from) / 3;
+            double b = to - (to - from) / 3;
+            if (off(course, a, x, y) < off(course, b, x, y)) {
+                to = b;
+            } else {
+                from = a;
+            }
+        }
+        double when = (from + to) / 2;
+        return off(course, when, x, y) <= NEAR ? when : Double.NaN;
+    }
+
+    /** How far from (x, y) of the screen the ship is after {@code seconds}. */
+    private double off(Course course, double seconds, double x, double y) {
+        SpaceState state = WorldEngineMod.core().orbits().propagate(course.body(), course.from(), seconds);
+        MapView.Spot spot = drawn.spot(new Vector3d(state.x(), state.y(), state.z()).add(centre));
+        return spot == null ? Double.POSITIVE_INFINITY : Math.hypot(spot.x() - x, spot.y() - y);
+    }
+
+    private static double value(Burn burn, Navigator.Fix fix, Row row) {
+        return switch (row) {
+            case TIME -> burn.at() - fix.clock().ships();
+            case PROGRADE -> burn.along();
+            case NORMAL -> burn.normal();
+            case OUTWARDS -> burn.outwards();
+        };
+    }
+
+    /** The planned burn, what can be changed about it, and where the ship goes after it. */
+    private void burnPanel(GuiGraphicsExtractor graphics, Navigator.Fix fix, Burn burn, Course after) {
+        plan.visible = burn != null || fix.aboard() && Navigator.course() != null;
+        plan.setMessage(Component.translatable(burn == null ? "gui.worldengine.map.plan" : "gui.worldengine.map.forget"));
+        changes.forEach(button -> button.visible = burn != null);
+        if (burn == null) {
+            return;
+        }
+        int x = width - BURN_WIDTH - 4;
+        List<OrbitReadout.Line> lines = OrbitReadout.orbit(fix, after);
+        graphics.fill(x - 2, BURN_TOP + 17, x + BURN_WIDTH + 2, rowTop(Row.TIME) + Row.values().length * ROW + 4
+                + (lines.size() + 1) * LINE, PANEL);
+        for (Row row : Row.values()) {
+            double value = value(burn, fix, row);
+            Component label = Component.translatable("gui.worldengine.map.burn." + row.name().toLowerCase(Locale.ROOT));
+            String text = row == Row.TIME ? OrbitReadout.time(Math.abs(value)) : String.format(Locale.ROOT, "%+.1f m/s",
+                    value);
+            graphics.text(font, label, x + 1, rowTop(row) + 1, LABEL, false);
+            graphics.text(font, text, x + BURN_WIDTH - 1 - font.width(text), rowTop(row) + 1, VALUE, false);
+        }
+        int y = rowTop(Row.TIME) + Row.values().length * ROW + 2;
+        String all = String.format(Locale.ROOT, "%.1f m/s", burn.change().length());
+        graphics.text(font, Component.translatable("gui.worldengine.map.burn.all"), x + 1, y, PlannedBurn.COLOUR, false);
+        graphics.text(font, all, x + BURN_WIDTH - 1 - font.width(all), y, PlannedBurn.COLOUR, false);
+        for (OrbitReadout.Line line : lines) {
+            y += LINE;
+            graphics.text(font, line.label(), x + 1, y, LABEL, false);
+            graphics.text(font, line.value(), x + BURN_WIDTH - 1 - font.width(line.value()), y,
+                    line.good() ? GOOD : line.bad() ? BAD : VALUE, false);
+        }
     }
 
     /** For tests, and the button: turns to the next thing. */
@@ -122,7 +290,26 @@ public final class MapScreen extends Screen {
     // ------------------------------------------------------------------------------------------------ hands
 
     @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean twice) {
+        dragged = 0;
+        if (super.mouseClicked(event, twice)) {
+            dragged = Double.POSITIVE_INFINITY; // that was for a button
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        double when = dragged < 3 ? whenAt(event.x(), event.y()) : Double.NaN;
+        if (!Double.isNaN(when)) {
+            planAt(when);
+        }
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        dragged += Math.abs(dx) + Math.abs(dy);
         if (super.mouseDragged(event, dx, dy)) {
             return true;
         }
@@ -133,6 +320,12 @@ public final class MapScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        for (Row row : Row.values()) {
+            if (PlannedBurn.burn() != null && x >= width - BURN_WIDTH - 6 && y >= rowTop(row) && y < rowTop(row) + ROW) {
+                change(row, Math.signum(scrollY) * row.little / 10);
+                return true;
+            }
+        }
         distance = Mth.clamp(distance * Math.pow(0.85, scrollY), NEAREST, FARTHEST);
         return true;
     }
@@ -185,7 +378,11 @@ public final class MapScreen extends Screen {
         }
         NativeOrbits orbits = WorldEngineMod.core().orbits();
         Course course = Navigator.course();
-        Course then = course == null ? null : course.next(orbits);
+        Burn burn = PlannedBurn.burn();
+        // Once a burn is planned, it matters what comes of that.
+        Course after = burn == null ? null : burn.after(orbits, fix.clock());
+        Course to = after == null ? course : after;
+        Course then = to == null ? null : to.next(orbits);
         if (at != fix.body()) {
             at = fix.body();
             focus = at;
@@ -206,7 +403,7 @@ public final class MapScreen extends Screen {
         Ball about = focus == SHIP ? here : meets != null && meets.body().index() == focus ? meets : balls.get(focus);
         boolean fresh = distance == 0;
         if (fresh) {
-            distance = fitting(about, fix, course, then);
+            distance = fitting(about, fix, to, then);
         }
         MapView view = look(about, ship);
         if (fresh && about == here && view.hides(here.centre(), here.radius(), ship)) {
@@ -245,23 +442,40 @@ public final class MapScreen extends Screen {
         }
         if (course != null) {
             sketch.path(course.line(orbits, PIECES), here.centre(), COURSE);
-            sketch.points(course, here, COURSE);
-            Vector3d last = course.last(orbits).add(here.centre());
+            if (after == null) {
+                sketch.points(course, here, COURSE);
+            } else {
+                sketch.path(after.line(orbits, PIECES), here.centre(), PlannedBurn.COLOUR);
+                sketch.points(after, here, PlannedBurn.COLOUR);
+                sketch.mark(new Vector3d(burn.there().x(), burn.there().y(), burn.there().z()).add(here.centre()), "planned",
+                        PlannedBurn.COLOUR, Component.literal(OrbitReadout.time(Math.abs(burn.at()
+                                - fix.clock().ships()))));
+            }
+            Vector3d last = to.last(orbits).add(here.centre());
             if (then != null) {
                 Ball next = meets == null ? balls.get(then.body()) : meets;
                 sketch.path(then.line(orbits, PIECES), next.centre(), THEN);
                 sketch.points(then, next, THEN);
                 sketch.mark(last, "meets", THEN, OrbitReadout.name(next.body()).copy().append("  "
-                        + OrbitReadout.time(course.after())));
-            } else if (course.end() == Course.End.GROUND) {
+                        + OrbitReadout.time(to.clock().ships() + to.after() - fix.clock().ships())));
+            } else if (to.end() == Course.End.GROUND) {
                 sketch.mark(last, "meets", BAD, Component.translatable("hud.worldengine.ground").append("  "
-                        + OrbitReadout.time(course.after())));
+                        + OrbitReadout.time(to.clock().ships() + to.after() - fix.clock().ships())));
+            }
+            drawn = view;
+            centre = here.centre();
+            double when = whenAt(mouseX, mouseY);
+            if (!Double.isNaN(when) && !isDragging()) {
+                SpaceState under = orbits.propagate(course.body(), course.from(), when);
+                sketch.mark(new Vector3d(under.x(), under.y(), under.z()).add(centre), "planned", 0x80FFFFFF,
+                        Component.literal(OrbitReadout.time(when)));
             }
         }
         sketch.mark(ship, "ship", VALUE, null);
         sketch.draw();
         graphics.nextStratum();
         panel(graphics, fix, course);
+        burnPanel(graphics, fix, burn, after);
         for (Map.Entry<Button, Integer> warp : warps.entrySet()) {
             warp.getKey().visible = fix.orbiting();
             warp.getKey().active = fix.flying() && Math.abs(fix.warp() - warp.getValue()) > 0.01;

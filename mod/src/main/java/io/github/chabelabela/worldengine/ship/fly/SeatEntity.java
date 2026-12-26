@@ -37,6 +37,7 @@ public final class SeatEntity extends Entity {
     private int held;
     /** What they did since that was last taken: however short a tap was, it counts. */
     private int tapped;
+    private Hold wish;
 
     public SeatEntity(EntityType<? extends SeatEntity> type, Level level) {
         super(type, level);
@@ -112,6 +113,18 @@ public final class SeatEntity extends Entity {
         if ((now.bits() & PilotKeys.GET_UP) != 0) {
             ejectPassengers();
         }
+    }
+
+    /** The pilot would like the ship to hold {@code wish}. */
+    public void hold(Hold wish) {
+        this.wish = wish;
+    }
+
+    /** What the pilot would like the ship to hold, once, or null if they didn't say. */
+    Hold takeHold() {
+        Hold taken = wish;
+        wish = null;
+        return taken;
     }
 
     /** What the pilot does; what they tapped or pressed counts once. */

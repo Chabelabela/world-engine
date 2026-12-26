@@ -4,16 +4,19 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
+import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
+import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -49,6 +52,7 @@ public final class PilotSeat {
     private static KeyMapping pushRight;
     private static KeyMapping gear;
     private static KeyMapping stage;
+    private static KeyMapping hold;
 
     /** The seat the player sits in, once its ship is known here, or null. */
     private static SeatEntity seat;
@@ -62,6 +66,7 @@ public final class PilotSeat {
     /** The way the camera outside the ship is turned, in radians about the world's up, as of {@code headingAt}. */
     private static double heading;
     private static long headingAt;
+    private static long satAt;
     /** Seconds in which the camera outside gets most of the way to where it should be when the ship is another size. */
     private static final double FITS = 0.3;
     /** What it goes round in ship {@code fitted}, and how far away, as of {@code fitAt}. */
@@ -93,6 +98,7 @@ public final class PilotSeat {
         pushRight = key("push_right", InputConstants.KEY_RIGHT, category);
         gear = key("gear", InputConstants.KEY_G, category);
         stage = key("stage", InputConstants.KEY_V, category);
+        hold = key("hold", InputConstants.KEY_B, category);
         ClientTickEvents.END_CLIENT_TICK.register(PilotSeat::sendKeys);
         Navigator.register(category);
     }
@@ -104,7 +110,59 @@ public final class PilotSeat {
     /** The keys that fly a ship, but for those that move the player. */
     public static List<KeyMapping> keys() {
         return List.of(rollLeft, rollRight, cut, assist, rise, dive, pushForward, pushBack, pushLeft, pushRight, gear,
-                stage);
+                stage, hold);
+    }
+
+    /** A key, and what it does. */
+    record Hint(Component key, Component what) {
+        private static Hint of(KeyMapping key) {
+            return new Hint(key.getTranslatedKeyMessage(), Component.translatable(key.getName()));
+        }
+    }
+
+    /**
+     * What keys do in {@code ship}, but for how to get up, which vanilla tells: for who has just sat down. That those of
+     * jumping and running are the throttle, no setting says.
+     */
+    static List<Hint> hints(ClientShip ship) {
+        ShipParts parts = ship.parts;
+        List<Hint> hints = new ArrayList<>();
+        if (!parts.thrusters().isEmpty() || !parts.propellers().isEmpty()) {
+            Options options = Minecraft.getInstance().options;
+            hints.add(new Hint(options.keyJump.getTranslatedKeyMessage(), Component.translatable(
+                    "hud.worldengine.hint.more")));
+            hints.add(new Hint(options.keySprint.getTranslatedKeyMessage(), Component.translatable(
+                    "hud.worldengine.hint.less")));
+        }
+        List<KeyMapping> keys = new ArrayList<>();
+        if (!parts.thrusters().isEmpty()) {
+            keys.add(cut);
+        }
+        if (NavBall.matters(ship)) {
+            keys.add(hold);
+        }
+        if (parts.stages().left() > 0 || !parts.parachutes().isEmpty()) {
+            keys.add(stage);
+        }
+        if (!parts.legs().isEmpty()) {
+            keys.add(gear);
+        }
+        if (!parts.jets().isEmpty()) {
+            keys.addAll(List.of(pushForward, pushBack, pushLeft, pushRight));
+        }
+        if (!parts.jets().isEmpty() || parts.ballastTanks() > 0) {
+            keys.addAll(List.of(rise, dive));
+        }
+        if (!parts.thrusters().isEmpty()) {
+            keys.add(Navigator.mapKey());
+        }
+        keys.forEach(key -> hints.add(Hint.of(key)));
+        return hints;
+    }
+
+    /** How many seconds ago the player sat down. */
+    static double satFor() {
+        return (System.nanoTime() - satAt) / 1.0E9;
     }
 
     /** The seat this client's player flies from, or null. */
@@ -121,6 +179,7 @@ public final class PilotSeat {
     // ------------------------------------------------------------------------------------------------ keys
 
     private static void sendKeys(Minecraft minecraft) {
+        HoldRing.tick(minecraft, hold);
         LocalPlayer player = minecraft.player;
         SeatEntity now = player == null ? null : SeatEntity.of(player);
         int pressed = 0;
@@ -185,27 +244,20 @@ public final class PilotSeat {
                 pitch = 0;
                 heading = twist(ship.track.at(1));
                 headingAt = System.nanoTime();
-                hint(Minecraft.getInstance(), ship);
+                satAt = headingAt;
             }
         }
         look(player);
-    }
-
-    /** Tells the keys that no setting says fly a ship, instead of vanilla's only how to get up. */
-    private static void hint(Minecraft minecraft, ClientShip ship) {
-        Component more = minecraft.options.keyJump.getTranslatedKeyMessage();
-        Component less = minecraft.options.keySprint.getTranslatedKeyMessage();
-        Component up = minecraft.options.keyShift.getTranslatedKeyMessage();
-        minecraft.gui.hud.setOverlayMessage(ship.parts.ballastTanks() == 0
-                ? Component.translatable("hud.worldengine.hint", more, less, up)
-                : Component.translatable("hud.worldengine.hint_tanks", more, less, rise.getTranslatedKeyMessage(),
-                        dive.getTranslatedKeyMessage(), up), false);
     }
 
     /** The mouse moved ({@code MouseHandlerMixin}); true if that turned the pilot's head in their ship. */
     public static boolean turn(LocalPlayer player, double x, double y) {
         if (seat == null || SeatEntity.of(player) != seat) {
             return false;
+        }
+        if (HoldRing.isOpen()) {
+            HoldRing.move(x, y);
+            return true;
         }
         yaw += (float) x * 0.15F;
         pitch = Mth.clamp(pitch + (float) y * 0.15F, -90, 90);

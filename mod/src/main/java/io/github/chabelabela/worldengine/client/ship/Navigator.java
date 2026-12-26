@@ -19,8 +19,10 @@ import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
 import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.nav.Course;
 import io.github.chabelabela.worldengine.ship.nav.Warps;
+import io.github.chabelabela.worldengine.ship.nav.Ways;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
@@ -31,6 +33,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Vec3i;
 import net.minecraft.util.Mth;
 import net.minecraft.world.clock.ClockInstance;
 import net.minecraft.world.phys.Vec3;
@@ -113,6 +117,7 @@ public final class Navigator {
 
     private static void tick(Minecraft minecraft) {
         ticks++;
+        PlannedBurn.tick(minecraft);
         int steps = 0;
         while (faster.consumeClick()) {
             steps++;
@@ -145,6 +150,12 @@ public final class Navigator {
             ship = here;
         }
         return ship != null && ship.placed() && ship.box() != null ? ship : null;
+    }
+
+    /** The ship the player is aboard, or null. */
+    static ClientShip aboard() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        return player == null ? null : ship(player);
     }
 
     /** Where the player is, {@code partialTick} of the way through the tick, or null if they are nowhere in space. */
@@ -188,10 +199,41 @@ public final class Navigator {
                 at.z - planet.layout().faceOriginZ(face), velocity.x, velocity.y, velocity.z), clock);
         Quaterniond turn = new Quaterniond(there.qx(), there.qy(), there.qz(), there.qw());
         if (ship != null) {
-            PoseTrack.Pose pose = ship.track.at(1);
-            turn.mul(new Quaterniond(pose.qx(), pose.qy(), pose.qz(), pose.qw()));
+            turn.mul(turnOf(ship, 1));
         }
         return new Fix(body, there.state(), clock, turn, ship != null, false, flying, 1);
+    }
+
+    /**
+     * The directions to steer {@code ship} by, which is at {@code fix}. The way it moves is over the ground and through
+     * the air, which turn with the planet, and in orbit above the air the one in space: as the core has it for ships that
+     * hold a direction.
+     */
+    static Ways ways(Fix fix, ClientShip ship, float partialTick) {
+        Vector3d velocity = fix.velocity();
+        if (!fix.orbiting()) {
+            Vec3 over = ship.velocity();
+            velocity = new Vector3d(over.x, over.y, over.z);
+            turnOf(ship, partialTick).transformInverse(velocity);
+            fix.turn().transform(velocity);
+        } else if (Planets.ALL.get(fix.body()).airAt(fix.altitude()) > 0) {
+            velocity.sub(Ways.ground(fix.about(), fix.place(), fix.clock()));
+        }
+        return Ways.of(fix.place(), velocity);
+    }
+
+    /** How {@code ship} is turned in the level. */
+    static Quaterniond turnOf(ClientShip ship, float partialTick) {
+        PoseTrack.Pose pose = ship.track.at(partialTick);
+        return new Quaterniond(pose.qx(), pose.qy(), pose.qz(), pose.qw());
+    }
+
+    /** How {@code ship}, which the player flies, and which is at {@code fix}, is turned towards all that. */
+    static BallView ball(Fix fix, ClientShip ship, float partialTick) {
+        SeatEntity seat = PilotSeat.seat();
+        Vec3i ahead = (seat == null ? Direction.NORTH : seat.facing()).getUnitVec3i();
+        return BallView.of(ways(fix, ship, partialTick), fix.turn(), ship.nose(),
+                new Vector3d(ahead.getX(), ahead.getY(), ahead.getZ()));
     }
 
     /**

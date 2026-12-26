@@ -748,6 +748,32 @@ fn a_ship_holds_every_direction_in_both_frames() {
             assert!(off < 0.03, "{heading:?}: {off} rad off, {seen} {wanted}");
         }
     }
+    // One after the other, each long enough for the ship to come to rest: the next one wakes it.
+    let (mut sim, _) = in_orbit(3_000.0);
+    sim.world_mut().set_ship_steering(ID, &steering).unwrap();
+    for heading in [
+        Heading::Normal,
+        Heading::Antinormal,
+        Heading::Fixed(slanted),
+        Heading::Prograde,
+        Heading::Normal,
+    ] {
+        sim.set_heading(ID, Some((nose, heading))).unwrap();
+        for _ in 0..300 {
+            sim.advance(3, 1.0).unwrap();
+        }
+        let now = sim.orbiting(ID).unwrap();
+        let along = glam::DVec3::from(now.orbit.velocity);
+        let normal = glam::DVec3::from(now.orbit.place).cross(along);
+        let wanted = match heading {
+            Heading::Prograde => along,
+            Heading::Normal => normal,
+            Heading::Antinormal => -normal,
+            _ => slanted.into(),
+        };
+        let off = turn(now.rotation, nose).angle_between(wanted);
+        assert!(off < 0.03, "{heading:?} after another: {off} rad off");
+    }
     // North is north: an orbit to the east has its normal at the north pole.
     let (mut sim, _) = in_orbit(3_000.0);
     assert!(sim.set_heading(ID, Some(([0.0; 3], Heading::Up))).is_err());

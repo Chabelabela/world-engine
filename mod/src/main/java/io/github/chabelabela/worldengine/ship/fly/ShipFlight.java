@@ -6,6 +6,7 @@ import io.github.chabelabela.worldengine.content.ParachuteBlock;
 import io.github.chabelabela.worldengine.content.ParachuteBlock.Canopy;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.FlightParts;
+import io.github.chabelabela.worldengine.nativebridge.Heading;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
 import io.github.chabelabela.worldengine.nativebridge.ShipTank;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
@@ -49,6 +50,10 @@ public final class ShipFlight {
     private record Steered(int parts, boolean assist, Vec3 command, Vec3 push) {
     }
 
+    /** All that decides where it is held. */
+    private record Aimed(Hold hold, Vec3 nose) {
+    }
+
     /** All that decides what its parts in the water do. */
     private record Fitted(int parts, float throttle, Helm helm, double ballast) {
     }
@@ -57,6 +62,7 @@ public final class ShipFlight {
     private static final class Memory {
         Working working;
         Steered steered;
+        Aimed aimed;
         Fitted fitted;
         /** The {@link ShipParts#tankVersion} that the physics world has the tanks of. */
         Integer tanks;
@@ -119,6 +125,11 @@ public final class ShipFlight {
                 lean += keys.lean();
                 tanks += keys.tanks();
                 cut |= (keys.bits() & PilotKeys.CUT) != 0;
+                Hold wish = seat.takeHold();
+                if (wish != null) {
+                    ship.setHold(wish);
+                    assist |= !wish.steady(); // which is what holds it
+                }
                 if ((keys.bits() & PilotKeys.ASSIST) != 0) {
                     assist = !assist;
                 }
@@ -127,6 +138,16 @@ public final class ShipFlight {
         float throttle = cut ? 0 : throttle(memory, ship.throttle(), lever, !parts.propellers().isEmpty());
         boolean changed = throttle != ship.throttle() || assist != ship.assist();
         ship.setControls(throttle, assist);
+        if (!assist) {
+            ship.setHold(Hold.STEADY);
+        }
+        Vec3 nose = parts.nose();
+        if (nose != null) {
+            ship.setNose(nose);
+        } else if (ship.nose() == null && piloted) {
+            // One without engines: a glider looks ahead with its pilot, a capsule stands.
+            ship.setNose(parts.wings() > 0 ? Vec3.atLowerCornerOf(forward.getUnitVec3i()) : new Vec3(0, 1, 0));
+        }
         if (!parts.rudders().isEmpty()) {
             ship.setHelm(ship.helm().towards(Mth.clamp(turn, -1, 1), Mth.clamp(lean, -1, 1), forward));
         }
@@ -161,6 +182,17 @@ public final class ShipFlight {
             double torque = parts.torque();
             physics.submit(world -> world.setShipSteering(id, torque, steered.command.x, steered.command.y,
                     steered.command.z, steered.assist, steered.push.x, steered.push.y, steered.push.z));
+        }
+        Aimed aimed = new Aimed(ship.hold(), ship.nose());
+        if (!aimed.equals(memory.aimed)) {
+            boolean none = aimed.nose == null || aimed.hold.steady();
+            if (!none || memory.aimed != null) {
+                Vec3 n = none ? new Vec3(0, 1, 0) : aimed.nose;
+                Vec3 way = aimed.hold.way();
+                physics.submit(world -> world.setShipHeading(id, none ? Heading.NONE : aimed.hold.heading(), n.x, n.y, n.z,
+                        way.x, way.y, way.z));
+            }
+            memory.aimed = aimed;
         }
         Fitted fitted = new Fitted(parts.version(), throttle, ship.helm(), ballast);
         if (!fitted.equals(memory.fitted)) {

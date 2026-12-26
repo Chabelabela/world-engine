@@ -142,6 +142,8 @@ struct Ship {
     held: Option<Rotation>,
     /// The way it is to point, if there is one.
     aim: Option<Aim>,
+    /// The last of them while the ship was awake: another one wakes it.
+    followed: Option<Aim>,
     flying: Flying,
     floating: Floating,
     feelers: Feelers,
@@ -966,6 +968,7 @@ impl World {
                 steering: Steering::NONE,
                 held: None,
                 aim: None,
+                followed: None,
                 flying: Flying::default(),
                 floating: Floating::new(blocks),
                 feelers: build.feelers(),
@@ -1037,6 +1040,7 @@ impl World {
             steering: Steering::NONE,
             held: None,
             aim: None,
+            followed: None,
             flying: ship.flying.split(|pos| blocks.contains(&pos)),
             floating: ship.floating.part(gone, &pose, &self.water),
             feelers: build.feelers(),
@@ -1342,13 +1346,31 @@ impl World {
         Ok(self.known(id)?.flying.heat.take_burnt(most))
     }
 
+    /// Wakes ship `id` if it is asleep: something about it has changed that this world doesn't know of.
+    pub fn wake_ship(&mut self, id: u32) -> Result<(), PhysicsError> {
+        let body = self.known(id)?.body;
+        self.physics.wake_up(body, true);
+        Ok(())
+    }
+
     /// Has ship `id` point some way, until this is set again, while its assist is on and its pilot doesn't turn it.
     pub fn set_ship_aim(&mut self, id: u32, aim: Option<Aim>) -> Result<(), PhysicsError> {
         let unit = |v: &[f64; 3]| (0.99..=1.01).contains(&v.iter().map(|x| x * x).sum::<f64>());
         if !aim.is_none_or(|aim| unit(&aim.nose) && unit(&aim.way)) {
             return Err(PhysicsError::Invalid("an aim takes two unit vectors"));
         }
-        self.known(id)?.aim = aim;
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        ship.aim = aim;
+        if !self.physics.bodies[ship.body].is_sleeping() {
+            ship.followed = aim;
+        } else if ship.steering.assist
+            && aim.is_some_and(|aim| aim.is_away_from(ship.followed.as_ref()))
+        {
+            self.physics.wake_up(ship.body, true);
+        }
         Ok(())
     }
 

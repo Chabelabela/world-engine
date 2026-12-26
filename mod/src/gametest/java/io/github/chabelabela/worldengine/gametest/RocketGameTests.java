@@ -8,17 +8,21 @@ import io.github.chabelabela.worldengine.content.WingBlock;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.gametest.OrbitGameTests.Day;
 import io.github.chabelabela.worldengine.gametest.RideGameTests.Deck;
+import io.github.chabelabela.worldengine.nativebridge.Heading;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
+import io.github.chabelabela.worldengine.ship.fly.Hold;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.netty.buffer.Unpooled;
 import java.util.Arrays;
+import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -29,6 +33,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 
 /** Tanks, engines, gas jets, wings, legs and wheels on a real server (M5b). */
 public class RocketGameTests {
@@ -137,15 +142,33 @@ public class RocketGameTests {
         RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), helper.getLevel().registryAccess());
         for (int way = 0; way < 27; way++) {
             Vec3i turn = new Vec3i(way / 9 - 1, way / 3 % 3 - 1, way % 3 - 1);
-            ShipPayloads.Controls told = new ShipPayloads.Controls(7, 0.5F, true, Helm.MIDSHIPS, 12_300, 9.8F, 0.5F,
+            ShipPayloads.Controls told = new ShipPayloads.Controls(7, 0.5F, true, Heading.NORMAL,
+                    new Vector3f(0, 1, 0), Helm.MIDSHIPS, 12_300, 9.8F, 0.5F,
                     way % 3 == 0 ? ShipParts.ALL_FED : way, 5 * way, turn, new Vec3i(-turn.getZ(), turn.getX(), -turn.getY()));
             ShipPayloads.Controls.CODEC.encode(buf, told);
             ShipPayloads.Controls read = ShipPayloads.Controls.CODEC.decode(buf);
             helper.assertTrue(read.equals(told), "told " + told + ", read " + read);
         }
-        ShipPayloads.Gauges gauges = new ShipPayloads.Gauges(7, Float.NaN, 1, 2, 3, 4, 5, 6_000);
+        ShipPayloads.Gauges gauges = new ShipPayloads.Gauges(7, Float.NaN, 1, 2, 3, 4, 5, 6_000, List.of(
+                new StagePlan.Stage(412, 48, 100), new StagePlan.Stage(1_900, 130, 7)));
         ShipPayloads.Gauges.CODEC.encode(buf, gauges);
         helper.assertTrue(ShipPayloads.Gauges.CODEC.decode(buf).equals(gauges) && !buf.isReadable(), "the gauges too");
+        for (Heading heading : Heading.values()) {
+            ShipPayloads.HoldNow hold = new ShipPayloads.HoldNow(heading, new Vec3(0, 0.5, -1));
+            ShipPayloads.HoldNow.CODEC.encode(buf, hold);
+            helper.assertTrue(ShipPayloads.HoldNow.CODEC.decode(buf).equals(hold) && !buf.isReadable(), "and " + hold);
+        }
+        // What nobody means: no such direction, and one that is none.
+        for (Vec3 none : new Vec3[] {Vec3.ZERO, new Vec3(Double.NaN, 0, 1), new Vec3(1e30, 0, 0)}) {
+            helper.assertTrue(Hold.of(Heading.FIXED, none).steady(), none + " holds nothing");
+        }
+        buf.writeByte(9).writeFloat(0).writeFloat(1).writeFloat(0);
+        try {
+            ShipPayloads.HoldNow.CODEC.decode(buf);
+            helper.fail("there is no such heading");
+        } catch (IllegalArgumentException e) {
+            buf.clear();
+        }
         ShipPayloads.Parted.CODEC.encode(buf, new ShipPayloads.Parted(7, 300, new int[] {1, 70_000}));
         ShipPayloads.Parted parted = ShipPayloads.Parted.CODEC.decode(buf);
         helper.assertTrue(parted.ship() == 7 && parted.piece() == 300 && !buf.isReadable()

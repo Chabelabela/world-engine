@@ -50,6 +50,20 @@ public final class BlockShapes {
         return boxes;
     }
 
+    /** What {@code state} at {@code pos} weighs as a block of a ship, in kg: see {@link #addToShip}. */
+    static double mass(BlockGetter level, BlockPos pos, BlockState state) {
+        List<AABB> boxes = boxes(level, pos, state);
+        return BlockMatter.mass(state, boxes == null ? 1 : volume(boxes));
+    }
+
+    private static double volume(List<AABB> boxes) {
+        double volume = 0;
+        for (AABB b : boxes) {
+            volume += b.getXsize() * b.getYsize() * b.getZsize();
+        }
+        return volume;
+    }
+
     /** True if {@code state} at {@code pos} has something to collide with. */
     public static boolean collides(BlockGetter level, BlockPos pos, BlockState state) {
         List<AABB> boxes = boxes(level, pos, state);
@@ -89,13 +103,11 @@ public final class BlockShapes {
             return false;
         }
         double[] minMax = new double[6 * boxes.size()];
-        double volume = 0;
         for (int i = 0; i < boxes.size(); i++) {
             AABB b = boxes.get(i);
             System.arraycopy(new double[] {b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ}, 0, minMax, 6 * i, 6);
-            volume += b.getXsize() * b.getYsize() * b.getZsize();
         }
-        blocks.boxes(x, y, z, BlockMatter.of(state, volume), minMax);
+        blocks.boxes(x, y, z, BlockMatter.of(state, volume(boxes)), minMax);
         return true;
     }
 

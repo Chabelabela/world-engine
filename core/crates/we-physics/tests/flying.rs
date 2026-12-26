@@ -589,6 +589,50 @@ fn a_ship_points_where_it_is_told_to() {
 }
 
 #[test]
+fn a_ship_at_rest_wakes_for_another_way_and_turns_no_faster_than_a_pilot_would() {
+    let (blocks, tanks, _) = rocket();
+    let mut world = space(&ShipMotion::at([0.0; 3]), &blocks);
+    world.set_ship_tanks(1, &tanks).unwrap();
+    let steering = Steering {
+        torque: 5.0e7,
+        ..steady([0.0; 3])
+    };
+    world.set_ship_steering(1, &steering).unwrap();
+    let aim = |way| {
+        Some(Aim {
+            nose: [0.0, 1.0, 0.0],
+            way,
+        })
+    };
+    let asleep = |world: &World| world.ship(1).unwrap().sleeping;
+    for way in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.8, 0.0, -0.6]] {
+        let mut fastest = 0.0f64;
+        for _ in 0..20 * 60 {
+            world.set_ship_aim(1, aim(way)).unwrap();
+            world.step(1).unwrap();
+            fastest = fastest.max(length(motion(&world, 1).angvel));
+        }
+        let nose = turned(motion(&world, 1).rotation, [0.0, 1.0, 0.0]);
+        assert!(
+            (0..3).map(|i| nose[i] * way[i]).sum::<f64>() > 0.9999,
+            "{nose:?}, not {way:?}"
+        );
+        assert!((0.3..1.05).contains(&fastest), "{fastest} rad/s");
+        assert!(asleep(&world), "and rests there");
+    }
+    // It isn't woken by the same again, nor if nobody is to turn it.
+    world.set_ship_aim(1, aim([0.8, 0.0, -0.6])).unwrap();
+    assert!(asleep(&world));
+    let off = Steering {
+        assist: false,
+        ..steering
+    };
+    world.set_ship_steering(1, &off).unwrap();
+    world.set_ship_aim(1, aim([0.0, 0.0, 1.0])).unwrap();
+    assert!(asleep(&world));
+}
+
+#[test]
 fn a_parachute_lets_a_ship_down_gently_and_upright() {
     let mut world = World::new();
     let start = ShipMotion {

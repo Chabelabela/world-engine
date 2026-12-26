@@ -25,10 +25,13 @@ import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.planet.SeamBand;
 import io.github.chabelabela.worldengine.planet.SeamBands;
+import io.github.chabelabela.worldengine.ship.fly.Hold;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
+import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.fly.ShipStages;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -40,6 +43,8 @@ import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
+import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -249,6 +254,12 @@ public final class ShipHost implements AutoCloseable {
             SeatEntity seat = SeatEntity.of(context.player());
             if (seat != null) {
                 seat.press(new PilotKeys(payload.keys()));
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(ShipPayloads.HoldNow.TYPE, (payload, context) -> {
+            SeatEntity seat = SeatEntity.of(context.player());
+            if (seat != null) {
+                seat.hold(Hold.of(payload.heading(), payload.way()));
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(SpacePayloads.Warp.TYPE, (payload, context) -> {
@@ -736,9 +747,20 @@ public final class ShipHost implements AutoCloseable {
         return blocks;
     }
 
-    /** Finds out anew how the parts of {@code ship} are held together. */
+    /** Finds out anew how the parts of {@code ship} are held together, and what its stages are good for. */
     private void restage(ShipRecord ship) {
-        ship.parts().setStages(ship.parts().staged() ? ShipStages.of(blocksOf(ship)) : ShipStages.WHOLE);
+        ShipParts parts = ship.parts();
+        Long2DoubleMap masses = new Long2DoubleOpenHashMap();
+        if (parts.staged()) {
+            Long2ObjectMap<BlockState> blocks = blocksOf(ship);
+            parts.setStages(ShipStages.of(blocks));
+            for (Long2ObjectMap.Entry<BlockState> block : blocks.long2ObjectEntrySet()) {
+                masses.put(block.getLongKey(), BlockShapes.mass(level, at(ship, block.getLongKey()), block.getValue()));
+            }
+        } else {
+            parts.setStages(ShipStages.WHOLE);
+        }
+        ship.setPlan(StagePlan.of(parts, masses));
     }
 
     /**

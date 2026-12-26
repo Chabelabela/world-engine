@@ -51,14 +51,14 @@ public class StageClientGameTest extends AboardClientGameTest {
         }
     }
 
-    private static void check(boolean right, String what) {
+    static void check(boolean right, String what) {
         if (!right) {
             throw new AssertionError(what);
         }
     }
 
     /** Three wide and three stages high, on four engines, then one, then one for space; standing on them. */
-    private void build() {
+    void build() {
         command("gamerule log_admin_commands false");
         command("gamerule send_command_feedback false");
         command("weather clear");
@@ -117,7 +117,7 @@ public class StageClientGameTest extends AboardClientGameTest {
         return List.copyOf(ShipHost.of(s.overworld()).ships().all());
     }
 
-    private void sit() {
+    void sit() {
         for (int t = 0; t < 5; t++) {
             context.runOnClient(minecraft -> {
                 Vec3 way = frame(minecraft).toWorld(new Vec3(0.5, 1.4, 0.5))

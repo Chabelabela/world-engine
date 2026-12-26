@@ -14,8 +14,10 @@ import io.github.chabelabela.worldengine.nativebridge.SkinHeat;
 import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
+import io.github.chabelabela.worldengine.ship.fly.Hold;
 import io.github.chabelabela.worldengine.ship.fly.PropellantAboard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -57,14 +59,20 @@ public final class ShipRecord implements RideShip {
             Codec.INT.optionalFieldOf("orbits").forGetter(s -> Optional.ofNullable(s.orbit).map(ShipOrbit::body)),
             Codec.DOUBLE.listOf(13, 13).optionalFieldOf("in_orbit").forGetter(
                     s -> Optional.ofNullable(s.inOrbit).map(ShipRecord::motionList)),
-            Codec.DOUBLE.listOf().optionalFieldOf("propellant", List.of()).forGetter(s -> s.propellant.save()))
+            Codec.DOUBLE.listOf().optionalFieldOf("propellant", List.of()).forGetter(s -> s.propellant.save()),
+            Hold.Saved.CODEC.optionalFieldOf("hold").forGetter(s -> Optional.ofNullable(s.nose).map(
+                    nose -> new Hold.Saved(s.hold.heading().ordinal(), s.hold.way(), nose))))
             .apply(i, (id, plot, anchorY, min, max, blocks, motion, throttle, assist, water, ballast, orbits,
-                    inOrbit, propellant) -> {
+                    inOrbit, propellant, hold) -> {
                 ShipRecord ship = new ShipRecord(id, plot, anchorY, new int[] {min.get(0), min.get(1), min.get(2)},
                         new int[] {max.get(0), max.get(1), max.get(2)}, blocks, motionOf(motion));
                 ship.setControls(throttle, assist);
                 ship.setBallast(ballast);
                 ship.propellant.load(propellant);
+                hold.ifPresent(saved -> {
+                    ship.hold = saved.hold();
+                    ship.nose = saved.nose();
+                });
                 ship.water = water.size() % 4 == 0 ? Doubles.toArray(water) : new double[0];
                 if (orbits.isPresent() && inOrbit.isPresent()) {
                     ship.setOrbit(new ShipOrbit(orbits.get(), 0, 0), motionOf(inOrbit.get()));
@@ -92,6 +100,9 @@ public final class ShipRecord implements RideShip {
     private final ShipParts parts = new ShipParts();
     private float throttle;
     private boolean assist = true;
+    private Hold hold = Hold.STEADY;
+    private Vec3 nose;
+    private StagePlan plan = StagePlan.NONE;
     private Helm helm = Helm.MIDSHIPS;
     private double ballast;
     private final PropellantAboard propellant = new PropellantAboard();
@@ -356,6 +367,36 @@ public final class ShipRecord implements RideShip {
     public void setControls(float throttle, boolean assist) {
         this.throttle = throttle;
         this.assist = assist;
+    }
+
+    /** What the ship holds its nose to while its pilot doesn't turn it and assist is on. */
+    public Hold hold() {
+        return hold;
+    }
+
+    public void setHold(Hold hold) {
+        this.hold = hold;
+    }
+
+    /**
+     * What counts as its nose, a unit vector in its frame: where its engines push it, or did when it had some. Null if it
+     * never had any.
+     */
+    public Vec3 nose() {
+        return nose;
+    }
+
+    public void setNose(Vec3 nose) {
+        this.nose = nose;
+    }
+
+    /** What there is to get from each of its stages with what is in its tanks. */
+    public List<StagePlan.Stage> stages() {
+        return mass == null ? List.of() : plan.stages(mass.mass(), parts.tanks(), propellant::in);
+    }
+
+    void setPlan(StagePlan plan) {
+        this.plan = plan;
     }
 
     /** How its rudders are set. */

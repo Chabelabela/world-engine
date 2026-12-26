@@ -3,12 +3,15 @@ package io.github.chabelabela.worldengine.ship.sync;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.content.ParachuteBlock;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
+import io.github.chabelabela.worldengine.nativebridge.Heading;
 import io.github.chabelabela.worldengine.nativebridge.ShipAir;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.SkinHeat;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
+import io.github.chabelabela.worldengine.ship.fly.Hold;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -29,6 +32,7 @@ import net.minecraft.util.SimpleBitStorage;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3f;
 
 /**
  * What the server tells clients about ships (ADR 0001, option B), and what they tell it. A player who comes within
@@ -63,6 +67,7 @@ public final class ShipPayloads {
         PayloadTypeRegistry.serverboundPlay().register(Jumped.TYPE, Jumped.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Resync.TYPE, Resync.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Pilot.TYPE, Pilot.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HoldNow.TYPE, HoldNow.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Aboard.TYPE, Aboard.CODEC);
     }
 
@@ -573,14 +578,15 @@ public final class ShipPayloads {
     }
 
     /**
-     * How a ship's pilot has set it: its throttle, -1 to 1, whether its reaction wheels hold it steady, and its rudders;
+     * How a ship's pilot has set it: its throttle, -1 to 1, whether its reaction wheels hold it steady, what it {@code
+     * holds} its {@code nose} to ({@link ShipRecord#nose}, zero if it has none), and its rudders;
      * what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s²; how much
      * of their {@code weight} those aboard feel ({@code RideShip.weight}); whether its thrusters and gas jets are {@code
      * fed}; how much is asked of its weakest joint, in percent of what that can take; and which way the pilot turns it
      * about its axes and has jets push it along them, -1, 0 or 1 each.
      */
-    public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight,
-            int fed, int strain, Vec3i command, Vec3i push) implements CustomPacketPayload {
+    public record Controls(int ship, float throttle, boolean assist, Heading holds, Vector3f nose, Helm helm, float mass,
+            float gravity, float weight, int fed, int strain, Vec3i command, Vec3i push) implements CustomPacketPayload {
         public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
                 Controls::write, Controls::read);
@@ -589,6 +595,8 @@ public final class ShipPayloads {
             buf.writeVarInt(ship);
             buf.writeFloat(throttle);
             buf.writeBoolean(assist);
+            buf.writeByte(holds.ordinal());
+            buf.writeVector3f(nose);
             buf.writeFloat(helm.turn());
             buf.writeFloat(helm.lean());
             buf.writeByte(helm.forward().get3DDataValue());
@@ -612,6 +620,8 @@ public final class ShipPayloads {
             int ship = buf.readVarInt();
             float throttle = buf.readFloat();
             boolean assist = buf.readBoolean();
+            Heading holds = heading(buf);
+            Vector3f nose = buf.readVector3f();
             Helm helm = new Helm(buf.readFloat(), buf.readFloat(), Direction.from3DDataValue(buf.readByte()));
             float mass = buf.readFloat();
             float gravity = buf.readFloat();
@@ -619,7 +629,7 @@ public final class ShipPayloads {
             int fed = buf.readVarInt();
             int strain = buf.readUnsignedByte();
             int ways = buf.readShort();
-            return new Controls(ship, throttle, assist, helm, mass, gravity, weight, fed, strain,
+            return new Controls(ship, throttle, assist, holds, nose, helm, mass, gravity, weight, fed, strain,
                     unpack(ways / 27), unpack(ways % 27));
         }
 
@@ -689,25 +699,28 @@ public final class ShipPayloads {
      * How a ship lies in the water, for those who sit in it: how high the {@code surface} is in the world (NaN if there
      * is none), what the ship displaces and what it would under water, and the water {@code aboard}, all in m³, and the
      * water in its tanks in kg. And how it flies: the {@code propellant} that the engines of its present stage can burn,
-     * in kg, and the {@code pressure} of the air around it, in Pa.
+     * in kg, the {@code pressure} of the air around it, in Pa, and what there is to get from each of its {@code stages}.
      */
     public record Gauges(int ship, float surface, float displaced, float capacity, float aboard, float ballast,
-            float propellant, float pressure) implements CustomPacketPayload {
+            float propellant, float pressure, List<StagePlan.Stage> stages) implements CustomPacketPayload {
+        /** So many stages are told of at most. */
+        private static final int STAGES = 16;
         public static final Type<Gauges> TYPE = new Type<>(WorldEngineMod.id("ship_gauges"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Gauges> CODEC = CustomPacketPayload.codec(
                 Gauges::write, Gauges::read);
 
         /** The gauges of {@code ship}, coarse enough to stand still at rest. */
         public static Gauges of(ShipRecord ship) {
-            return of(ship.id(), ship.afloat(), ship.ballast(), 
-                    ship.propellant().usable(ship.parts().drawnFrom()), ship.air().pressure());
+            return of(ship.id(), ship.afloat(), ship.ballast(), ship.propellant().usable(ship.parts().drawnFrom()),
+                    ship.air().pressure(), ship.stages());
         }
 
-        static Gauges of(int ship, Afloat afloat, double ballast, double propellant, double pressure) {
+        static Gauges of(int ship, Afloat afloat, double ballast, double propellant, double pressure,
+                List<StagePlan.Stage> stages) {
             boolean dry = afloat.surface() == Double.NEGATIVE_INFINITY;
             return new Gauges(ship, dry ? Float.NaN : round(afloat.surface()), round(afloat.displaced()),
                     round(afloat.capacity()), round(afloat.aboard()), Math.round(ballast), Math.round(propellant),
-                    Math.round(pressure / 1000) * 1000F);
+                    Math.round(pressure / 1000) * 1000F, stages.subList(0, Math.min(stages.size(), STAGES)));
         }
 
         private static float round(double value) {
@@ -723,11 +736,29 @@ public final class ShipPayloads {
             buf.writeFloat(ballast);
             buf.writeFloat(propellant);
             buf.writeFloat(pressure);
+            buf.writeVarInt(stages.size());
+            for (StagePlan.Stage stage : stages) {
+                buf.writeVarInt(stage.speed());
+                buf.writeVarInt(stage.seconds());
+                buf.writeByte(stage.left());
+            }
         }
 
         private static Gauges read(RegistryFriendlyByteBuf buf) {
             return new Gauges(buf.readVarInt(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                    buf.readFloat(), buf.readFloat(), buf.readFloat());
+                    buf.readFloat(), buf.readFloat(), buf.readFloat(), stages(buf));
+        }
+
+        private static List<StagePlan.Stage> stages(RegistryFriendlyByteBuf buf) {
+            int count = buf.readVarInt();
+            if (count < 0 || count > STAGES) {
+                throw new IllegalArgumentException("Too many stages of a ship: " + count);
+            }
+            List<StagePlan.Stage> stages = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                stages.add(new StagePlan.Stage(buf.readVarInt(), buf.readVarInt(), buf.readUnsignedByte()));
+            }
+            return stages;
         }
 
         @Override
@@ -861,5 +892,31 @@ public final class ShipPayloads {
         public Type<Pilot> type() {
             return TYPE;
         }
+    }
+
+    /**
+     * A pilot would like their ship to hold its nose to {@code heading} from now on, which is {@code way} for one that is
+     * {@link Heading#FIXED}: see {@link Hold}.
+     */
+    public record HoldNow(Heading heading, Vec3 way) implements CustomPacketPayload {
+        public static final Type<HoldNow> TYPE = new Type<>(WorldEngineMod.id("ship_hold"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HoldNow> CODEC = CustomPacketPayload.codec(
+                (payload, buf) -> {
+                    buf.writeByte(payload.heading.ordinal());
+                    buf.writeVector3f(payload.way.toVector3f());
+                }, buf -> new HoldNow(ShipPayloads.heading(buf), new Vec3(buf.readVector3f())));
+
+        @Override
+        public Type<HoldNow> type() {
+            return TYPE;
+        }
+    }
+
+    private static Heading heading(RegistryFriendlyByteBuf buf) {
+        int heading = buf.readByte();
+        if (heading < 0 || heading >= Heading.values().length) {
+            throw new IllegalArgumentException("No such heading: " + heading);
+        }
+        return Heading.values()[heading];
     }
 }

@@ -68,6 +68,14 @@ pub struct Aim {
     pub way: [f64; 3],
 }
 
+impl Aim {
+    /// Whether a ship that follows `other` has to turn for this one, by more than about half a degree.
+    pub(crate) fn is_away_from(&self, other: Option<&Self>) -> bool {
+        let far = |a, b| (vector(a) - vector(b)).length() > 0.01;
+        other.is_none_or(|other| far(self.nose, other.nose) || far(self.way, other.way))
+    }
+}
+
 /// A symmetric 3×3 matrix times `v`.
 pub(crate) fn times(m: &[[f64; 3]; 3], v: Vector) -> Vector {
     Vector::new(
@@ -192,7 +200,11 @@ pub(crate) fn wanted(
             } else {
                 0.0
             };
-            rate = axis * (HOLD_GAIN * angle).min((2.0 * braking * angle).sqrt());
+            // Nor faster than a pilot would turn it, or what sticks out would be torn off.
+            rate = axis
+                * (HOLD_GAIN * angle)
+                    .min((2.0 * braking * angle).sqrt())
+                    .min(TURN_RATE);
         }
     }
     // The torque that gets the ship to that rate, whatever else turns it and however it precesses.

@@ -1,8 +1,9 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
-import io.github.chabelabela.worldengine.level.Outside;
+import io.github.chabelabela.worldengine.nativebridge.Heading;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.nav.Ways;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.DeltaTracker;
@@ -12,7 +13,6 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaterniond;
 import org.joml.Vector2d;
@@ -34,8 +34,6 @@ final class FlightMarks {
     private static final int SIZE = 17;
     /** The ring's share of the screen's half height. */
     private static final double RING = 0.75;
-    /** Slower than this, in m/s, a ship goes no particular way. */
-    private static final double SLOW = 1;
 
     private FlightMarks() {
     }
@@ -53,25 +51,29 @@ final class FlightMarks {
         if (fix == null || !minecraft.options.getCameraType().isFirstPerson()) {
             return;
         }
-        // From where the sky is that of space on, the ship's way is the one in space; below, the one over the ground.
-        PoseTrack.Pose pose = ship.track.at(partialTick);
-        Quaterniond toWorld = new Quaterniond(pose.qx(), pose.qy(), pose.qz(), pose.qw());
-        Vector3d way;
-        if (Outside.shareAt(fix.altitude()) >= 1) {
-            way = toWorld.transform(fix.turn().transformInverse(fix.velocity()));
-        } else {
-            Vec3 velocity = ship.velocity();
-            way = new Vector3d(velocity.x, velocity.y, velocity.z);
-        }
+        Quaterniond toWorld = Navigator.turnOf(ship, partialTick).mul(fix.turn().conjugate(new Quaterniond()));
+        Ways ways = Navigator.ways(fix, ship, partialTick);
         Matrix4f look = minecraft.gameRenderer.mainCamera().getViewRotationProjectionMatrix(new Matrix4f());
-        mark(graphics, look, toWorld.transform(fix.turn().transformInverse(fix.place())), UP, BLUE);
+        mark(graphics, look, toWorld.transform(ways.way(Heading.UP)), UP, BLUE);
         Vector3d push = push(ship.parts);
         if (push != null) {
-            mark(graphics, look, toWorld.transform(push), PUSH, ORANGE);
+            mark(graphics, look, Navigator.turnOf(ship, partialTick).transform(push), PUSH, ORANGE);
         }
-        if (way.length() > SLOW) {
-            mark(graphics, look, way.negate(new Vector3d()), BACK, GREEN);
-            mark(graphics, look, way, FORWARD, GREEN);
+        if (ways.along() != null) {
+            mark(graphics, look, toWorld.transform(ways.way(Heading.RETROGRADE)), BACK, GREEN);
+            mark(graphics, look, toWorld.transform(ways.way(Heading.PROGRADE)), FORWARD, GREEN);
+        }
+        // And what else the ship holds its nose to.
+        Vector3d held = switch (ship.heldTo()) {
+            case NORMAL, ANTINORMAL, OUTWARDS, INWARDS -> ways.way(ship.heldTo());
+            default -> null;
+        };
+        if (held != null) {
+            mark(graphics, look, toWorld.transform(held), NavBall.icon(ship.heldTo(), false), NavBall.colour(ship.heldTo()));
+        }
+        if (PlannedBurn.way() != null) {
+            mark(graphics, look, toWorld.transform(PlannedBurn.way(), new Vector3d()), NavBall.icon(Heading.FIXED, false),
+                    PlannedBurn.COLOUR);
         }
     }
 

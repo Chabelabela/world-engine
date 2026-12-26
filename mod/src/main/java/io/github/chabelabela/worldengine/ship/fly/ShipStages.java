@@ -21,7 +21,9 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -40,11 +42,29 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class ShipStages {
     /** A ship in one piece. */
-    public static final ShipStages WHOLE = new ShipStages(new Long2IntOpenHashMap(), new LongOpenHashSet(), List.of());
+    public static final ShipStages WHOLE = new ShipStages(new Long2IntOpenHashMap(), new LongOpenHashSet(), List.of(),
+            new Long2IntOpenHashMap(), List.of(new Step(new int[1], new int[1])));
+    /** So many drops ahead it is known what is left of the ship. */
+    private static final int AHEAD = 8;
     private static final int NOWHERE = Integer.MAX_VALUE;
 
     /** A decoupler at {@code cell} of the ship that lets go of what is at its end {@code side} when it is fired. */
     public record Shot(long cell, Direction side) {
+    }
+
+    /**
+     * The ship once some stages are dropped. Of each part: the number of the tanks that its own are among or that its
+     * engines draw from, or -1 if it is gone; and the sides where a decoupler holds something, a bit for each.
+     */
+    record Step(int[] tanks, int[] held) {
+        boolean has(int part) {
+            return tanks[part] >= 0;
+        }
+
+        /** Whether a thruster of {@code part} whose nozzle points along {@code nozzle} waits for a stage to be dropped. */
+        boolean waits(int part, Direction nozzle) {
+            return (held[part] & 1 << nozzle.ordinal()) != 0;
+        }
     }
 
     /** A layer of decouplers that lie along {@code axis}: the parts at their two ends, and which part they are in. */
@@ -52,8 +72,12 @@ public final class ShipStages {
         final List<Long> cells = new ArrayList<>();
         final Direction.Axis axis;
         final int in;
-        final IntAVLTreeSet before = new IntAVLTreeSet();
-        final IntAVLTreeSet behind = new IntAVLTreeSet();
+        IntAVLTreeSet before = new IntAVLTreeSet();
+        IntAVLTreeSet behind = new IntAVLTreeSet();
+        /** Which end lets go when it is fired, and which key press does that; null if it holds nothing. */
+        Direction side;
+        int turn;
+        boolean fired;
 
         Layer(Direction.Axis axis, int in) {
             this.axis = axis;
@@ -72,11 +96,27 @@ public final class ShipStages {
     private final Long2IntMap numbers;
     private final LongSet waiting;
     private final List<List<Shot>> order;
+    /** The part of the ship that each block is in, and what there is of the ship after each drop, from none on. */
+    private final Long2IntMap parts;
+    private final List<Step> steps;
 
-    private ShipStages(Long2IntMap numbers, LongSet waiting, List<List<Shot>> order) {
+    private ShipStages(Long2IntMap numbers, LongSet waiting, List<List<Shot>> order, Long2IntMap parts,
+            List<Step> steps) {
         this.numbers = numbers;
         this.waiting = waiting;
         this.order = order;
+        this.parts = parts;
+        this.steps = steps;
+    }
+
+    /** Which part of the ship the block at {@code cell} is in: decouplers are what is between parts. */
+    int part(long cell) {
+        return parts.get(cell);
+    }
+
+    /** What there is of the ship now, after the next drop, and so on. */
+    List<Step> steps() {
+        return steps;
     }
 
     /** The number of the tanks that what is at {@code cell} is one of, or draws from. */
@@ -163,8 +203,6 @@ public final class ShipStages {
         final int[] parent;
         final boolean[] engines;
         final boolean[] tanks;
-        /** The sides of each part where a decoupler holds something, a bit for each. */
-        final int[] held;
         final int root;
 
         Search(Long2ObjectMap<BlockState> blocks, Long2IntOpenHashMap parts, int count) {
@@ -174,7 +212,6 @@ public final class ShipStages {
             parent = new int[count];
             engines = new boolean[count];
             tanks = new boolean[count];
-            held = new int[count];
             int[] size = new int[count];
             int[] rank = new int[count];
             for (Long2IntMap.Entry entry : parts.long2IntEntrySet()) {
@@ -228,8 +265,6 @@ public final class ShipStages {
                             if (ShipJoints.joined(blocks.get(cell), way, neighbour) && parts.get(next) != layer.in) {
                                 (way.getAxisDirection() == Direction.AxisDirection.POSITIVE ? layer.before
                                         : layer.behind).add(parts.get(next));
-                                held[layer.in] |= 1 << way.ordinal();
-                                held[parts.get(next)] |= 1 << way.getOpposite().ordinal();
                             }
                         } else if (ShipJoints.isSet(neighbour) && neighbour.getValue(DecouplerBlock.FACING).getAxis()
                                 == axis && seen.add(next)) {
@@ -268,6 +303,48 @@ public final class ShipStages {
             }
         }
 
+        /** The sides of each part that is there still where a decoupler holds something, a bit for each. */
+        private int[] held() {
+            int[] held = new int[depth.length];
+            for (Layer layer : layers) {
+                if (layer.fired || depth[layer.in] == NOWHERE) {
+                    continue;
+                }
+                int forward = 1 << Direction.get(Direction.AxisDirection.POSITIVE, layer.axis).ordinal();
+                int back = 1 << Direction.get(Direction.AxisDirection.NEGATIVE, layer.axis).ordinal();
+                held[layer.in] |= (layer.before.isEmpty() ? 0 : forward) | (layer.behind.isEmpty() ? 0 : back);
+                layer.before.forEach((int part) -> held[part] |= back);
+                layer.behind.forEach((int part) -> held[part] |= forward);
+            }
+            return held;
+        }
+
+        /** What there is of the ship as {@link #measure} has just found it. */
+        private Step step() {
+            int[] tanksOf = shareTanks();
+            for (int part = 0; part < depth.length; part++) {
+                if (depth[part] == NOWHERE) {
+                    tanksOf[part] = -1;
+                }
+            }
+            return new Step(tanksOf, held());
+        }
+
+        /** Fires the layers whose turn is {@code turn}: what they held at that end isn't reached any more. */
+        private void fire(int turn) {
+            for (Layer layer : layers) {
+                if (layer.side != null && layer.turn == turn) {
+                    layer.fired = true;
+                    if (layer.side.getAxisDirection() == Direction.AxisDirection.POSITIVE) {
+                        layer.before = new IntAVLTreeSet();
+                    } else {
+                        layer.behind = new IntAVLTreeSet();
+                    }
+                }
+            }
+            measure();
+        }
+
         private int nearest(IntAVLTreeSet of) {
             int nearest = NOWHERE;
             for (IntIterator i = of.iterator(); i.hasNext();) {
@@ -297,8 +374,19 @@ public final class ShipStages {
                 }
                 List<Shot> stage = order.computeIfAbsent(new int[] {inner, drops ? 1 : 0}, key -> new ArrayList<>());
                 layer.cells.forEach(cell -> stage.add(new Shot(cell, side)));
+                layer.side = side;
             }
-            int[] tanksOf = shareTanks();
+            List<List<Shot>> turns = List.copyOf(order.values());
+            for (int turn = 0; turn < turns.size(); turn++) {
+                Set<Long> cells = turns.get(turn).stream().map(Shot::cell).collect(Collectors.toSet());
+                for (Layer layer : layers) {
+                    if (cells.contains(layer.cells.getFirst())) {
+                        layer.turn = turn;
+                    }
+                }
+            }
+            Step now = step();
+            int[] tanksOf = now.tanks;
             Long2IntOpenHashMap numbers = new Long2IntOpenHashMap();
             LongSet waiting = new LongOpenHashSet();
             for (Long2IntMap.Entry entry : parts.long2IntEntrySet()) {
@@ -306,15 +394,20 @@ public final class ShipStages {
                 int part = entry.getIntValue();
                 boolean thruster = state.getBlock() instanceof ThrusterBlock;
                 if (thruster || isTank(state) || state.is(WorldEngineBlocks.gasJets())) {
-                    if (tanksOf[part] != 0) {
+                    if (tanksOf[part] > 0) {
                         numbers.put(entry.getLongKey(), tanksOf[part]);
                     }
                 }
-                if (thruster && (held[part] & 1 << state.getValue(ThrusterBlock.FACING).ordinal()) != 0) {
+                if (thruster && now.waits(part, state.getValue(ThrusterBlock.FACING))) {
                     waiting.add(entry.getLongKey());
                 }
             }
-            return new ShipStages(numbers, waiting, List.copyOf(order.values()));
+            List<Step> steps = new ArrayList<>(List.of(now));
+            for (int turn = 0; turn < Math.min(turns.size(), AHEAD); turn++) {
+                fire(turn);
+                steps.add(step());
+            }
+            return new ShipStages(numbers, waiting, turns, parts, steps);
         }
 
         /** The number of the tanks that each part's own are among, or else, without any, that it draws from. */

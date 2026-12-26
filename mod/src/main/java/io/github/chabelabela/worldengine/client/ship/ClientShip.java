@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.client.ship;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.space.SpacePlace;
 import io.github.chabelabela.worldengine.client.space.SpaceView;
+import io.github.chabelabela.worldengine.nativebridge.Heading;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
@@ -14,6 +15,7 @@ import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.fly.ShipStages;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -30,6 +32,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -371,6 +374,22 @@ final class ClientShip implements RideShip, AutoCloseable {
     /** Whether its reaction wheels hold it steady by themselves. */
     boolean assist() {
         return controls == null || controls.assist();
+    }
+
+    /** What it holds its nose to while its pilot doesn't turn it. */
+    Heading heldTo() {
+        return controls == null ? Heading.NONE : controls.holds();
+    }
+
+    /** What counts as its nose, a unit vector in its frame. */
+    Vector3d nose() {
+        return controls == null || controls.nose().lengthSquared() < 0.5F ? new Vector3d(0, 1, 0)
+                : new Vector3d(controls.nose());
+    }
+
+    /** What there is to get from each of its stages, the present one first, as those who sit in it are told. */
+    List<StagePlan.Stage> stages() {
+        return gauges == null ? List.of() : gauges.stages();
     }
 
     /** Which of its tanks have something in them to burn, as {@link ShipParts#power} is told. */

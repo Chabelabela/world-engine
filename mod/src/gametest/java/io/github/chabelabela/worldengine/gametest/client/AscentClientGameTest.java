@@ -84,6 +84,8 @@ public class AscentClientGameTest extends AboardClientGameTest {
             command("gamerule advance_time false");
             command("gamerule random_tick_speed 0");
             command("gamerule spawn_mobs false");
+            // Walls of gold on a deck of wood on a single block: it would break in two where it lies.
+            command("gamerule worldengine:ship_damage false");
             context.runOnClient(minecraft -> {
                 minecraft.options.renderDistance().set(8);
                 minecraft.options.cloudStatus().set(System.getenv("WORLDENGINE_CLOUDS") == null ? CloudStatus.OFF

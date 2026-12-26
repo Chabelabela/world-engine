@@ -366,6 +366,23 @@ public final class ShipParts {
         return thrusters.values().stream().filter(t -> !stages.waits(t.key())).toList();
     }
 
+    /**
+     * The way the engines push the ship, a unit vector in its frame: those that burn with the throttle now, or all of
+     * them if those don't push it anywhere. Null if none do.
+     */
+    public Vec3 nose() {
+        Vec3 nose = nose(lit());
+        return nose == null ? nose(thrusters.values()) : nose;
+    }
+
+    private static Vec3 nose(Collection<Thruster> thrusters) {
+        Vec3 push = Vec3.ZERO;
+        for (Thruster t : thrusters) {
+            push = push.subtract(Vec3.atLowerCornerOf(t.nozzle.getUnitVec3i()).scale(t.engine.push));
+        }
+        return push.length() < 1 ? null : push.normalize();
+    }
+
     /** The tanks for propellant, always in the same order. */
     public Collection<Tank> tanks() {
         return Collections.unmodifiableCollection(tanks.values());

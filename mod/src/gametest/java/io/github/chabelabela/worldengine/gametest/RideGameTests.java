@@ -128,11 +128,17 @@ public class RideGameTests {
         }
 
         Pig pig(Vec3 at) {
+            level.getChunk(BlockPos.containing(at)); // mobs don't move where nothing is loaded
             Pig pig = EntityTypes.PIG.create(level, EntitySpawnReason.COMMAND);
             pig.setPos(at);
             pig.setOldPosAndRot();
             pig.removeFreeWill();
             level.addFreshEntity(pig);
+            // Ships find it only once the level has been told that its chunk is there.
+            for (int n = 0; level.getEntity(pig.getUUID()) == null && n < 10_000; n++) {
+                level.getChunkSource().pollTask();
+            }
+            helper.assertTrue(level.getEntity(pig.getUUID()) == pig, "the pig is there");
             return pig;
         }
 

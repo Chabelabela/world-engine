@@ -283,7 +283,9 @@ impl Sim {
         }
         match heading {
             Some(heading) => {
-                self.headings.insert(id, heading);
+                if self.headings.insert(id, heading) != Some(heading) {
+                    self.world.wake_ship(id)?;
+                }
             }
             None => {
                 self.headings.remove(&id);

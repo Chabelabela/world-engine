@@ -47,6 +47,7 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 | [docs/superpowers/plans/2026-12-26-m5c-ships-that-come-apart.md](docs/superpowers/plans/2026-12-26-m5c-ships-that-come-apart.md) | Design record of M5c: decouplers and stages, and ships that come apart into ships, done |
 | [docs/superpowers/plans/2026-12-26-m5d-coming-home.md](docs/superpowers/plans/2026-12-26-m5d-coming-home.md) | Design record of M5d: hot air, heat shields and parachutes, and how to bring a capsule home, done |
 | [docs/superpowers/plans/2026-12-26-m5e-strength.md](docs/superpowers/plans/2026-12-26-m5e-strength.md) | Design record of M5e: ships that break in crashes, under strain and in deep water, done |
+| [docs/superpowers/plans/2026-12-26-m5f-the-cockpit.md](docs/superpowers/plans/2026-12-26-m5f-the-cockpit.md) | Design record of M5f: the ball, the ring of directions to hold, stage figures, and burns planned on the map, done |
 
 ## Building
 

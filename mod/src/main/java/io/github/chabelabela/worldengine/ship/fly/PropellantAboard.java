@@ -14,7 +14,8 @@ import java.util.List;
  */
 public final class PropellantAboard {
     /** What engines burn: so much of it is oxidizer. */
-    private static final double OXIDIZER_SHARE = ShipParts.OXIDIZER / (ShipParts.OXIDIZER + ShipParts.FUEL);
+    static final double OXIDIZER_SHARE = ShipParts.OXIDIZER / (ShipParts.OXIDIZER + ShipParts.FUEL);
+    static final double FUEL_SHARE = 1 - OXIDIZER_SHARE;
 
     /** What is in each tank, in kg, by {@link ShipParts.Tank#key}. */
     private final Long2DoubleMap amounts = new Long2DoubleOpenHashMap();
@@ -104,7 +105,7 @@ public final class PropellantAboard {
     }
 
     static double usable(double fuel, double oxidizer) {
-        return Math.min(fuel / (1 - OXIDIZER_SHARE), oxidizer / OXIDIZER_SHARE);
+        return Math.min(fuel / FUEL_SHARE, oxidizer / OXIDIZER_SHARE);
     }
 
     /** What could be burnt from those tanks of {@code parts} that are in {@code from}, all full: see {@link #usable(int)}. */

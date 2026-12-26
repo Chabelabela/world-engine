@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.content.ParachuteBlock.Canopy;
 import io.github.chabelabela.worldengine.ship.fly.PropellantAboard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.nav.Course;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
@@ -48,6 +50,9 @@ final class FlightPanel {
                     ? Component.translatable(value) : Component.literal(value), colour);
         }
     }
+
+    /** So many seconds the pilot is told of the keys. */
+    private static final double HINTS = 15;
 
     private FlightPanel() {
     }
@@ -93,6 +98,28 @@ final class FlightPanel {
             int at = y + 4 + i * LINE;
             graphics.text(font, line.label, x + 13, at, LABEL, false);
             graphics.text(font, line.value, x + width - 4 - font.width(line.value), at, line.colour, false);
+        }
+        hints(graphics, font, ship, x, y + height + 4);
+        if (fix != null && NavBall.matters(ship)) {
+            NavBall.draw(graphics, fix, ship, delta.getGameTimeDeltaPartialTick(true));
+        }
+        HoldRing.draw(graphics, ship);
+    }
+
+    /** For a while after they sat down, the pilot sees which keys do what in this ship. */
+    private static void hints(GuiGraphicsExtractor graphics, Font font, ClientShip ship, int x, int y) {
+        double since = PilotSeat.satFor();
+        if (since > HINTS) {
+            return;
+        }
+        float shown = (float) Math.min(1, HINTS - since);
+        for (PilotSeat.Hint hint : PilotSeat.hints(ship)) {
+            Component name = hint.key();
+            int wide = Math.max(font.width(name) + 6, 18);
+            graphics.fill(x, y, x + wide, y + LINE + 1, ARGB.multiplyAlpha(BACK, shown));
+            graphics.text(font, name, x + (wide - font.width(name)) / 2, y + 2, ARGB.multiplyAlpha(VALUE, shown), false);
+            graphics.text(font, hint.what(), x + wide + 4, y + 2, ARGB.multiplyAlpha(VALUE, shown), true);
+            y += LINE + 2;
         }
     }
 
@@ -194,7 +221,10 @@ final class FlightPanel {
         // All thrusters together, each with its share of what is burnt.
         double push = parts.lit().stream().mapToDouble(t -> t.engine().push).sum();
         double flow = parts.lit().stream().mapToDouble(t -> t.engine().flow()).sum();
-        if (flow > 0 && ship.mass() > left) {
+        if (!ship.stages().isEmpty()) {
+            lines.add(new Line("reserve", number("%.0f m/s", ship.stages().stream().mapToInt(StagePlan.Stage::speed)
+                    .sum()), VALUE));
+        } else if (flow > 0 && ship.mass() > left) {
             lines.add(new Line("reserve", number("%.0f m/s", push / flow * Math.log(ship.mass()
                     / (ship.mass() - left))), VALUE));
         }
@@ -203,7 +233,7 @@ final class FlightPanel {
     /** How many times the pilot can drop something. */
     private static void stages(List<Line> lines, ClientShip ship) {
         int left = ship.parts.stages().left();
-        if (left > 0) {
+        if (left > 0 && ship.stages().isEmpty()) {
             lines.add(new Line("stages", Integer.toString(left), VALUE));
         }
         for (Canopy canopy : List.of(Canopy.OPEN, Canopy.READY, Canopy.PACKED)) {

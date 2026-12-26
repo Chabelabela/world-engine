@@ -80,7 +80,7 @@ public class StageGameTests {
      * A stage under the deck, from y = -2 to -4, a decoupler under it, and under that another one, from -6 to -8, that
      * is {@code more} blocks of iron heavier; the pilot's seat at (0, 0, -2).
      */
-    private static void rocket(Deck deck, int more) {
+    static void rocket(Deck deck, int more) {
         Long2ObjectMap<BlockState> blocks = new Long2ObjectOpenHashMap<>();
         stage(blocks, 0, -2, 0);
         blocks.put(ShipCells.pack(0, -5, 0), decoupler(Direction.UP));
@@ -103,9 +103,8 @@ public class StageGameTests {
         return others.getFirst();
     }
 
-    @GameTest
-    public void stagesAreDroppedFromTheOutsideIn(GameTestHelper helper) {
-        // The seat over three stages; two boosters beside the lowest; a cover on top.
+    /** The seat over three stages, two boosters beside the lowest, and a cover on top. */
+    static Long2ObjectMap<BlockState> threeStages() {
         Long2ObjectMap<BlockState> blocks = new Long2ObjectOpenHashMap<>();
         blocks.put(ShipCells.pack(0, 1, 0), planks());
         blocks.put(ShipCells.pack(0, 0, 0), WorldEngineBlocks.controlSeat().defaultBlockState());
@@ -123,7 +122,12 @@ public class StageGameTests {
         }
         blocks.put(ShipCells.pack(0, 2, 0), decoupler(Direction.UP));
         blocks.put(ShipCells.pack(0, 3, 0), Blocks.GLASS.defaultBlockState());
+        return blocks;
+    }
 
+    @GameTest
+    public void stagesAreDroppedFromTheOutsideIn(GameTestHelper helper) {
+        Long2ObjectMap<BlockState> blocks = threeStages();
         ShipStages stages = ShipStages.of(blocks);
         helper.assertTrue(stages.left() == 4, "four times: " + stages.left());
         List<ShipStages.Shot> boosters = stages.next();
