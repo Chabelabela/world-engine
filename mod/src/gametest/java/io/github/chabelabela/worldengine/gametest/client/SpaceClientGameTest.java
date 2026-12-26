@@ -132,7 +132,8 @@ public class SpaceClientGameTest extends AboardClientGameTest {
         command("gamemode spectator @a");
         Vec3 beside = server.computeOnServer(s -> ship(s).toPlot(new Vec3(-3, 5, -11)));
         command("tp @a %.1f %.1f %.1f", beside.x, beside.y, beside.z);
-        orbit(HOME, new Vec3(1, 0.3, 0.2), 1_500);
+        // Lower down there is air, and going so fast through it would make the deck glow.
+        orbit(HOME, new Vec3(1, 0.3, 0.2), 3_000);
         look(new Vec3(0.2, -1, 0.3));
         Path day = context.takeScreenshot("worldengine-space-5-home-by-day-below");
         look(new Vec3(-0.6, 0.1, 0.5));
@@ -156,7 +157,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
         orbit(HOME, new Vec3(1, 0.3, 0.2), 9_000);
         look(ways().home);
         context.takeScreenshot("worldengine-space-8-home-from-high-up");
-        orbit(HOME, new Vec3(-1, 0.2, 0.1), 1_500);
+        orbit(HOME, new Vec3(-1, 0.2, 0.1), 3_000);
         look(new Vec3(0.2, -1, 0.3));
         Path night = context.takeScreenshot("worldengine-space-9-home-by-night-below");
         if (brightness(night, 0, 1) > 0.5 * brightness(day, 0, 1)) {

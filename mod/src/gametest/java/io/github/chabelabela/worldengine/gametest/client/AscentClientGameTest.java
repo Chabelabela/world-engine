@@ -9,6 +9,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRecord;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,6 +22,7 @@ import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.state.BlockState;
@@ -37,8 +39,16 @@ import net.minecraft.world.phys.Vec3;
 public class AscentClientGameTest extends AboardClientGameTest {
     /** How much higher the ship gets in a tick, as a part of its height, and in a frame once it slows down. */
     private static final double GROWTH = 0.01;
-    /** Metres a second it is thrown to orbit with: enough to coast to more than 10 km. */
-    private static final double FASTEST = 285;
+    /** So fast it climbs through the air at most, in m/s: any faster, and its deck would glow and burn. */
+    private static final double FASTEST = 90;
+    /** In orbit it is pushed every so many ticks: until the physics has gone on from there, it is where it was put. */
+    private static final int PUSH_TICKS = 5;
+    /** Above the air it gets so much faster each time, in m/s, until it is fast enough to coast to more than 10 km. */
+    private static final double FASTER = 20;
+    private static final double THROWN = 285;
+    private static final double AIRLESS = 2_500;
+    /** Higher up it coasts. */
+    private static final double THROWN_AT = 4_500;
     private static final double TOP = 10_000;
     /** Above this many metres all of Minecraft's own chunks have given way to tiles, at this render distance. */
     private static final double CHUNKS_GONE = 200;
@@ -189,6 +199,23 @@ public class AscentClientGameTest extends AboardClientGameTest {
         server.runOnServer(s -> ShipHost.of(s.overworld()).setMotion(id, motion));
     }
 
+    /** The ship, once it is in orbit, goes straight up as fast as it may. */
+    private void push(MinecraftServer server) {
+        ShipRecord ship = ship(server);
+        ShipMotion now = ship.inOrbit();
+        if (now == null) {
+            return;
+        }
+        Vec3 place = new Vec3(now.x(), now.y(), now.z());
+        Vec3 up = place.normalize();
+        Vec3 velocity = new Vec3(now.vx(), now.vy(), now.vz());
+        double climbs = velocity.dot(up);
+        double above = place.length() - Planets.HOME.radius();
+        Vec3 pushed = velocity.add(up.scale((above < AIRLESS ? FASTEST : Math.min(climbs + FASTER, THROWN)) - climbs));
+        ShipHost.of(server.overworld()).putInOrbit(id, ship.orbit().body(), new ShipMotion(now.x(), now.y(), now.z(),
+                now.qx(), now.qy(), now.qz(), now.qw(), pushed.x, pushed.y, pushed.z, now.wx(), now.wy(), now.wz()));
+    }
+
     /** How high the player's eyes are above the datum, in metres. */
     private static double height(Minecraft minecraft) {
         SpaceView view = SpaceView.at(minecraft.level, minecraft.player.getEyePosition(1), 1);
@@ -217,6 +244,8 @@ public class AscentClientGameTest extends AboardClientGameTest {
                 ShipMotion motion = new ShipMotion(start.x(), y, start.z(), start.qx(), start.qy(), start.qz(),
                         start.qw(), 0, speed, 0, 0, 0, 0);
                 server.runOnServer(s -> ShipHost.of(s.overworld()).setMotion(id, motion));
+            } else if (last < THROWN_AT && t % PUSH_TICKS == 0) {
+                server.runOnServer(this::push);
             }
             recording.tick();
             double altitude = recording.altitude();
