@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "worldengine:block/decoupler_fired_side",
+    "down": "worldengine:block/decoupler_end",
+    "up": "worldengine:block/decoupler_fired_end",
+    "north": "worldengine:block/decoupler_fired_side",
+    "south": "worldengine:block/decoupler_fired_side",
+    "east": "worldengine:block/decoupler_fired_side",
+    "west": "worldengine:block/decoupler_fired_side"
+  }
+}

@@ -99,12 +99,10 @@ final class Plumes {
     /** Submits the flames of {@code ship}, whose frame {@code matrix} takes to where the camera sees it. */
     static void submit(ClientShip ship, Matrix4f matrix, float partialTick, SubmitNodeCollector collector) {
         List<ShipParts.Thruster> burning = burning(ship);
-        boolean puffs = ship.fed() && !ship.parts.jets().isEmpty()
-                && !(ship.command().equals(Vec3i.ZERO) && ship.push().equals(Vec3i.ZERO));
-        if (burning.isEmpty() && !puffs) {
+        List<ShipParts.Jets> hissing = ship.parts.jets().stream().filter(ship::hisses).toList();
+        if (burning.isEmpty() && hissing.isEmpty()) {
             return;
         }
-        float throttle = ship.throttle();
         float space = (float) (1 - ship.airAround());
         ClientLevel level = Minecraft.getInstance().level;
         float time = level == null ? 0 : (level.getGameTime() % 24000) + partialTick;
@@ -113,15 +111,15 @@ final class Plumes {
         collector.submitCustomGeometry(poses, FLAME, (pose, buffer) -> {
             for (ShipParts.Thruster thruster : burning) {
                 Vec3 nozzle = Vec3.atLowerCornerOf(thruster.nozzle().getUnitVec3i());
-                double power = thruster.power(throttle);
+                double power = ship.power(thruster);
                 // From just inside the nozzle.
                 draw(pose, buffer, new Vec3(thruster.x() + 0.5, thruster.y() + 0.5, thruster.z() + 0.5)
                         .add(nozzle.scale(0.4)), nozzle, thruster.engine() == ShipParts.Engine.VACUUM ? PALE : SHELLS,
                         length(power), power, space, time);
             }
-            if (puffs) {
+            if (!hissing.isEmpty()) {
                 Vec3 middle = ship.box().getCenter();
-                for (ShipParts.Jets jets : ship.parts.jets()) {
+                for (ShipParts.Jets jets : hissing) {
                     Vec3 at = new Vec3(jets.x() + 0.5, jets.y() + 0.5, jets.z() + 0.5);
                     // What it gives is what the pilot wants along each axis, and what turns the ship from here.
                     Vec3 push = Vec3.atLowerCornerOf(ship.push()).add(Vec3.atLowerCornerOf(ship.command())
@@ -143,7 +141,7 @@ final class Plumes {
     private static List<ShipParts.Thruster> burning(ClientShip ship) {
         List<ShipParts.Thruster> burning = new ArrayList<>();
         for (ShipParts.Thruster thruster : ship.parts.thrusters()) {
-            if (ship.fed() && thruster.power(ship.throttle()) > 0) {
+            if (ship.power(thruster) > 0) {
                 burning.add(thruster);
             }
         }
@@ -210,7 +208,7 @@ final class Plumes {
         double air = ship.airAround();
         for (int i = 0; i < Math.min(PUFFS, burning.size()); i++) {
             ShipParts.Thruster thruster = burning.get(burning.size() <= PUFFS ? i : random.nextInt(burning.size()));
-            double power = thruster.power(ship.throttle());
+            double power = ship.power(thruster);
             Vec3 nozzle = new Vec3(thruster.nozzle().getStepX(), thruster.nozzle().getStepY(),
                     thruster.nozzle().getStepZ());
             Vec3 way = ship.frame().turnToWorld(nozzle);

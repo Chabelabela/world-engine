@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "worldengine:block/decoupler_end",
+    "side": "worldengine:block/decoupler_side"
+  }
+}

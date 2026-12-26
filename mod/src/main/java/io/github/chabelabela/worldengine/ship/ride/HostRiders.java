@@ -14,9 +14,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -193,14 +196,7 @@ public final class HostRiders {
      * have heard already: they move whom they show by themselves.
      */
     public void jump(RideShip ship, ShipJump jump, Predicate<ServerPlayer> told) {
-        // Whoever came aboard since the last tick too.
-        Set<Entity> along = Collections.newSetFromMap(new IdentityHashMap<>());
-        along.addAll(aboard);
-        along.addAll(seats);
-        along.addAll(level.players());
-        along.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.reach(ship))));
-        along.removeIf(entity -> entity.isRemoved() || entity.isPassenger() || entity.level() != level
-                || Riding.ship(entity) != ship.id());
+        List<Entity> along = aboardNow(ship);
         for (Entity entity : along) {
             ShipRides.jump(entity, jump, jump);
         }
@@ -209,6 +205,58 @@ public final class HostRiders {
             jumped(entity, jump, told);
             entity.getIndirectPassengers().forEach(passenger -> jumped(passenger, jump, told));
         }
+    }
+
+    /**
+     * {@code ship} comes apart: everything aboard or hanging on it goes on with the piece that {@code pieces} tells for its
+     * place in the ship and the block of the ship that it sits or stands on (or null), as a ship of its own. The clients
+     * of those players who are {@code told} will hear, and move them by themselves. In orbit whatever floats about goes
+     * along, too, with what is nearest. Returns who went to which piece.
+     */
+    public <S extends RideShip> Map<S, List<Entity>> part(S ship, BiFunction<Vec3, BlockPos, S> pieces,
+            Predicate<ServerPlayer> told) {
+        Map<S, List<Entity>> moved = new LinkedHashMap<>();
+        BlockPos anchor = ship.anchor();
+        List<Entity> along = aboardNow(ship);
+        level.getEntities((Entity) null, plot(ship), any -> any instanceof BlockAttachedEntity
+                || ship.berthed() && !any.isPassenger() && Riding.ship(any) == 0).forEach(along::add);
+        for (Entity entity : along) {
+            Riding riding = Riding.of(entity);
+            boolean rides = riding != null && riding.ship == ship.id();
+            BlockPos on = entity instanceof SeatEntity seat ? seat.seat()
+                    : rides && riding.standing ? riding.support : null;
+            Vec3 middle = !rides ? entity.getBoundingBox().getCenter().subtract(Vec3.atLowerCornerOf(anchor))
+                    : (riding.told != null ? riding.told : ShipRides.frame(riding, ship).toShip(entity.position()))
+                            .add(ShipRides.up(riding.up).scale(entity.getBbHeight() / 2));
+            S to = pieces.apply(middle, on == null ? null : on.subtract(anchor));
+            if (to == ship) {
+                continue;
+            }
+            PlotShift shift = PlotShift.between(anchor, to.anchor());
+            if (entity instanceof BlockAttachedEntity) {
+                entity.setPos(shift.move(entity.position()));
+                continue;
+            }
+            if (entity instanceof SeatEntity seat) {
+                seat.part(shift);
+            }
+            ShipRides.part(entity, to, shift);
+            entity.getSelfAndPassengers().forEach(one -> {
+                if (one instanceof ServerPlayer player && player.connection != null && told.test(player)) {
+                    Riding.make(player).partOf = ship.id();
+                }
+                jumped(one, shift, told);
+            });
+            moved.computeIfAbsent(to, key -> new ArrayList<>()).add(entity);
+        }
+        return moved;
+    }
+
+    private AABB plot(RideShip ship) {
+        BlockPos anchor = ship.anchor();
+        double half = Shipyard.PLOT_SIZE / 2.0;
+        return new AABB(anchor.getX() - half, level.getMinY() - 64.0, anchor.getZ() - half, anchor.getX() + half,
+                level.getMaxY() + 65.0, anchor.getZ() + half);
     }
 
     private static void jumped(Entity entity, ShipJump jump, Predicate<ServerPlayer> told) {
@@ -224,17 +272,25 @@ public final class HostRiders {
         }
     }
 
+    /** Everyone aboard {@code ship} but those who ride another, also who came since the last tick. */
+    private List<Entity> aboardNow(RideShip ship) {
+        Set<Entity> along = Collections.newSetFromMap(new IdentityHashMap<>());
+        along.addAll(aboard);
+        along.addAll(seats);
+        along.addAll(level.players());
+        along.addAll(level.getEntities((Entity) null, ShipRides.swept(ship).inflate(ShipRides.reach(ship))));
+        along.removeIf(entity -> entity.isRemoved() || entity.isPassenger() || entity.level() != level
+                || Riding.ship(entity) != ship.id());
+        return new ArrayList<>(along);
+    }
+
     /**
      * Everything in the plot of {@code ship}, which has been in orbit and is about to come down, is aboard from now on
      * or, if it can't be, is listed: it has gone along with the ship all the time.
      */
     public List<Entity> gather(RideShip ship) {
-        BlockPos anchor = ship.anchor();
-        double half = Shipyard.PLOT_SIZE / 2.0;
-        AABB plot = new AABB(anchor.getX() - half, level.getMinY() - 64.0, anchor.getZ() - half, anchor.getX() + half,
-                level.getMaxY() + 65.0, anchor.getZ() + half);
         List<Entity> others = new ArrayList<>();
-        for (Entity entity : level.getEntities((Entity) null, plot, any -> true)) { // also spectators
+        for (Entity entity : level.getEntities((Entity) null, plot(ship), any -> true)) { // also spectators
             if (entity.isPassenger() || entity instanceof SeatEntity || entity instanceof BlockAttachedEntity) {
                 continue; // what hangs on the ship's blocks stays with them
             }
@@ -267,6 +323,9 @@ public final class HostRiders {
         Riding riding = Riding.of(player);
         if (riding != null) {
             riding.ahead.poll();
+            if (riding.ahead.isEmpty()) {
+                riding.partOf = 0;
+            }
         }
     }
 
@@ -342,7 +401,9 @@ public final class HostRiders {
         }
         int now = riding == null ? 0 : riding.ship;
         BlockPos seat = riding == null ? null : riding.seat;
-        RideShip ship = RideShips.get(player.level(), payload.ship());
+        // Told before their client knew that what they are aboard is a ship of its own: the place is the same in it.
+        boolean ofWhole = now != 0 && riding.partOf != 0 && payload.ship() == riding.partOf;
+        RideShip ship = RideShips.get(player.level(), ofWhole ? now : payload.ship());
         if (ship == null || !finite(payload.place()) || !ShipRides.inReach(ship, payload.place())
                 || !ShipRides.takesPart(player)) {
             if (now != 0) {
@@ -406,7 +467,13 @@ public final class HostRiders {
                 }
                 riding.landing = 0;
             }
-            vanilla.to(x, y, z);
+            Vec3 to = new Vec3(x, y, z);
+            if (riding != null) {
+                for (ShipJump jump : riding.ahead) {
+                    to = jump.move(to); // where they went before their client knew
+                }
+            }
+            vanilla.to(to.x, to.y, to.z);
             return;
         }
         Vec3 place = riding.asked == null ? riding.told : riding.asked;

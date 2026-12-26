@@ -3,6 +3,8 @@ package io.github.chabelabela.worldengine.ship;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.nativebridge.ShipBlocks;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.ship.sync.ShipCells;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -96,20 +98,10 @@ public final class ShipAssembly {
                 start.getZ() + min[2], start.getX() + max[0], start.getY() + max[1], start.getZ() + max[2]), start);
         ship.setWater(launch.water());
         BlockPos anchor = ship.anchor();
-        HolderLookup.Provider registries = level.registryAccess();
         try {
             for (BlockPos source : sources) {
-                BlockState state = level.getBlockState(source);
-                BlockEntity entity = level.getBlockEntity(source);
-                CompoundTag data = entity == null ? null : entity.saveWithFullMetadata(registries);
-                BlockPos target = anchor.offset(source.getX() - start.getX(), source.getY() - start.getY(),
-                        source.getZ() - start.getZ());
-                level.setBlock(target, dry(state), PLACE_FLAGS);
-                BlockEntity copy = data == null ? null : level.getBlockEntity(target);
-                if (copy != null) {
-                    copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
-                    copy.setChanged();
-                }
+                copy(level, source, anchor.offset(source.getX() - start.getX(), source.getY() - start.getY(),
+                        source.getZ() - start.getZ()));
             }
         } catch (RuntimeException e) {
             host.clearPlot(ship);
@@ -127,6 +119,31 @@ public final class ShipAssembly {
         }
         launch.close();
         return new Result(ship, null);
+    }
+
+    /** Puts a copy of the block at {@code source}, with all that is in it but water, at {@code target}. */
+    private static void copy(ServerLevel level, BlockPos source, BlockPos target) {
+        BlockEntity entity = level.getBlockEntity(source);
+        HolderLookup.Provider registries = level.registryAccess();
+        CompoundTag data = entity == null ? null : entity.saveWithFullMetadata(registries);
+        level.setBlock(target, dry(level.getBlockState(source)), PLACE_FLAGS);
+        BlockEntity copy = data == null ? null : level.getBlockEntity(target);
+        if (copy != null) {
+            copy.loadWithComponents(TagValueInput.create(ProblemReporter.DISCARDING, registries, data));
+            copy.setChanged();
+        }
+    }
+
+    /** Moves the blocks at {@code cells}, packed places in a ship, from the plot with {@code anchor} to another. */
+    static void move(ServerLevel level, LongSet cells, BlockPos anchor, BlockPos to) {
+        for (long cell : cells) {
+            copy(level, anchor.offset(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell)),
+                    to.offset(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell)));
+        }
+        for (long cell : cells) {
+            level.setBlock(anchor.offset(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell)),
+                    Blocks.AIR.defaultBlockState(), REMOVE_FLAGS);
+        }
     }
 
     /** {@code state} without the water in its block: what is aboard isn't kept in blocks. */

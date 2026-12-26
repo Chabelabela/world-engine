@@ -819,6 +819,29 @@ pub unsafe extern "C" fn we_physics_split_ship(
     })
 }
 
+/// Knocks ship `id`, wherever it is, with the impulse (`jx`, `jy`, `jz`) in N·s at the point (`x`, `y`, `z`), both in the
+/// ship's frame.
+///
+/// # Safety
+/// `world` must be null or live.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn we_physics_push_ship(
+    world: *mut WePhysics,
+    id: u32,
+    jx: f64,
+    jy: f64,
+    jz: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    guard(|| status(world.0.push_ship(id, [jx, jy, jz], [x, y, z])))
+}
+
 /// Puts the water of `count` records (4 doubles each) into the spaces inside ship `id` they lie in, instead of what
 /// is in them.
 ///
@@ -1444,6 +1467,11 @@ mod tests {
         assert_eq!(two.len(), 2);
         let apart: f64 = (1..4).map(|i| (two[0][i] - two[1][i]).powi(2)).sum();
         assert!((1.0..3.0).contains(&apart.sqrt()), "{two:?}");
+        let push =
+            |id, along| unsafe { we_physics_push_ship(w.0, id, along, 0.0, 0.0, 0.5, 1.0, 0.5) };
+        assert_eq!(push(2, 1.0e3), WE_OK);
+        assert_eq!(push(9, 1.0e3), WE_ERR_BAD_INDEX);
+        assert_eq!(push(2, f64::INFINITY), WE_ERR_INVALID);
 
         // Nonsense is refused.
         let mut bad = parts;

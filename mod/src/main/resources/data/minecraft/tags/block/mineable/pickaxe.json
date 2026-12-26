@@ -20,6 +20,7 @@
     "worldengine:landing_wheel",
     "worldengine:airframe",
     "worldengine:airframe_stairs",
-    "worldengine:airframe_slab"
+    "worldengine:airframe_slab",
+    "worldengine:decoupler"
   ]
 }

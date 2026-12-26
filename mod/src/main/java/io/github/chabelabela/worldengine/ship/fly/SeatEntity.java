@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship.fly;
 
 import io.github.chabelabela.worldengine.content.ControlSeatBlock;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.ship.ride.PlotShift;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
@@ -79,6 +80,11 @@ public final class SeatEntity extends Entity {
     /** The seat's block, in its ship's plot. */
     public BlockPos seat() {
         return entityData.get(SEAT);
+    }
+
+    /** The seat's block is in another plot from now on, with the piece of the ship that it is in. */
+    public void part(PlotShift shift) {
+        entityData.set(SEAT, shift.move(seat()));
     }
 
     /** The ship the seat is in, or null if it isn't here (yet, or any more). */

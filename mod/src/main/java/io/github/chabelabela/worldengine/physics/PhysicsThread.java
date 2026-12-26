@@ -4,12 +4,14 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Runs a native physics world on a thread of its own, so the server thread never waits on it.
@@ -123,13 +125,33 @@ public final class PhysicsThread implements AutoCloseable {
 
     /**
      * Waits until everything queued so far has run, for at most {@code timeout}; true if it has. For tests and
-     * shutdown only: the server thread must never wait on physics.
+     * shutdown only: the server thread must never wait on physics, but for {@link #ask}.
      */
     public boolean awaitIdle(Duration timeout) throws InterruptedException {
         CountDownLatch done = new CountDownLatch(1);
         queue(done::countDown, false);
         catchUp();
         return done.await(timeout.toNanos(), TimeUnit.NANOSECONDS);
+    }
+
+    /**
+     * What {@code question} finds in the world once everything queued so far has run, or null if the world has stopped.
+     * The caller waits for that, up to {@link #pendingTicks} ticks' work: only for what happens now and then, and has to
+     * be known at once, such as how the pieces go on of a ship that comes apart.
+     */
+    public <T> T ask(Function<NativeCore.PhysicsWorld, T> question) {
+        CompletableFuture<T> answer = new CompletableFuture<>();
+        queue(() -> {
+            try {
+                if (failure == null) {
+                    answer.complete(question.apply(world));
+                }
+            } finally {
+                answer.complete(null); // unless it has one
+            }
+        }, false);
+        catchUp();
+        return answer.join();
     }
 
     private void queue(Runnable task, boolean skipIfFailed) {

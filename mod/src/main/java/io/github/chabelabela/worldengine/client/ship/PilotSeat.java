@@ -48,6 +48,7 @@ public final class PilotSeat {
     private static KeyMapping pushLeft;
     private static KeyMapping pushRight;
     private static KeyMapping gear;
+    private static KeyMapping stage;
 
     /** The seat the player sits in, once its ship is known here, or null. */
     private static SeatEntity seat;
@@ -61,6 +62,13 @@ public final class PilotSeat {
     /** The way the camera outside the ship is turned, in radians about the world's up, as of {@code headingAt}. */
     private static double heading;
     private static long headingAt;
+    /** Seconds in which the camera outside gets most of the way to where it should be when the ship is another size. */
+    private static final double FITS = 0.3;
+    /** What it goes round in ship {@code fitted}, and how far away, as of {@code fitAt}. */
+    private static Vec3 middle = Vec3.ZERO;
+    private static double distance;
+    private static int fitted;
+    private static long fitAt;
 
     /** Where the camera is and how it is turned: {@code rotation} takes the camera's axes to the world's. */
     public record View(Vec3 at, Quaternionf rotation, float distance) {
@@ -84,6 +92,7 @@ public final class PilotSeat {
         pushLeft = key("push_left", InputConstants.KEY_LEFT, category);
         pushRight = key("push_right", InputConstants.KEY_RIGHT, category);
         gear = key("gear", InputConstants.KEY_G, category);
+        stage = key("stage", InputConstants.KEY_V, category);
         ClientTickEvents.END_CLIENT_TICK.register(PilotSeat::sendKeys);
         Navigator.register(category);
     }
@@ -94,7 +103,8 @@ public final class PilotSeat {
 
     /** The keys that fly a ship, but for those that move the player. */
     public static List<KeyMapping> keys() {
-        return List.of(rollLeft, rollRight, cut, assist, rise, dive, pushForward, pushBack, pushLeft, pushRight, gear);
+        return List.of(rollLeft, rollRight, cut, assist, rise, dive, pushForward, pushBack, pushLeft, pushRight, gear,
+                stage);
     }
 
     /** The seat this client's player flies from, or null. */
@@ -122,6 +132,9 @@ public final class PilotSeat {
         }
         while (gear.consumeClick()) {
             pressed ^= PilotKeys.GEAR;
+        }
+        while (stage.consumeClick()) {
+            pressed |= PilotKeys.STAGE;
         }
         boolean getUp = player != null && player.input.keyPresses.shift();
         if (getUp && !gettingUp) {
@@ -260,9 +273,25 @@ public final class PilotSeat {
         follow(pose);
         Quaternionf rotation = new Quaternionf().rotationY((float) heading)
                 .mul(front ? turned(yaw + 180, -pitch) : turned(yaw, pitch));
+        fit(ship);
+        return new View(frame.toWorld(middle), rotation, (float) distance);
+    }
+
+    /**
+     * The camera outside goes round the ship's middle, as far away as the ship is large. When that changes, as when a
+     * stage is dropped, it gets there little by little.
+     */
+    private static void fit(ClientShip ship) {
         AABB box = ship.box();
         double radius = new Vec3(box.getXsize(), box.getYsize(), box.getZsize()).length() / 2;
-        return new View(frame.toWorld(box.getCenter()), rotation, (float) Math.min(FAR, 3 + 1.8 * radius));
+        double wanted = Math.min(FAR, 3 + 1.8 * radius);
+        long now = System.nanoTime();
+        double seconds = (now - fitAt) * 1.0e-9;
+        double part = ship.id() != fitted || seconds > 0.5 ? 1 : 1 - Math.exp(-seconds / FITS);
+        middle = middle.lerp(box.getCenter(), part);
+        distance += (wanted - distance) * part;
+        fitted = ship.id();
+        fitAt = now;
     }
 
     /** The camera's rotation for a look, as vanilla has it. */

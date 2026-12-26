@@ -205,6 +205,24 @@ public final class ShipRecord implements RideShip {
         this.inOrbit = inOrbit;
     }
 
+    /**
+     * The ship was a piece of {@code other} until now, and goes on from where that is, as that moves: its blocks have the
+     * same places in it. Its throttle is closed, as nobody aboard it opened it.
+     */
+    void comeFrom(ShipRecord other) {
+        assist = other.assist;
+        gravity = other.gravity;
+        heldUp = other.heldUp;
+        weight = other.weight;
+        air = other.air;
+        afloat = other.afloat;
+        before = other.before;
+        if (other.orbit != null) {
+            pull = other.pull;
+            setOrbit(other.orbit, other.inOrbit);
+        }
+    }
+
     /** Where the ship is in the level while it is in orbit: where its blocks are kept. */
     ShipMotion berth() {
         BlockPos anchor = anchor();
@@ -356,19 +374,19 @@ public final class ShipRecord implements RideShip {
         return propellant;
     }
 
-    /** Whether its thrusters and jets have something to burn. */
-    public boolean fed() {
-        return parts.endless() || propellant.usable() > 0;
+    /** Which tanks have something in them for thrusters and jets, as {@link ShipParts#power} is told. */
+    public int fed() {
+        return parts.endless() ? ShipParts.ALL_FED : propellant.fed();
     }
 
     /** How its thrusters push it in a vacuum, in its frame, in newtons. */
     public Vec3 thrust() {
-        return fed() ? parts.thrust(Math.max(throttle, 0), 0) : Vec3.ZERO;
+        return parts.thrust(Math.max(throttle, 0), 0, fed());
     }
 
     /** Whether any of its thrusters burns. */
     public boolean burns() {
-        return fed() && parts.burns(Math.max(throttle, 0));
+        return parts.burns(Math.max(throttle, 0), fed());
     }
 
     /** How hard the pilot turns the ship about each of its axes, -1 to 1. */

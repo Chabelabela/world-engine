@@ -73,6 +73,11 @@ public final class Riding {
      * before them.
      */
     final Deque<ShipJump> ahead = new ArrayDeque<>(0);
+    /**
+     * On the server: the ship that a player's own is a piece of, for as long as their client may not have heard that it
+     * is a ship of its own; else 0.
+     */
+    int partOf;
     /** On a client: its player is held still until the ship it was put aboard is here. */
     boolean held;
 

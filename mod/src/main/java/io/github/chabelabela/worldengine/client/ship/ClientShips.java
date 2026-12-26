@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
+import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.PoseCodec;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
@@ -24,6 +25,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Mth;
@@ -49,6 +51,7 @@ public final class ClientShips {
 
     private static final Int2ObjectMap<ClientShip> SHIPS = new Int2ObjectOpenHashMap<>();
     private static final PlotChunks PLOTS = new PlotChunks();
+    private static final OrbitClock ORBIT_CLOCK = new OrbitClock();
     /** The ships that are somewhere, for {@link RideShips}; worked out each tick and whenever one comes or goes. */
     private static List<ClientShip> placed = List.of();
     private static final Int2LongMap LAST_RESYNC = new Int2LongOpenHashMap();
@@ -117,9 +120,14 @@ public final class ClientShips {
             currentLevel();
             ClientShip ship = SHIPS.get(payload.ship());
             if (ship != null) {
-                ship.tell(payload);
+                if (!inOrbit()) {
+                    ORBIT_CLOCK.stop();
+                }
+                ORBIT_CLOCK.tell(payload);
+                ship.tell(payload, ORBIT_CLOCK);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Parted.TYPE, (payload, context) -> parted(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Jump.TYPE, (payload, context) -> jump(payload));
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Handoff.TYPE, (payload, context) -> handOff(payload));
         PilotSeat.register();
@@ -185,6 +193,20 @@ public final class ClientShips {
         Vec3 from = ship.frame().toShip(at).subtract(ship.orbit().centre());
         return new SpacePlace(centre.body(), centre.turn().transform(new Vector3d(from.x, from.y, from.z))
                 .add(centre.place()), centre.turn(), centre.clock());
+    }
+
+    /**
+     * For tests: where the place {@code at} of ship {@code id} is seen from {@code camera}, as a place in ship
+     * {@code other} as that is seen; null if one of them isn't.
+     */
+    public static Vec3 seenIn(int id, Vec3 at, int other, Vec3 camera, float partialTick) {
+        ClientShip ship = SHIPS.get(id);
+        ClientShip from = SHIPS.get(other);
+        Vantage vantage = new Vantage(level, camera, partialTick);
+        PoseTrack.Pose a = ship == null ? null : vantage.of(ship);
+        PoseTrack.Pose b = from == null ? null : vantage.of(from);
+        return a == null || b == null ? null : new ShipFrame(b.x(), b.y(), b.z(), b.qx(), b.qy(), b.qz(), b.qw())
+                .toShip(new ShipFrame(a.x(), a.y(), a.z(), a.qx(), a.qy(), a.qz(), a.qw()).toWorld(at));
     }
 
     /** For tests: how many of ship {@code id}'s blocks here aren't as the server has them. */
@@ -279,12 +301,40 @@ public final class ClientShips {
         if (ship != null) {
             ShipFrame now = ship.frame();
             ShipFrame before = ship.before();
-            ship.put(payload.to(), level);
+            // Whoever is aboard another ship in orbit sees this one from there; the clock goes on as they know it.
+            LocalPlayer player = Minecraft.getInstance().player;
+            boolean elsewhere = player != null && Riding.ship(player) != ship.id()
+                    && SHIPS.get(Riding.ship(player)) instanceof ClientShip other && other.orbit() != null;
+            ship.put(payload.to(), level, !elsewhere);
             if (now != null) {
                 ClientRiders.jump(ship, now.jumpTo(ship.frame()), before.jumpTo(ship.frame()), level);
             }
         }
         tellJumped();
+    }
+
+    /** A piece of a ship, which this client has just been sent, is a ship of its own from now on. */
+    private static void parted(ShipPayloads.Parted payload) {
+        currentLevel();
+        ClientShip whole = SHIPS.get(payload.ship());
+        ClientShip piece = SHIPS.get(payload.piece());
+        if (whole != null && piece != null) {
+            piece.partFrom(whole);
+            findPlaced();
+        }
+        if (ClientRiders.part(whole, piece, payload.riders(), level)) {
+            tellJumped();
+        }
+    }
+
+    /** Whether any of the ships is in orbit. */
+    private static boolean inOrbit() {
+        for (ClientShip ship : SHIPS.values()) {
+            if (ship.orbit() != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void tellJumped() {
@@ -326,6 +376,7 @@ public final class ClientShips {
         if (currentLevel() == null || SHIPS.isEmpty() || minecraft.isPaused()) {
             return;
         }
+        ORBIT_CLOCK.tick();
         SHIPS.values().forEach(ClientShip::advance);
         findPlaced();
         entitiesWait = true;
@@ -497,6 +548,7 @@ public final class ClientShips {
         SHIPS.values().forEach(ClientShip::close);
         SHIPS.clear();
         PLOTS.clear();
+        ORBIT_CLOCK.stop();
         placed = List.of();
         ClientRiders.clear();
         LAST_RESYNC.clear();

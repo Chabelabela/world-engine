@@ -53,6 +53,7 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Gauges.TYPE, Gauges.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Jump.TYPE, Jump.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Handoff.TYPE, Handoff.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Parted.TYPE, Parted.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Holds.TYPE, Holds.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Levels.TYPE, Levels.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Jumped.TYPE, Jumped.CODEC);
@@ -486,6 +487,25 @@ public final class ShipPayloads {
     }
 
     /**
+     * Server to client: {@code piece}, which was sent just before, was a piece of {@code ship} until now, and goes on
+     * from where that is, with the entities {@code riders} aboard. That the ship doesn't have its blocks any more follows.
+     */
+    public record Parted(int ship, int piece, int[] riders) implements CustomPacketPayload {
+        public static final Type<Parted> TYPE = new Type<>(WorldEngineMod.id("ship_parted"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Parted> CODEC = CustomPacketPayload.codec(
+                (payload, buf) -> {
+                    buf.writeVarInt(payload.ship);
+                    buf.writeVarInt(payload.piece);
+                    buf.writeVarIntArray(payload.riders);
+                }, buf -> new Parted(buf.readVarInt(), buf.readVarInt(), buf.readVarIntArray()));
+
+        @Override
+        public Type<Parted> type() {
+            return TYPE;
+        }
+    }
+
+    /**
      * Server to client: {@code ship}, with everyone aboard, goes to where {@code to} is at once: to its plot, as it is
      * in orbit from now on, or from there to the ground. All its poses sent before are from before that.
      */
@@ -555,7 +575,7 @@ public final class ShipPayloads {
      * fed}; and which way the pilot turns it about its axes and has jets push it along them, -1, 0 or 1 each.
      */
     public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight,
-            boolean fed, Vec3i command, Vec3i push) implements CustomPacketPayload {
+            int fed, Vec3i command, Vec3i push) implements CustomPacketPayload {
         public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
                 Controls::write, Controls::read);
@@ -570,7 +590,7 @@ public final class ShipPayloads {
             buf.writeFloat(mass);
             buf.writeFloat(gravity);
             buf.writeFloat(weight);
-            buf.writeBoolean(fed);
+            buf.writeVarInt(fed);
             buf.writeShort(pack(command) * 27 + pack(push));
         }
 
@@ -590,7 +610,7 @@ public final class ShipPayloads {
             float mass = buf.readFloat();
             float gravity = buf.readFloat();
             float weight = buf.readFloat();
-            boolean fed = buf.readBoolean();
+            int fed = buf.readVarInt();
             int ways = buf.readShort();
             return new Controls(ship, throttle, assist, helm, mass, gravity, weight, fed, unpack(ways / 27),
                     unpack(ways % 27));
@@ -605,8 +625,8 @@ public final class ShipPayloads {
     /**
      * How a ship lies in the water, for those who sit in it: how high the {@code surface} is in the world (NaN if there
      * is none), what the ship displaces and what it would under water, and the water {@code aboard}, all in m³, and the
-     * water in its tanks in kg. And how it flies: the {@code propellant} it can burn, in kg, and the {@code pressure} of
-     * the air around it, in Pa.
+     * water in its tanks in kg. And how it flies: the {@code propellant} that the engines of its present stage can burn,
+     * in kg, and the {@code pressure} of the air around it, in Pa.
      */
     public record Gauges(int ship, float surface, float displaced, float capacity, float aboard, float ballast,
             float propellant, float pressure) implements CustomPacketPayload {
@@ -616,7 +636,8 @@ public final class ShipPayloads {
 
         /** The gauges of {@code ship}, coarse enough to stand still at rest. */
         public static Gauges of(ShipRecord ship) {
-            return of(ship.id(), ship.afloat(), ship.ballast(), ship.propellant().usable(), ship.air().pressure());
+            return of(ship.id(), ship.afloat(), ship.ballast(), 
+                    ship.propellant().usable(ship.parts().drawnFrom()), ship.air().pressure());
         }
 
         static Gauges of(int ship, Afloat afloat, double ballast, double propellant, double pressure) {

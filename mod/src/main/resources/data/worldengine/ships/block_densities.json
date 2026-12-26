@@ -19,6 +19,7 @@
     {"blocks": "worldengine:wing", "density": 800},
     {"blocks": "worldengine:landing_leg", "density": 1900},
     {"blocks": "worldengine:landing_wheel", "density": 1800},
+    {"blocks": "worldengine:decoupler", "density": 400},
     {"blocks": "worldengine:airframe", "density": 250},
     {"blocks": "worldengine:airframe_stairs", "density": 250},
     {"blocks": "worldengine:airframe_slab", "density": 250},

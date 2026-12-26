@@ -75,10 +75,13 @@ final class FlightMarks {
         }
     }
 
-    /** The way all of a ship's thrusters push it, in its frame, or null if they push against each other. */
+    /**
+     * The way that those of a ship's thrusters push it which don't wait for their stage, in its frame, or null if they
+     * push against each other.
+     */
     private static Vector3d push(ShipParts parts) {
         Vector3d push = new Vector3d();
-        for (ShipParts.Thruster thruster : parts.thrusters()) {
+        for (ShipParts.Thruster thruster : parts.lit()) {
             Direction nozzle = thruster.nozzle();
             push.sub(nozzle.getStepX(), nozzle.getStepY(), nozzle.getStepZ());
         }

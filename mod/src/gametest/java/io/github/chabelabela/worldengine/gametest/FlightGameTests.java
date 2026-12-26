@@ -128,7 +128,7 @@ public class FlightGameTests {
         int version = parts.version();
         parts.set(9, 2, 0, thruster(Direction.WEST));
         helper.assertTrue(parts.version() == version, "nothing changed");
-        helper.assertTrue(parts.burns(0) && parts.thrust(0, 0).equals(new Vec3(0, push(1), 0)),
+        helper.assertTrue(parts.burns(0, ShipParts.ALL_FED) && parts.thrust(0, 0).equals(new Vec3(0, push(1), 0)),
                 "only the one with a signal: " + parts.thrust(0, 0));
         helper.assertTrue(parts.flight(0, 0).size() == 1, "and nothing else to fly with");
         helper.assertTrue(parts.thrust(0.5, 0).equals(new Vec3(0.5 * push(1), 1.5 * push(1), 0)),
@@ -136,7 +136,7 @@ public class FlightGameTests {
         helper.assertTrue(Math.abs(parts.thrust(0, ShipParts.SEA_PRESSURE).y - 1.0e6) < 1, "less in thick air: "
                 + parts.thrust(0, ShipParts.SEA_PRESSURE));
         parts.set(4, 0, 0, Blocks.AIR.defaultBlockState());
-        helper.assertTrue(!parts.burns(0) && parts.thrusters().size() == 2, "gone");
+        helper.assertTrue(!parts.burns(0, ShipParts.ALL_FED) && parts.thrusters().size() == 2, "gone");
         helper.succeed();
     }
 

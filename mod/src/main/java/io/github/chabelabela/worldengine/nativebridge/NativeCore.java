@@ -27,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 17;
+    public static final int EXPECTED_ABI_VERSION = 18;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -61,6 +61,7 @@ public final class NativeCore {
     private final MethodHandle setShipTanksFn;
     private final MethodHandle readShipTanksFn;
     private final MethodHandle splitShipFn;
+    private final MethodHandle pushShipFn;
     private final MethodHandle setShipOverPlanetFn;
     private final MethodHandle enterOrbitFn;
     private final MethodHandle leaveOrbitFn;
@@ -109,6 +110,8 @@ public final class NativeCore {
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
         splitShipFn = handle(lib, "we_physics_split_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT,
                 ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT));
+        pushShipFn = handle(lib, "we_physics_push_ship", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_DOUBLE,
+                JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE));
         FunctionDescriptor ofShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT);
         setShipOverPlanetFn = handle(lib, "we_physics_set_ship_over_planet",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT));
@@ -410,6 +413,19 @@ public final class NativeCore {
                 MemorySegment goes = arena.allocateFrom(JAVA_BYTE, flags);
                 checkShip((int) splitShipFn.invokeExact(h, id, other, b, masses, goes, blocks.size(), boxes,
                         blocks.boxCount()), "we_physics_split_ship", id);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /**
+         * Knocks ship {@code id}, wherever it is, with the impulse ({@code jx}, {@code jy}, {@code jz}) in N s at the point
+         * ({@code x}, {@code y}, {@code z}), both in its frame.
+         */
+        public void pushShip(int id, double jx, double jy, double jz, double x, double y, double z) {
+            MemorySegment h = live();
+            try {
+                checkShip((int) pushShipFn.invokeExact(h, id, jx, jy, jz, x, y, z), "we_physics_push_ship", id);
             } catch (Throwable t) {
                 throw wrap(t);
             }

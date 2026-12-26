@@ -922,6 +922,33 @@ impl World {
         self.rebuild_ship(id, kept)
     }
 
+    /// Knocks ship `id` with `impulse` (N·s) at the point `at`, both in its frame. That is over at once, so that nobody
+    /// aboard weighs more or less for it.
+    pub fn push_ship(
+        &mut self,
+        id: u32,
+        impulse: [f64; 3],
+        at: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        if !impulse.iter().chain(&at).all(|v| v.is_finite()) {
+            return Err(PhysicsError::Invalid("a push that isn't finite"));
+        }
+        let ship = self
+            .ships
+            .get_mut(&id)
+            .ok_or(PhysicsError::UnknownShip(id))?;
+        let body = &mut self.physics.bodies[ship.body];
+        let pose = *body.position();
+        let before = body.linvel();
+        body.apply_impulse_at_point(
+            pose.rotation * vector(impulse),
+            pose.transform_point(vector(at)),
+            true,
+        );
+        ship.scales.velocity += body.linvel() - before;
+        Ok(())
+    }
+
     /// Adds a body with `build`'s shape and mass.
     fn insert_body(&mut self, build: &Build, body: RigidBodyBuilder) -> RigidBodyHandle {
         let body = body.additional_mass_properties(build.properties).build();

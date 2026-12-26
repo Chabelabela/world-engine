@@ -95,6 +95,10 @@ public class RideGameTests {
             helper.assertTrue(result.ok(), "assembled: " + result.error());
             ship = result.ship();
             host.tick();
+            for (int t = 0; ship.mass() == null && t < 20; t++) { // physics on a thread of its own weighs it
+                host.settle();
+                host.tick();
+            }
         }
 
         /** The world place of (x, y, z) in the ship, whose deck's top is y = 0 and its core at (0, 0, 0). */
@@ -140,7 +144,7 @@ public class RideGameTests {
         public void close() {
             helper.assertTrue(host.failure() == null, "physics runs: " + host.failure());
             if (!stopped) {
-                host.remove(ship.id());
+                host.ships().all().forEach(one -> host.remove(one.id())); // also what came off it
                 host.close();
             }
         }

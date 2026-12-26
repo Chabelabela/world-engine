@@ -89,5 +89,9 @@
   "hud.worldengine.reserve": "Speed left",
   "hud.worldengine.endless": "Endless",
   "hud.worldengine.no_tanks": "No tanks",
-  "subtitles.worldengine.gas_jets": "Gas jets hiss"
+  "subtitles.worldengine.gas_jets": "Gas jets hiss",
+  "block.worldengine.decoupler": "Decoupler",
+  "key.worldengine.stage": "Drop Stage",
+  "hud.worldengine.stages": "Stages to drop",
+  "hud.worldengine.no_stage": "Nothing left to drop"
 }

@@ -106,6 +106,7 @@ final class FlightPanel {
             add(lines, OrbitReadout.place(orbit));
             lines.add(new Line("mass", number("%.1f t", ship.mass() / 1000), VALUE));
             propellant(lines, ship);
+            stages(lines, ship);
             lines.add(assist(ship));
             return lines;
         }
@@ -133,13 +134,14 @@ final class FlightPanel {
             // What all that pushes it up could do here at full throttle, against what has to be lifted. A plane has
             // nothing that does, but wings.
             double pressure = water == null ? 0 : water.pressure();
-            boolean lifts = parts.thrusters().stream().anyMatch(t -> t.nozzle() == Direction.DOWN);
-            double push = !lifts ? parts.thrust(1, pressure).length() : parts.thrusters().stream()
+            boolean lifts = parts.lit().stream().anyMatch(t -> t.nozzle() == Direction.DOWN);
+            double push = !lifts ? parts.thrust(1, pressure).length() : parts.lit().stream()
                     .filter(t -> t.nozzle() == Direction.DOWN).mapToDouble(t -> t.engine().push(pressure)).sum();
             lines.add(new Line("lift", number("%.2f", push / weight), !lifts ? VALUE : push > weight ? GOOD : BAD));
         }
         lines.add(new Line("mass", number("%.1f t", mass / 1000), VALUE));
         propellant(lines, ship);
+        stages(lines, ship);
         if (water != null && water.aboard() >= 0.05) {
             lines.add(new Line("aboard", number("%.1f t", water.aboard()), BAD));
         }
@@ -159,7 +161,10 @@ final class FlightPanel {
         return lines;
     }
 
-    /** What is left to burn, and how much that can change the ship's speed in a vacuum. */
+    /**
+     * What is left to burn for the engines that don't wait for their stage, and how much that can change the ship's speed
+     * in a vacuum.
+     */
     private static void propellant(List<Line> lines, ClientShip ship) {
         ShipParts parts = ship.parts;
         if (parts.thrusters().isEmpty() && parts.jets().isEmpty()) {
@@ -169,7 +174,7 @@ final class FlightPanel {
             lines.add(new Line("propellant", "hud.worldengine.endless", GOOD));
             return;
         }
-        double full = PropellantAboard.usableIn(parts.tanks());
+        double full = PropellantAboard.usableIn(parts, parts.drawnFrom());
         if (full <= 0) {
             lines.add(new Line("propellant", "hud.worldengine.no_tanks", BAD));
             return;
@@ -178,11 +183,19 @@ final class FlightPanel {
         double left = gauges == null ? 0 : gauges.propellant();
         lines.add(new Line("propellant", number("%.0f %%", 100 * left / full), left < 0.1 * full ? BAD : VALUE));
         // All thrusters together, each with its share of what is burnt.
-        double push = parts.thrusters().stream().mapToDouble(t -> t.engine().push).sum();
-        double flow = parts.thrusters().stream().mapToDouble(t -> t.engine().flow()).sum();
+        double push = parts.lit().stream().mapToDouble(t -> t.engine().push).sum();
+        double flow = parts.lit().stream().mapToDouble(t -> t.engine().flow()).sum();
         if (flow > 0 && ship.mass() > left) {
             lines.add(new Line("reserve", number("%.0f m/s", push / flow * Math.log(ship.mass()
                     / (ship.mass() - left))), VALUE));
+        }
+    }
+
+    /** How many times the pilot can drop something. */
+    private static void stages(List<Line> lines, ClientShip ship) {
+        int left = ship.parts.stages().left();
+        if (left > 0) {
+            lines.add(new Line("stages", Integer.toString(left), VALUE));
         }
     }
 

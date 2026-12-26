@@ -140,6 +140,21 @@ public final class PoseTrack {
         glides = to.equals(ShipMotion.at(to.x(), to.y(), to.z())) ? 0 : GLIDES;
     }
 
+    /** The ship was a piece of the one of {@code whole} until now: it is drawn where that is, and goes on from there. */
+    void goOnFrom(PoseTrack whole) {
+        queued.clear();
+        queued.addAll(whole.queued);
+        behind.clear();
+        behind.addAll(whole.behind);
+        previous = whole.previous;
+        current = whole.current;
+        taken = whole.taken;
+        glides = whole.glides;
+        step = whole.step;
+        spin = new Quaterniond(whole.spin);
+        lastTick = whole.lastTick;
+    }
+
     private Pose before(ShipMotion to, double seconds) {
         Quaterniond turn = new Quaterniond(to.qx(), to.qy(), to.qz(), to.qw());
         double spin = Math.sqrt(to.wx() * to.wx() + to.wy() * to.wy() + to.wz() * to.wz());

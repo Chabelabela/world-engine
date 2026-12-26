@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.CloudStatus;
@@ -43,9 +44,12 @@ public class AscentClientGameTest extends AboardClientGameTest {
     private static final double CHUNKS_GONE = 200;
     /**
      * The most (of 255) that a square of the picture may change at once. A hole changes it by more than 100. Chunks
-     * dissolve into tiles, but vines and leaves that hang from trees are there until the chunk goes.
+     * dissolve into tiles, but vines and leaves that hang from trees are there until the chunk goes, and how the trees
+     * have grown differs a little from world to world. So near the ground a few squares of a frame may change by more
+     * than that; a hole as large as a chunk is some twenty.
      */
-    private static final double MOST_NEAR = 80;
+    private static final double MOST_NEAR = 40;
+    private static final int LEAVES = 8;
     private static final double MOST_FAR = 12;
     /** The most that all of the picture may change at once, on average. */
     private static final double MOST_AT_ONCE = 1;
@@ -254,11 +258,19 @@ public class AscentClientGameTest extends AboardClientGameTest {
             throw new AssertionError("all of the picture changes at once in frame " + jumps.getFirst().number());
         }
         // Clouds pass by faster than the ground beyond them, which the measure can't tell from a pop.
-        pops.stream().filter(pop -> System.getenv("WORLDENGINE_CLOUDS") == null)
-                .filter(pop -> pop.size() > (pop.frame().altitude() < CHUNKS_GONE ? MOST_NEAR : MOST_FAR))
-                .findFirst().ifPresent(pop -> {
-                    throw new AssertionError("something pops up: " + pop);
-                });
+        if (System.getenv("WORLDENGINE_CLOUDS") == null) {
+            pops.stream().filter(pop -> pop.frame().altitude() >= CHUNKS_GONE && pop.size() > MOST_FAR).findFirst()
+                    .ifPresent(pop -> {
+                        throw new AssertionError("something pops up: " + pop);
+                    });
+            pops.stream().filter(pop -> pop.frame().altitude() < CHUNKS_GONE && pop.size() > MOST_NEAR)
+                    .collect(Collectors.groupingBy(Recording.Pop::frame)).values().stream()
+                    .peek(all -> WorldEngineMod.LOGGER.info("Ascent: {} squares pop near the ground in frame {}",
+                            all.size(), all.getFirst().frame().number()))
+                    .filter(all -> all.size() > LEAVES).findFirst().ifPresent(all -> {
+                        throw new AssertionError(all.size() + " squares pop up at once: " + all.getFirst());
+                    });
+        }
         if (most[0] > FarClientGameTest.MOST_QUADS || most[1] > FarClientGameTest.MOST_DRAWS) {
             throw new AssertionError(most[0] + " quads in " + most[1] + " draws");
         }

@@ -11,7 +11,9 @@ import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
+import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -38,6 +40,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -61,7 +64,8 @@ import net.minecraft.world.phys.Vec3;
  *       those aboard who moved in it, in {@link ShipPayloads.Riders}, and how the water in its hull stands, in
  *       {@link ShipPayloads.Holds} and {@link ShipPayloads.Levels}.
  * </ul>
- * A ship in orbit is in its plot, and seen by those who are there with it. Where it is in space goes out as
+ * A ship in orbit is in its plot, and seen by those who are there with it, and by everyone else as far as they are from
+ * it in space ({@link SpaceSight}); from orbit, up to {@link #CLEAR} metres away. Where it is in space goes out as
  * {@link SpacePayloads.Orbit} only when it isn't where they work out by themselves that it is.
  *
  * <p>A player who changes level is dropped at once with {@link #forgetViewer}: their client forgot every ship, whatever
@@ -99,9 +103,13 @@ public final class ShipSync {
     static final int ORBIT_TICKS = 2;
     static final int ORBIT_AGAIN_TICKS = 40;
     private static final double ORBIT_PLACE = 0.5;
+    /** The same if someone sees it from elsewhere: then it isn't all of space that is off, but it alone. */
+    private static final double ORBIT_NEAR = 0.05;
     private static final double ORBIT_TURN = 0.002;
     private static final double ORBIT_PULL = 0.01;
     private static final double ORBIT_SECONDS = 0.2;
+    /** From orbit, ships are seen this far, whatever the view distance: nothing is in the way, nor to be loaded. */
+    public static final double CLEAR = 1_000;
     /** The ticket on seen ships' plot chunks is renewed this often; it lasts twice as long. */
     static final int TICKET_REFRESH_TICKS = 20;
 
@@ -171,6 +179,8 @@ public final class ShipSync {
         /** Where it is in space, as the viewers were last told, and in which tick; null while it isn't in orbit. */
         SpacePayloads.Orbit orbit;
         long orbitTold;
+        /** Whether someone sees it who isn't aboard, but in orbit too or on the ground. */
+        boolean fromOutside;
 
         Watched(ShipRecord ship, ShipCopy copy) {
             this.ship = ship;
@@ -293,6 +303,45 @@ public final class ShipSync {
         }
     }
 
+    /**
+     * {@code piece} was a piece of {@code ship} until now, and {@code riders} are aboard it: everyone who sees the ship is
+     * sent the piece, and told that it goes on from where they see the ship, before they are told that its blocks aren't
+     * there any more.
+     */
+    public void part(ShipRecord ship, ShipRecord piece, List<Entity> riders) {
+        trackNext = true;
+        Watched w = watched.get(ship.id());
+        if (w == null) {
+            return;
+        }
+        Watched other = new Watched(piece, read(piece));
+        other.sent = w.sent; // they are shown it where they see the ship, and told next where it is
+        other.fromOutside = true;
+        w.fromOutside = true;
+        other.viewers.addAll(w.viewers);
+        watched.put(piece.id(), other);
+        watchedByPlot.put(piece.plot(), other);
+        if (ticket != null) {
+            keepPlotLoaded(piece);
+        }
+        w.orbit = null; // where its centre of mass is has changed: they are told that next
+        ShipPayloads.Parted parted = new ShipPayloads.Parted(ship.id(), piece.id(),
+                riders.stream().mapToInt(Entity::getId).toArray());
+        for (UUID viewer : w.viewers) {
+            Viewer v = known.get(viewer);
+            if (v != null) {
+                sendShip(v, other);
+                v.send(parted);
+            }
+        }
+        for (int id : parted.riders()) {
+            ShipPayloads.Rider rider = w.riders.remove(id);
+            if (rider != null) {
+                other.riders.put(id, rider);
+            }
+        }
+    }
+
     /** Whether {@code viewer} has been sent ship {@code id}, and not told to forget it. */
     public boolean sees(UUID viewer, int id) {
         Watched w = watched.get(id);
@@ -338,6 +387,7 @@ public final class ShipSync {
         fresh.holds = w.holds;
         fresh.orbit = w.orbit;
         fresh.orbitTold = w.orbitTold;
+        fresh.fromOutside = w.fromOutside;
         fresh.riders.putAll(w.riders);
         watched.put(id, fresh);
         watchedByPlot.put(w.ship.plot(), fresh);
@@ -425,20 +475,45 @@ public final class ShipSync {
                 removed(w.ship.id());
             }
         }
+        Map<Integer, ShipRecord> berths = new HashMap<>();
+        for (ShipRecord ship : ships.all()) {
+            if (ship.berthed()) {
+                berths.put(ship.plot(), ship);
+            }
+        }
+        SpaceSight space = berths.isEmpty() ? null : new SpaceSight(WorldEngineMod.core().orbits(), clock);
+        Map<UUID, ShipRecord> aboard = new HashMap<>(); // those in orbit
+        Map<UUID, Vec3> inSpace = new HashMap<>();
+        for (Viewer v : berths.isEmpty() ? List.<Viewer>of() : known.values()) {
+            Vec3 at = v.position();
+            ShipRecord in = berths.get(Shipyard.plotAt(Mth.floor(at.x), Mth.floor(at.z)));
+            if (in != null) {
+                aboard.put(v.id(), in);
+            }
+            Vec3 there = in == null ? space.place(at) : space.frame(in).toWorld(Plots.toShip(in, at));
+            if (there != null) {
+                inSpace.put(v.id(), there);
+            }
+        }
         for (ShipRecord ship : ships.all()) {
             Watched w = watched.get(ship.id());
             if (w != null) {
                 w.viewers.retainAll(known.keySet());
                 w.lastResync.keySet().retainAll(w.viewers);
+                w.fromOutside = false;
             }
             double[] box = ShipGeometry.worldBox(ship.motion(), ship.min(), ship.max(), 0);
+            ShipFrame frame = space == null || !ship.berthed() && aboard.isEmpty() ? null : space.frame(ship);
             for (Viewer v : known.values()) {
                 Vec3 at = v.position();
-                // A ship in orbit is in its plot, where only those aboard see it.
-                double d = ship.berthed() && Shipyard.plotAt(Mth.floor(at.x), Mth.floor(at.z)) != ship.plot()
-                        ? Double.POSITIVE_INFINITY : distance(box, at);
+                ShipRecord in = aboard.get(v.id());
+                boolean outside = in != ship && (in != null || ship.berthed());
+                double sight = in == null ? v.viewDistance() : CLEAR;
+                Vec3 there = inSpace.get(v.id());
+                double d = !outside ? distance(box, at) : there == null || frame == null ? Double.POSITIVE_INFINITY
+                        : distance(ShipGeometry.box(ship.min(), ship.max()), frame.toShip(there));
                 boolean sees = w != null && w.viewers.contains(v.id());
-                if (!sees && d <= v.viewDistance()) {
+                if (!sees && d <= sight) {
                     if (w == null && d > AT_ONCE && !plotLoaded(ship)) {
                         keepPlotLoaded(ship);
                         trackNext = true;
@@ -454,10 +529,13 @@ public final class ShipSync {
                     }
                     w.viewers.add(v.id());
                     sendShip(v, w);
-                } else if (sees && d > v.viewDistance() + HYSTERESIS) {
+                } else if (sees && d > sight + HYSTERESIS) {
                     w.viewers.remove(v.id());
                     w.lastResync.removeLong(v.id());
                     v.send(new ShipPayloads.Forget(ship.id()));
+                }
+                if (w != null && outside && w.viewers.contains(v.id())) {
+                    w.fromOutside = true;
                 }
             }
             if (w != null && w.viewers.isEmpty()) {
@@ -734,13 +812,14 @@ public final class ShipSync {
         SpacePayloads.Orbit told = w.orbit;
         if (told == null || told.body() != now.body() || told.warp() != warp || told.clock().pace() != clock.pace()
                 || told.pull().gravity() != now.pull().gravity() || ticks - w.orbitTold >= ORBIT_AGAIN_TICKS
-                || ticks - w.orbitTold >= ORBIT_TICKS && differs(told, now)) {
+                || ticks - w.orbitTold >= ORBIT_TICKS
+                        && differs(told, now, w.fromOutside ? ORBIT_NEAR : ORBIT_PLACE)) {
             tellOrbit(w, now);
         }
     }
 
-    /** Whether something of {@code now} can be seen to be off from where {@code told} leads. */
-    private static boolean differs(SpacePayloads.Orbit told, SpacePayloads.Orbit now) {
+    /** Whether something of {@code now} can be seen to be off from where {@code told} leads, by {@code place} metres. */
+    private static boolean differs(SpacePayloads.Orbit told, SpacePayloads.Orbit now, double place) {
         double seconds = now.clock().ships() - told.clock().ships();
         ShipMotion a = told.after(WorldEngineMod.core().orbits(), seconds);
         ShipMotion b = now.motion();
@@ -748,7 +827,8 @@ public final class ShipSync {
         double dx = a.x() - b.x();
         double dy = a.y() - b.y();
         double dz = a.z() - b.z();
-        return dx * dx + dy * dy + dz * dz > ORBIT_PLACE * ORBIT_PLACE || cos < Math.cos(ORBIT_TURN / 2)
+        return dx * dx + dy * dy + dz * dz > place * place || cos < Math.cos(ORBIT_TURN / 2)
+                || told.centre().distanceToSqr(now.centre()) > ORBIT_NEAR * ORBIT_NEAR
                 || told.pull().aft().distanceToSqr(now.pull().aft()) > ORBIT_PULL * ORBIT_PULL
                 || Math.abs(now.clock().planets() - told.clock().planets() - told.clock().pace() * seconds)
                         > ORBIT_SECONDS * now.warp();

@@ -3,8 +3,9 @@ package io.github.chabelabela.worldengine.ship.fly;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -20,23 +21,38 @@ public final class PropellantAboard {
     /** The tanks the physics world has, in its order, and how many ticks had been queued when it was told. */
     private List<ShipParts.Tank> order = List.of();
     private long since = -1;
-    private double fuel;
-    private double oxidizer;
+    /** The number of each of these tanks, and how much of each kind there is in those with each number. */
+    private int[] numbers = {};
+    private double[] fuel = {};
+    private double[] oxidizer = {};
 
     /** What is in {@code tank}, in kg. */
     public double in(ShipParts.Tank tank) {
         return Math.min(tank.capacity(), amounts.getOrDefault(tank.key(), tank.capacity()));
     }
 
-    /** The physics world is told to have {@code tanks} from its tick {@code tick} on. */
-    void told(Collection<ShipParts.Tank> tanks, long tick) {
-        order = List.copyOf(tanks);
+    /** What was in {@code other}'s tanks at {@code cells} is in this ship's from now on, at the same places. */
+    public void takeOver(PropellantAboard other, LongSet cells) {
+        for (long cell : cells) {
+            if (other.amounts.containsKey(cell)) {
+                amounts.put(cell, other.amounts.remove(cell));
+            }
+        }
+    }
+
+    /** The physics world is told to have the tanks of {@code parts} from its tick {@code tick} on. */
+    void told(ShipParts parts, long tick) {
+        order = List.copyOf(parts.tanks());
+        numbers = order.stream().mapToInt(tank -> parts.stages().number(tank.key())).toArray();
         since = tick;
         double[] now = new double[order.size()];
         for (int i = 0; i < now.length; i++) {
             now[i] = in(order.get(i));
         }
         amounts.clear();
+        int most = Arrays.stream(numbers).max().orElse(-1) + 1;
+        fuel = new double[most];
+        oxidizer = new double[most];
         take(now);
     }
 
@@ -45,46 +61,67 @@ public final class PropellantAboard {
         if (tick <= since || now.length != order.size()) {
             return false;
         }
-        double before = fuel + oxidizer;
+        double before = all();
         take(now);
-        return fuel + oxidizer != before;
+        return all() != before;
+    }
+
+    private double all() {
+        return Arrays.stream(fuel).sum() + Arrays.stream(oxidizer).sum();
     }
 
     private void take(double[] now) {
-        fuel = 0;
-        oxidizer = 0;
+        Arrays.fill(fuel, 0);
+        Arrays.fill(oxidizer, 0);
         for (int i = 0; i < now.length; i++) {
             ShipParts.Tank tank = order.get(i);
             amounts.put(tank.key(), now[i]);
-            if (tank.oxidizer()) {
-                oxidizer += now[i];
-            } else {
-                fuel += now[i];
-            }
+            (tank.oxidizer() ? oxidizer : fuel)[numbers[i]] += now[i];
         }
     }
 
     /** What can still be burnt, in kg: when either is used up, the rest is only weight. */
     public double usable() {
-        return usable(fuel, oxidizer);
+        return usable(ShipParts.ALL_FED);
+    }
+
+    /** As {@link #usable()}, of the tanks whose number has its {@link ShipParts#bit} in {@code from}. */
+    public double usable(int from) {
+        double usable = 0;
+        for (int i = 0; i < fuel.length; i++) {
+            usable += (from & ShipParts.bit(i)) == 0 ? 0 : usable(fuel[i], oxidizer[i]);
+        }
+        return usable;
+    }
+
+    /** The tanks that something can be burnt from, a {@link ShipParts#bit} for each number. */
+    public int fed() {
+        int fed = 0;
+        for (int i = 0; i < fuel.length; i++) {
+            fed |= usable(fuel[i], oxidizer[i]) > 0 ? ShipParts.bit(i) : 0;
+        }
+        return fed;
     }
 
     static double usable(double fuel, double oxidizer) {
         return Math.min(fuel / (1 - OXIDIZER_SHARE), oxidizer / OXIDIZER_SHARE);
     }
 
-    /** What could be burnt with all of {@code tanks} full, in kg. */
-    public static double usableIn(Collection<ShipParts.Tank> tanks) {
-        double fuel = 0;
-        double oxidizer = 0;
-        for (ShipParts.Tank tank : tanks) {
-            if (tank.oxidizer()) {
-                oxidizer += tank.capacity();
-            } else {
-                fuel += tank.capacity();
+    /** What could be burnt from those tanks of {@code parts} that are in {@code from}, all full: see {@link #usable(int)}. */
+    public static double usableIn(ShipParts parts, int from) {
+        double[] fuel = new double[32];
+        double[] oxidizer = new double[32];
+        for (ShipParts.Tank tank : parts.tanks()) {
+            int number = parts.stages().number(tank.key());
+            if ((from & ShipParts.bit(number)) != 0) {
+                (tank.oxidizer() ? oxidizer : fuel)[Math.min(number, 31)] += tank.capacity();
             }
         }
-        return usable(fuel, oxidizer);
+        double usable = 0;
+        for (int i = 0; i < fuel.length; i++) {
+            usable += usable(fuel[i], oxidizer[i]);
+        }
+        return usable;
     }
 
     /** To save: four numbers for each tank that isn't full, its place in the ship and what is in it. */

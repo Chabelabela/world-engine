@@ -1,0 +1,92 @@
+package io.github.chabelabela.worldengine.ship;
+
+import io.github.chabelabela.worldengine.content.DecouplerBlock;
+import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
+import io.github.chabelabela.worldengine.ship.sync.ShipCells;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
+import java.util.Arrays;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * Which of a ship's blocks hold on to each other: any two that share a face, unless a {@link DecouplerBlock} has let go
+ * there. Blocks are given by their place in the ship, {@link ShipCells}-packed.
+ */
+public final class ShipJoints {
+    private static final Direction[] WAYS = Direction.values();
+
+    /** Whether a block and its neighbour on the side {@code way} belong together. */
+    @FunctionalInterface
+    public interface Joint {
+        boolean holds(BlockState block, Direction way, BlockState neighbour);
+    }
+
+    private ShipJoints() {
+    }
+
+    /** Whether {@code block} and its {@code neighbour} on the side {@code way} hold on to each other. */
+    public static boolean joined(BlockState block, Direction way, BlockState neighbour) {
+        return !letsGo(block, way) && !letsGo(neighbour, way.getOpposite());
+    }
+
+    /** Whether they do so for good, and not by an end of a decoupler that is still to be fired. */
+    public static boolean firm(BlockState block, Direction way, BlockState neighbour) {
+        return joined(block, way, neighbour) && !holdsOn(block, way) && !holdsOn(neighbour, way);
+    }
+
+    private static boolean letsGo(BlockState state, Direction way) {
+        return state.is(WorldEngineBlocks.decoupler()) && state.getValue(DecouplerBlock.FIRED)
+                && state.getValue(DecouplerBlock.FACING) == way;
+    }
+
+    private static boolean holdsOn(BlockState state, Direction way) {
+        return isSet(state) && state.getValue(DecouplerBlock.FACING).getAxis() == way.getAxis();
+    }
+
+    /** Whether {@code state} is a decoupler that is still to be fired. */
+    public static boolean isSet(BlockState state) {
+        return state.is(WorldEngineBlocks.decoupler()) && !state.getValue(DecouplerBlock.FIRED);
+    }
+
+    /** The place next to {@code cell} on the side {@code way}. */
+    public static long next(long cell, Direction way) {
+        return ShipCells.pack(ShipCells.x(cell) + way.getStepX(), ShipCells.y(cell) + way.getStepY(),
+                ShipCells.z(cell) + way.getStepZ());
+    }
+
+    /**
+     * Numbers the parts that {@code blocks} fall into if only a {@code joint} keeps them together, from 0 on, always in
+     * the same way: which part each block is in, -1 where there is none.
+     */
+    public static Long2IntOpenHashMap parts(Long2ObjectMap<BlockState> blocks, Joint joint) {
+        long[] cells = blocks.keySet().toLongArray();
+        Arrays.sort(cells);
+        Long2IntOpenHashMap parts = new Long2IntOpenHashMap(cells.length);
+        parts.defaultReturnValue(-1);
+        LongArrayFIFOQueue queue = new LongArrayFIFOQueue();
+        int count = 0;
+        for (long start : cells) {
+            if (parts.get(start) >= 0) {
+                continue;
+            }
+            parts.put(start, count);
+            queue.enqueue(start);
+            while (!queue.isEmpty()) {
+                long cell = queue.dequeueLong();
+                BlockState state = blocks.get(cell);
+                for (Direction way : WAYS) {
+                    long next = next(cell, way);
+                    BlockState neighbour = blocks.get(next);
+                    if (neighbour != null && joint.holds(state, way, neighbour)
+                            && parts.putIfAbsent(next, count) < 0) {
+                        queue.enqueue(next);
+                    }
+                }
+            }
+            count++;
+        }
+        return parts;
+    }
+}

@@ -95,6 +95,21 @@ public final class NativeOrbits {
         }
     }
 
+    /**
+     * Where the middle of body {@code index} is from that of the one all others go round (x, y, z) when the planets'
+     * clock says {@code planets}.
+     */
+    public double[] centre(int index, double planets) {
+        double[] centre = new double[3];
+        for (int b = index; body(b).parent() >= 0; b = body(b).parent()) {
+            SpaceState at = bodyState(b, planets);
+            centre[0] += at.x();
+            centre[1] += at.y();
+            centre[2] += at.z();
+        }
+        return centre;
+    }
+
     /** Where something is that has coasted from {@code from} about {@code body} for {@code seconds}, or back. */
     public SpaceState propagate(int body, SpaceState from, double seconds) {
         try (Arena arena = Arena.ofConfined()) {

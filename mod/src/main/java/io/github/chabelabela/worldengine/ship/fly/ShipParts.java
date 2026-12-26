@@ -11,11 +11,13 @@ import io.github.chabelabela.worldengine.content.WingBlock;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.nativebridge.FlightParts;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
+import io.github.chabelabela.worldengine.ship.ShipJoints;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
@@ -111,11 +113,13 @@ public final class ShipParts {
 
     /** A thruster at block ({@code x}, {@code y}, {@code z}) of the ship, whose nozzle points along {@code nozzle}. */
     public record Thruster(int x, int y, int z, Direction nozzle, int signal, Engine engine) {
-        /** How hard it burns, 0 to 1: with the pilot's {@code throttle} or its redstone signal, whichever is more. */
-        public double power(double throttle) {
-            return Math.max(throttle, signal / 15.0);
+        public long key() {
+            return ShipCells.pack(x, y, z);
         }
     }
+
+    /** What {@link #power} and others are told of the tanks when there is something in all of them. */
+    public static final int ALL_FED = -1;
 
     /** A propeller at block ({@code x}, {@code y}, {@code z}) of the ship, whose blades are at its {@code blades}. */
     public record Propeller(int x, int y, int z, Direction blades, int signal) {
@@ -208,6 +212,9 @@ public final class ShipParts {
     private final LongSet pumps = new LongOpenHashSet();
     /** Artificial-gravity blocks that have a signal. */
     private final LongSet gravity = new LongOpenHashSet();
+    /** Decouplers that are still to be fired. */
+    private final LongSet decouplers = new LongOpenHashSet();
+    private ShipStages stages = ShipStages.WHOLE;
     private int version;
     private int tankVersion;
 
@@ -240,6 +247,7 @@ public final class ShipParts {
         changed |= put(pumps, key, state.is(WorldEngineBlocks.pump()));
         changed |= put(gravity, key, state.is(WorldEngineBlocks.artificialGravity())
                 && state.getValue(ArtificialGravityBlock.POWERED));
+        put(decouplers, key, ShipJoints.isSet(state)); // what follows from them is in the stages
         if (changed) {
             version++;
         }
@@ -267,8 +275,64 @@ public final class ShipParts {
         ballastTanks.clear();
         pumps.clear();
         gravity.clear();
+        decouplers.clear();
+        stages = ShipStages.WHOLE;
         version++;
         tankVersion++;
+    }
+
+    /** Whether any decoupler is still to be fired: if not, the ship is {@link ShipStages#WHOLE}. */
+    public boolean staged() {
+        return !decouplers.isEmpty();
+    }
+
+    /** The ship's blocks are held together like this from now on. */
+    public void setStages(ShipStages stages) {
+        if (!stages.equals(this.stages)) {
+            version++;
+            tankVersion += stages.sameTanks(this.stages) ? 0 : 1;
+        }
+        this.stages = stages;
+    }
+
+    /** The parts that decouplers hold together, as of the last {@link #setStages}. */
+    public ShipStages stages() {
+        return stages;
+    }
+
+    /** The bit of the tanks with a {@code number} in {@link #power}'s {@code fed}. */
+    public static int bit(int number) {
+        return 1 << Math.min(number, 31);
+    }
+
+    /**
+     * How hard {@code thruster} burns, 0 to 1: with the pilot's {@code throttle}, unless it waits for its stage, or its
+     * redstone signal, whichever is more; not at all with nothing in its tanks. {@code fed} has a bit for each
+     * {@link ShipStages#number} of tanks that have something in them.
+     */
+    public double power(Thruster thruster, double throttle, int fed) {
+        long at = thruster.key();
+        if ((fed & bit(stages.number(at))) == 0) {
+            return 0;
+        }
+        return Math.max(stages.waits(at) ? 0 : throttle, thruster.signal / 15.0);
+    }
+
+    /**
+     * The tanks that what flies the ship now draws from, a bit for each number as in {@link #power}: those of the
+     * thrusters that don't wait for their stage, or without any of the gas jets, or else all.
+     */
+    public int drawnFrom() {
+        int from = 0;
+        for (Thruster t : lit()) {
+            from |= bit(stages.number(t.key()));
+        }
+        if (from == 0) {
+            for (long at : jets.keySet()) {
+                from |= bit(stages.number(at));
+            }
+        }
+        return from == 0 ? ALL_FED : from;
     }
 
     /** Counts up whenever a part comes, goes or gets another signal. */
@@ -276,13 +340,18 @@ public final class ShipParts {
         return version;
     }
 
-    /** Counts up whenever a tank for propellant comes or goes. */
+    /** Counts up whenever a tank for propellant comes or goes, or feeds other engines. */
     public int tankVersion() {
         return tankVersion;
     }
 
     public Collection<Thruster> thrusters() {
         return Collections.unmodifiableCollection(thrusters.values());
+    }
+
+    /** Those thrusters that burn with the throttle now: the others wait for their stage. */
+    public List<Thruster> lit() {
+        return thrusters.values().stream().filter(t -> !stages.waits(t.key())).toList();
     }
 
     /** The tanks for propellant, always in the same order. */
@@ -347,14 +416,19 @@ public final class ShipParts {
         return !wheels.isEmpty() || !jets.isEmpty() || !thrusters.isEmpty();
     }
 
-    /**
-     * How the thrusters push the ship at {@code throttle} in air of {@code pressure} Pa, in its frame, in newtons, if
-     * they have something to burn. Those that push against each other don't push it.
-     */
+    /** As {@link #thrust(double, double, int)}, with something in all tanks. */
     public Vec3 thrust(double throttle, double pressure) {
+        return thrust(throttle, pressure, ALL_FED);
+    }
+
+    /**
+     * How the thrusters push the ship at {@code throttle} in air of {@code pressure} Pa, in its frame, in newtons, with
+     * tanks as {@code fed} says ({@link #power}). Those that push against each other don't push it.
+     */
+    public Vec3 thrust(double throttle, double pressure, int fed) {
         double[] push = new double[3];
         for (Thruster t : thrusters.values()) {
-            double p = -t.power(throttle) * t.engine.push(pressure);
+            double p = -power(t, throttle, fed) * t.engine.push(pressure);
             push[0] += p * t.nozzle.getStepX();
             push[1] += p * t.nozzle.getStepY();
             push[2] += p * t.nozzle.getStepZ();
@@ -362,9 +436,9 @@ public final class ShipParts {
         return new Vec3(push[0], push[1], push[2]);
     }
 
-    /** Whether any thruster would burn at {@code throttle}. */
-    public boolean burns(double throttle) {
-        return thrusters.values().stream().anyMatch(t -> t.power(throttle) > 0);
+    /** Whether any thruster burns at {@code throttle}, with tanks as {@code fed} says ({@link #power}). */
+    public boolean burns(double throttle, int fed) {
+        return thrusters.values().stream().anyMatch(t -> power(t, throttle, fed) > 0);
     }
 
     /**
@@ -372,14 +446,18 @@ public final class ShipParts {
      */
     public FlightParts flight(double throttle, double brake) {
         FlightParts parts = new FlightParts();
-        int number = endless() ? FlightParts.ENDLESS : 0;
-        thrusters.values().stream().filter(t -> t.power(throttle) > 0).limit(MOST_ENGINES).forEach(t -> {
+        boolean endless = endless();
+        thrusters.values().stream().filter(t -> power(t, throttle, ALL_FED) > 0).limit(MOST_ENGINES).forEach(t -> {
             Engine e = t.engine;
             parts.engine(t.x + 0.5, t.y + 0.5, t.z + 0.5, -e.push * t.nozzle.getStepX(), -e.push * t.nozzle.getStepY(),
-                    -e.push * t.nozzle.getStepZ(), e.dense, e.flow(), Engine.SWIVEL, t.power(throttle), number);
+                    -e.push * t.nozzle.getStepZ(), e.dense, e.flow(), Engine.SWIVEL, power(t, throttle, ALL_FED),
+                    endless ? FlightParts.ENDLESS : stages.number(t.key()));
         });
-        jets.values().stream().limit(MOST_OTHERS).forEach(j ->
-                parts.jet(j.x + 0.5, j.y + 0.5, j.z + 0.5, JET, JET_FLOW, number));
+        jets.entrySet().stream().limit(MOST_OTHERS).forEach(jet -> {
+            Jets j = jet.getValue();
+            parts.jet(j.x + 0.5, j.y + 0.5, j.z + 0.5, JET, JET_FLOW,
+                    endless ? FlightParts.ENDLESS : stages.number(jet.getKey()));
+        });
         wings.entrySet().stream().limit(MOST_WINGS).forEach(wing -> surface(parts, ShipCells.x(wing.getKey()),
                 ShipCells.y(wing.getKey()), ShipCells.z(wing.getKey()), wing.getValue(), WING_AREA, 0));
         rudders.values().stream().limit(MOST_OTHERS).forEach(r ->

@@ -30,6 +30,8 @@ public record PilotKeys(int bits) {
     public static final int PUSH_RIGHT = 1 << 16;
     /** Pressed: the legs fold out, or in if they are out. */
     public static final int GEAR = 1 << 17;
+    /** Pressed: the decouplers whose turn it is are fired. */
+    public static final int STAGE = 1 << 18;
     /** The keys that are held rather than pressed. */
     public static final int HELD = CUT - 1 | RISE | DIVE | PUSH_FORWARD | PUSH_BACK | PUSH_LEFT | PUSH_RIGHT;
 

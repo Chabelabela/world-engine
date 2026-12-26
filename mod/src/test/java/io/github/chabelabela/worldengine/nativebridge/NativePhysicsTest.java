@@ -114,6 +114,9 @@ class NativePhysicsTest {
             assertEquals(ship.tanks()[1], two.get(0).tanks()[0]);
             assertEquals(ship.tanks()[0], two.get(1).tanks()[0]);
             assertEquals(ship.motion().y(), two.get(1).motion().y(), 1e-9, "in the same frame");
+            double before = two.get(1).motion().vy();
+            world.pushShip(2, 0, -2 * two.get(1).mass(), 0, 0.5, 1, 0.5);
+            assertEquals(before - 2, world.ships().get(1).motion().vy(), 1e-9, "pushed down");
             // What it has left to burn is worth nothing without the rest.
             world.step(60);
             assertEquals(ship.tanks()[0], world.ships().get(1).tanks()[0]);

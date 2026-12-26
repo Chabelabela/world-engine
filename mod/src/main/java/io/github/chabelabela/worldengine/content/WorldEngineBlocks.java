@@ -46,6 +46,7 @@ public final class WorldEngineBlocks {
     private static Block airframe;
     private static Block airframeStairs;
     private static Block airframeSlab;
+    private static Block decoupler;
     private static EntityType<SeatEntity> seat;
 
     private WorldEngineBlocks() {
@@ -136,6 +137,10 @@ public final class WorldEngineBlocks {
         return airframeSlab;
     }
 
+    public static Block decoupler() {
+        return decoupler;
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
@@ -169,6 +174,7 @@ public final class WorldEngineBlocks {
         airframeStairs = register("airframe_stairs",
                 properties -> new StairBlock(airframe.defaultBlockState(), properties), metal());
         airframeSlab = register("airframe_slab", SlabBlock::new, metal());
+        decoupler = register("decoupler", DecouplerBlock::new, metal());
         CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
                 .register(output -> ALL.forEach(output::accept));
 

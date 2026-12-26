@@ -634,6 +634,29 @@ public final class ShipRides {
         }
     }
 
+    /**
+     * {@code entity}, aboard a ship that comes apart, stays with the piece that is the ship {@code to} from now on, whose
+     * plot is {@code shift} away: it has the same place there. In orbit, where a ship is at its plot, it goes there.
+     */
+    public static void part(Entity entity, RideShip to, PlotShift shift) {
+        if (to.berthed()) {
+            jump(entity, shift, shift);
+        }
+        partAlone(entity, to, shift);
+        entity.getIndirectPassengers().forEach(passenger -> partAlone(passenger, to, shift));
+    }
+
+    private static void partAlone(Entity entity, RideShip to, PlotShift shift) {
+        Riding riding = Riding.of(entity);
+        if (riding == null || riding.ship == 0) {
+            return;
+        }
+        riding.ship = to.id();
+        riding.frame = to.berthed() ? to.frame() : riding.frame; // else that of the whole, which it was a piece of
+        riding.support = riding.support == null ? null : shift.move(riding.support);
+        riding.seat = riding.seat == null ? null : shift.move(riding.seat);
+    }
+
     /** A body's or a head's yaw after {@code jump}. */
     private static float yaw(ShipJump jump, float yaw) {
         return jump.turn(new ShipJump.Look(yaw, 0)).yaw();

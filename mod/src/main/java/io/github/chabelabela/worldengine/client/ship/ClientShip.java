@@ -13,6 +13,7 @@ import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
+import io.github.chabelabela.worldengine.ship.fly.ShipStages;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -135,6 +136,8 @@ final class ClientShip implements RideShip, AutoCloseable {
     private boolean lightSampled;
     private int unlitTicks;
     private boolean failed;
+    /** Set while it is drawn as one with what it has just come apart from. */
+    private Parting parting;
     private final Long2ObjectMap<BlockEntity> blockEntities = new Long2ObjectOpenHashMap<>();
     private final Map<BlockEntity, BlockEntityRenderState> renderStates = new IdentityHashMap<>();
 
@@ -149,13 +152,16 @@ final class ClientShip implements RideShip, AutoCloseable {
         if (orbit != null) {
             orbit.tick();
         }
+        if (parting != null) {
+            parting.tick();
+        }
         track.tick();
         PoseTrack.Pose pose = track.at(1.0F);
         if (pose == null) {
             return;
         }
         before = frame;
-        ShipFrame now = new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+        ShipFrame now = frame(pose);
         if (frame == null || !now.samePlace(frame)) {
             frame = now;
         }
@@ -175,6 +181,10 @@ final class ClientShip implements RideShip, AutoCloseable {
         }
     }
 
+    private static ShipFrame frame(PoseTrack.Pose pose) {
+        return new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+    }
+
     /** The ship crosses a seam: all this client has of where it is goes along. */
     void jump(ShipJump jump) {
         track.jump(jump);
@@ -186,9 +196,9 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     /**
      * The ship is somewhere else at once: in orbit, or back on the ground. It is there now and was a tick ago. What was
-     * drawn of it goes on from where it was: that is some ticks behind.
+     * drawn of it goes on from where it was: that is some ticks behind. {@code leads}: see {@link OrbitTrack#goOnFrom}.
      */
-    void put(ShipMotion to, Level level) {
+    void put(ShipMotion to, Level level, boolean leads) {
         PoseTrack.Pose drawn = null;
         if (frame != null && orbit != null) {
             boolean up = !berthed();
@@ -197,20 +207,69 @@ final class ClientShip implements RideShip, AutoCloseable {
             SpaceView.AtPlanet from = SpaceView.atPlanet(level, middle,
                     new Quaterniond(last.qx(), last.qy(), last.qz(), last.qw()));
             if (up && from != null) {
-                orbit.goOnFrom(from);
+                orbit.goOnFrom(from, leads);
             } else if (from != null) {
                 drawn = overGround(to, level, from);
             }
         }
         track.put(to, drawn);
-        PoseTrack.Pose pose = track.at(1.0F);
-        frame = new ShipFrame(pose.x(), pose.y(), pose.z(), pose.qx(), pose.qy(), pose.qz(), pose.qw());
+        frame = frame(track.at(1.0F));
         before = frame;
         velocity = new Vec3(to.vx(), to.vy(), to.vz());
         velocityBehind = velocity;
         if (!berthed()) {
             orbit = null;
         }
+    }
+
+    /**
+     * This ship was a piece of {@code whole} until now: it goes on from where that is drawn, as that moved. Both are
+     * drawn as one until each has meshes of its own.
+     */
+    void partFrom(ClientShip whole) {
+        if (!track.hasPose() || !whole.track.hasPose() || whole.frame == null) {
+            return;
+        }
+        if (berthed(track.at(1.0F)) && whole.berthed()) {
+            frame = frame(track.at(1.0F));
+            before = frame;
+            if (orbit != null && whole.orbit != null) {
+                orbit.goOnFrom(whole.orbit);
+            }
+        } else {
+            track.goOnFrom(whole.track);
+            frame = whole.frame;
+            before = whole.before;
+        }
+        velocity = whole.velocity;
+        velocityBehind = whole.velocityBehind;
+        helm = whole.helm;
+        helmBefore = whole.helmBefore;
+        turned = whole.turned;
+        turnedBefore = whole.turnedBefore;
+        skyMax = whole.skyMax;
+        outsideBlock = whole.outsideBlock;
+        lightSampled = whole.lightSampled;
+        if (whole.parting == null) {
+            whole.parting = new Parting();
+            whole.parting.add(whole);
+        }
+        parting = whole.parting;
+        parting.add(this);
+    }
+
+    private static boolean berthed(PoseTrack.Pose pose) {
+        return pose.x() >= Shipyard.ORIGIN_X;
+    }
+
+    /** Whether it has just come apart from another, and is still drawn as one with that. */
+    boolean parting() {
+        return parting != null;
+    }
+
+    /** Whether nothing keeps it from being drawn as its blocks now are. */
+    boolean meshed() {
+        return failed || complete && dirty.isEmpty() && !remeshAll && (job == null || job.isDone());
     }
 
     /** {@code from} in the level near {@code to}, where the ground is as good as flat for as far as a ship gets. */
@@ -227,12 +286,12 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     // ------------------------------------------------------------------------------------------------ orbit
 
-    /** The server tells where in space the ship is. */
-    void tell(SpacePayloads.Orbit word) {
+    /** The server tells where in space the ship is, and has told {@code clock}. */
+    void tell(SpacePayloads.Orbit word, OrbitClock clock) {
         if (orbit != null) {
             orbit.tell(word);
         } else if (WorldEngineMod.core() != null) {
-            orbit = new OrbitTrack(WorldEngineMod.core().orbits(), word);
+            orbit = new OrbitTrack(WorldEngineMod.core().orbits(), clock, word);
         }
     }
 
@@ -305,9 +364,20 @@ final class ClientShip implements RideShip, AutoCloseable {
         return controls == null || controls.assist();
     }
 
-    /** Whether its thrusters and gas jets have something to burn. */
-    boolean fed() {
-        return controls != null && controls.fed();
+    /** Which of its tanks have something in them to burn, as {@link ShipParts#power} is told. */
+    private int fed() {
+        return controls == null ? 0 : controls.fed();
+    }
+
+    /** How hard {@code thruster} burns, 0 to 1. */
+    double power(ShipParts.Thruster thruster) {
+        return parts.power(thruster, throttle(), fed());
+    }
+
+    /** Whether {@code jets} hiss: its pilot uses them, and there is something in the tanks. */
+    boolean hisses(ShipParts.Jets jets) {
+        return !(command().equals(Vec3i.ZERO) && push().equals(Vec3i.ZERO))
+                && (fed() & ShipParts.bit(parts.stages().number(ShipCells.pack(jets.x(), jets.y(), jets.z())))) != 0;
     }
 
     /** Which way its pilot turns it about its axes, and has gas jets push it along them. */
@@ -499,6 +569,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         failed = false;
         if (!complete && receivedSections >= expectedSections) {
             complete = true;
+            restage();
             return copy.hash() != expectedHash;
         }
         return false;
@@ -521,7 +592,28 @@ final class ClientShip implements RideShip, AutoCloseable {
             blockChanged(x, y, z, level, tick);
             refreshBlockEntity(x, y, z, level, true);
         }
+        restage();
         return complete && copy.hash() != edits.hash();
+    }
+
+    /** Works out which of its parts are dropped with which decouplers, as the server does. */
+    private void restage() {
+        if (!parts.staged()) {
+            parts.setStages(ShipStages.WHOLE);
+            return;
+        }
+        Long2ObjectMap<BlockState> blocks = new Long2ObjectOpenHashMap<>();
+        copy.sections().forEach((key, states) -> {
+            int ox = ShipCells.x(key) << 4;
+            int oy = ShipCells.y(key) << 4;
+            int oz = ShipCells.z(key) << 4;
+            for (int i = 0; i < states.length; i++) {
+                if (!states[i].isAir()) {
+                    blocks.put(ShipCells.pack(ox + (i & 15), oy + (i >> 8), oz + (i >> 4 & 15)), states[i]);
+                }
+            }
+        });
+        parts.setStages(ShipStages.of(blocks));
     }
 
     /** The plot's block at (x, y, z) of the ship's frame, or the copy's, may have changed. */
@@ -747,7 +839,12 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     /** Takes the new meshes, if they are ready: every frame, so that what a player builds shows as soon as it can. */
     void takeMeshes() {
-        if (job == null || !job.isDone()) {
+        // Meshes of the ship as it was before it came apart may still come: only the next show it without the pieces.
+        boolean last = dirty.isEmpty() && !remeshAll;
+        if (parting != null && parting.over()) {
+            parting = null;
+        }
+        if (job == null || !job.isDone() || parting != null && last) {
             return;
         }
         try {

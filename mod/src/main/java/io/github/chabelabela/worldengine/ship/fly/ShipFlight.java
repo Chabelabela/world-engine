@@ -1,12 +1,15 @@
 package io.github.chabelabela.worldengine.ship.fly;
 
+import io.github.chabelabela.worldengine.content.DecouplerBlock;
 import io.github.chabelabela.worldengine.content.LandingLegBlock;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.FlightParts;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
 import io.github.chabelabela.worldengine.nativebridge.ShipTank;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
+import io.github.chabelabela.worldengine.ship.ShipJoints;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -14,8 +17,13 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -83,6 +91,7 @@ public final class ShipFlight {
         boolean assist = ship.assist();
         boolean cut = false;
         boolean gear = false;
+        SeatEntity stage = null;
         boolean piloted = false;
         Vec3 command = Vec3.ZERO;
         Vec3 push = Vec3.ZERO;
@@ -99,6 +108,7 @@ public final class ShipFlight {
                 command = command.add(keys.command(forward));
                 push = push.add(keys.push(forward));
                 gear ^= (keys.bits() & PilotKeys.GEAR) != 0;
+                stage = (keys.bits() & PilotKeys.STAGE) != 0 ? seat : stage;
                 lever += keys.lever();
                 turn += keys.turn();
                 lean += keys.lean();
@@ -121,6 +131,10 @@ public final class ShipFlight {
 
         if (gear) {
             fold(ship);
+        }
+        if (stage != null && !fire(level, ship, parts.stages().next())
+                && stage.getFirstPassenger() instanceof ServerPlayer pilot) {
+            pilot.sendOverlayMessage(Component.translatable("hud.worldengine.no_stage"));
         }
         giveTanks(memory, ship);
 
@@ -166,6 +180,35 @@ public final class ShipFlight {
         }
     }
 
+    /**
+     * Fires the decouplers {@code shots} of {@code ship}, whose plot is in {@code level}: what they hold comes apart when
+     * the ship's host next looks at it. False if there are none.
+     */
+    public static boolean fire(ServerLevel level, ShipRecord ship, List<ShipStages.Shot> shots) {
+        for (ShipStages.Shot shot : shots) {
+            BlockPos pos = ship.anchor().offset(ShipCells.x(shot.cell()), ShipCells.y(shot.cell()),
+                    ShipCells.z(shot.cell()));
+            BlockState state = level.getBlockState(pos);
+            if (ShipJoints.isSet(state)) {
+                level.setBlock(pos, state.setValue(DecouplerBlock.FACING, shot.side())
+                        .setValue(DecouplerBlock.FIRED, true), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+            }
+        }
+        if (!shots.isEmpty()) {
+            ShipStages.Shot first = shots.getFirst();
+            level.playSound(null, ship.anchor().offset(ShipCells.x(first.cell()), ShipCells.y(first.cell()),
+                    ShipCells.z(first.cell())), SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, SoundSource.BLOCKS, 2, 0.6F);
+        }
+        return !shots.isEmpty();
+    }
+
+    /** {@code ship} is a piece of one that comes apart: the physics world is told at once which of the tanks it has. */
+    public void shareTanks(ShipRecord ship) {
+        Memory memory = memories.computeIfAbsent(ship.id(), id -> new Memory(ship));
+        memory.tanks = ship.parts().tankVersion() - 1; // it has those of the whole, not none
+        giveTanks(memory, ship);
+    }
+
     /** Tells the physics world of {@code ship}'s tanks if they have changed. It knows best what is in those it had. */
     private void giveTanks(Memory memory, ShipRecord ship) {
         ShipParts parts = ship.parts();
@@ -179,12 +222,12 @@ public final class ShipFlight {
         }
         List<ShipTank> tanks = new ArrayList<>(parts.tanks().size());
         for (ShipParts.Tank tank : parts.tanks()) {
-            tanks.add(new ShipTank(tank.x(), tank.y(), tank.z(), tank.oxidizer(), 0, tank.capacity(),
-                    ship.propellant().in(tank)));
+            tanks.add(new ShipTank(tank.x(), tank.y(), tank.z(), tank.oxidizer(), parts.stages().number(tank.key()),
+                    tank.capacity(), ship.propellant().in(tank)));
         }
         int id = ship.id();
         physics.submit(world -> world.setShipTanks(id, tanks));
-        ship.propellant().told(parts.tanks(), physics.queuedTicks());
+        ship.propellant().told(parts, physics.queuedTicks());
     }
 
     /**

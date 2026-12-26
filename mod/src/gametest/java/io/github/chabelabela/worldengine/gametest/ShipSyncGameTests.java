@@ -84,6 +84,7 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Controls p -> roundTrip(ShipPayloads.Controls.CODEC, p);
                 case ShipPayloads.Gauges p -> roundTrip(ShipPayloads.Gauges.CODEC, p);
                 case ShipPayloads.Jump p -> roundTrip(ShipPayloads.Jump.CODEC, p);
+                case ShipPayloads.Parted p -> roundTrip(ShipPayloads.Parted.CODEC, p);
                 case ShipPayloads.Handoff p -> roundTrip(ShipPayloads.Handoff.CODEC, p);
                 case ShipPayloads.Holds p -> roundTrip(ShipPayloads.Holds.CODEC, p);
                 case ShipPayloads.Levels p -> roundTrip(ShipPayloads.Levels.CODEC, p);
@@ -100,6 +101,14 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Edits p -> {
                     copies.get(p.id()).apply(p);
                     expected.put(p.id(), p.hash());
+                }
+                case ShipPayloads.Parted p -> {
+                    for (int rider : p.riders()) {
+                        ShipPayloads.Rider known = riders.getOrDefault(p.ship(), new java.util.HashMap<>()).remove(rider);
+                        if (known != null) {
+                            riders.computeIfAbsent(p.piece(), ship -> new java.util.HashMap<>()).put(rider, known);
+                        }
+                    }
                 }
                 case ShipPayloads.Forget p -> {
                     copies.remove(p.id());

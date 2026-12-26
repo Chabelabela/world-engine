@@ -42,6 +42,11 @@ public final class ShipGeometry {
         return box;
     }
 
+    /** The box (min x, y, z, max x, y, z) that blocks from {@code min} to {@code max} inclusive fill, in their frame. */
+    public static double[] box(int[] min, int[] max) {
+        return new double[] {min[0], min[1], min[2], max[0] + 1, max[1] + 1, max[2] + 1};
+    }
+
     /** {@code v} turned by the motion's rotation. */
     public static double[] rotate(ShipMotion m, double[] v) {
         double qx = m.qx();

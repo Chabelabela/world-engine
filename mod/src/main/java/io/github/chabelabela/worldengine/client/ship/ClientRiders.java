@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.client.SeamView;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
+import io.github.chabelabela.worldengine.ship.ride.PlotShift;
 import io.github.chabelabela.worldengine.ship.ride.RideShip;
 import io.github.chabelabela.worldengine.ship.ride.RideShips;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -117,6 +118,44 @@ public final class ClientRiders {
             CameraRoll.jump(player, yaw, jump);
             SeamView.crossed();
         }
+    }
+
+    /**
+     * {@code riders}, by id, are aboard {@code piece} from now on, which was a piece of {@code whole} until now; either is
+     * null if it isn't here. True if this client's player is one of them, or sits on one.
+     */
+    static boolean part(ClientShip whole, ClientShip piece, int[] riders, ClientLevel level) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        boolean own = false;
+        for (int id : riders) {
+            Entity entity = level == null ? null : level.getEntity(id);
+            boolean mine = entity != null && player != null && entity.getSelfAndPassengers().anyMatch(player::equals);
+            own |= mine;
+            if (whole == null || piece == null || !piece.placed()) {
+                continue;
+            }
+            Track track = TRACKS.get(id);
+            if (track != null && track.ship == whole.id()) {
+                Track there = new Track(piece.id());
+                there.queued.addAll(track.queued);
+                there.shown = track.shown;
+                TRACKS.put(id, there);
+            }
+            if (entity != null) {
+                PlotShift shift = PlotShift.between(whole.anchor(), piece.anchor());
+                if (entity instanceof SeatEntity seat) {
+                    seat.part(shift);
+                }
+                ShipRides.part(entity, piece, shift);
+            }
+            if (mine) {
+                told = null; // the server is told anew where they are
+                if (piece.berthed()) {
+                    SeamView.crossed();
+                }
+            }
+        }
+        return own;
     }
 
     /**

@@ -1,0 +1,56 @@
+{
+  "variants": {
+    "facing=up,fired=false": {
+      "model": "worldengine:block/decoupler"
+    },
+    "facing=up,fired=true": {
+      "model": "worldengine:block/decoupler_fired"
+    },
+    "facing=down,fired=false": {
+      "model": "worldengine:block/decoupler",
+      "x": 180
+    },
+    "facing=down,fired=true": {
+      "model": "worldengine:block/decoupler_fired",
+      "x": 180
+    },
+    "facing=north,fired=false": {
+      "model": "worldengine:block/decoupler",
+      "x": 90
+    },
+    "facing=north,fired=true": {
+      "model": "worldengine:block/decoupler_fired",
+      "x": 90
+    },
+    "facing=south,fired=false": {
+      "model": "worldengine:block/decoupler",
+      "x": 90,
+      "y": 180
+    },
+    "facing=south,fired=true": {
+      "model": "worldengine:block/decoupler_fired",
+      "x": 90,
+      "y": 180
+    },
+    "facing=west,fired=false": {
+      "model": "worldengine:block/decoupler",
+      "x": 90,
+      "y": 270
+    },
+    "facing=west,fired=true": {
+      "model": "worldengine:block/decoupler_fired",
+      "x": 90,
+      "y": 270
+    },
+    "facing=east,fired=false": {
+      "model": "worldengine:block/decoupler",
+      "x": 90,
+      "y": 90
+    },
+    "facing=east,fired=true": {
+      "model": "worldengine:block/decoupler_fired",
+      "x": 90,
+      "y": 90
+    }
+  }
+}

@@ -108,10 +108,11 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
         boolean oit = Minecraft.getInstance().gameRenderer.useImprovedTransparency();
         boolean cameraInWater = inWater(cam.x, cam.y, cam.z);
         List<Submit> afterWater = new ArrayList<>();
+        Vantage vantage = new Vantage(Minecraft.getInstance().level, cam, partialTick);
         for (ClientShip ship : ClientShips.all()) {
             ship.takeMeshes();
-            PoseTrack.Pose pose = ship.track.at(partialTick);
-            if (pose == null || ship.meshes().isEmpty() && ship.blockEntities().isEmpty()) {
+            PoseTrack.Pose pose = vantage.of(ship);
+            if (pose == null || ship.meshes().isEmpty() && ship.blockEntities().isEmpty() && !ship.parting()) {
                 continue;
             }
             Quaterniond rotation = new Quaterniond(pose.qx(), pose.qy(), pose.qz(), pose.qw());
@@ -153,7 +154,7 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
             }
             submitBlockEntities(ship, pose, rotation, matrix, local, camera, partialTick, collector);
             Plumes.submit(ship, matrix, partialTick, collector);
-            if (!visible.isEmpty()) {
+            if (!visible.isEmpty() || ship.parting()) {
                 MovingParts.submit(ship, matrix, partialTick, collector);
                 HoldView.submit(ship, pose, matrix, new Vec3(local.x, local.y, local.z), partialTick,
                         Minecraft.getInstance().level, collector);

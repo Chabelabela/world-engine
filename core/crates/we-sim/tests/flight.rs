@@ -654,6 +654,35 @@ fn a_ship_that_comes_apart_in_orbit_stays_there_in_two() {
 }
 
 #[test]
+fn a_push_moves_and_turns_a_ship_in_both_frames() {
+    // At the middle of its side, across, and at the end of its arm, which also turns it.
+    for (at, turns) in [([1.5, 1.5, 0.0], false), ([1.5, 3.0, 0.0], true)] {
+        let (mut sim, _) = in_orbit(3_000.0);
+        sim.rebuild_ship(ID, &cube(3)).unwrap();
+        let rotation = quat([1.0, 0.0, 1.0], 0.7);
+        let orbit = sim.orbiting(ID).unwrap().orbit;
+        sim.put_in_orbit(ID, &orbit, rotation, [0.0; 3]).unwrap();
+        let mass = sim.world().ship_mass(ID).unwrap().mass;
+        sim.push_ship(ID, [0.0, 0.0, 2.0 * mass], at).unwrap();
+        let after = sim.orbiting(ID).unwrap();
+        let gained = glam::DVec3::from(after.orbit.velocity) - glam::DVec3::from(orbit.velocity);
+        assert!((gained - turn(rotation, [0.0, 0.0, 2.0])).length() < 1e-9);
+        assert_eq!(glam::DVec3::from(after.spin).length() > 0.1, turns);
+
+        let mut world = we_physics::World::new();
+        world
+            .add_ship(1, &ShipMotion::at([0.0, 500.0, 0.0]), &cube(3))
+            .unwrap();
+        world.push_ship(1, [0.0, 0.0, 2.0 * mass], at).unwrap();
+        let motion = world.ship(1).unwrap().motion;
+        assert!((motion.linvel[2] - 2.0).abs() < 1e-9);
+        assert_eq!(motion.angvel[0].abs() > 0.1, turns);
+        assert!(world.push_ship(2, [0.0; 3], at).is_err());
+        assert!(world.push_ship(1, [f64::NAN, 0.0, 0.0], at).is_err());
+    }
+}
+
+#[test]
 fn a_ship_holds_every_direction_in_both_frames() {
     let steering = Steering {
         torque: 2.0e6,

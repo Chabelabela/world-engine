@@ -38,7 +38,7 @@ final class PartSound extends AbstractTickableSoundInstance {
             switch (this) {
                 case THRUSTERS -> {
                     for (ShipParts.Thruster t : ship.parts.thrusters()) {
-                        running.add(t.x(), t.y(), t.z(), ship.fed() ? t.power(ship.throttle()) : 0);
+                        running.add(t.x(), t.y(), t.z(), ship.power(t));
                     }
                 }
                 case PROPELLERS -> {
@@ -47,9 +47,8 @@ final class PartSound extends AbstractTickableSoundInstance {
                     }
                 }
                 case JETS -> {
-                    boolean on = ship.fed() && !(ship.command().equals(Vec3i.ZERO) && ship.push().equals(Vec3i.ZERO));
                     for (ShipParts.Jets j : ship.parts.jets()) {
-                        running.add(j.x(), j.y(), j.z(), on ? 1 : 0);
+                        running.add(j.x(), j.y(), j.z(), ship.hisses(j) ? 1 : 0);
                     }
                 }
             }

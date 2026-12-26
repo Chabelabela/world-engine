@@ -332,6 +332,20 @@ impl Sim {
         Ok(())
     }
 
+    /// As [`World::push_ship`], in whichever frame the ship is.
+    pub fn push_ship(
+        &mut self,
+        id: u32,
+        impulse: [f64; 3],
+        at: [f64; 3],
+    ) -> Result<(), PhysicsError> {
+        self.world.push_ship(id, impulse, at)?;
+        if self.orbiters.contains_key(&id) {
+            self.gather(id)?;
+        }
+        Ok(())
+    }
+
     /// As [`World::rebuild_ship`].
     pub fn rebuild_ship(&mut self, id: u32, blocks: &[ShipBlock]) -> Result<(), PhysicsError> {
         self.world.rebuild_ship(id, blocks)?;

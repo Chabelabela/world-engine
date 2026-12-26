@@ -18,6 +18,7 @@ import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.netty.buffer.Unpooled;
+import java.util.Arrays;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -56,7 +57,7 @@ public class RocketGameTests {
             FlightGameTests.set(deck, 0, -2, 1, Blocks.AIR.defaultBlockState()); // no more of what never ends
             deck.ship.setControls(1, true);
             deck.tick(5);
-            helper.assertTrue(!deck.ship.fed() && !deck.ship.burns() && velocity(deck.ship).length() < 1e-6,
+            helper.assertTrue(deck.ship.fed() == 0 && !deck.ship.burns() && velocity(deck.ship).length() < 1e-6,
                     "nothing to burn: " + velocity(deck.ship));
             deck.ship.setControls(0, true);
             deck.tick(3);
@@ -87,7 +88,7 @@ public class RocketGameTests {
             }
 
             deck.tick(30);
-            helper.assertTrue(deck.ship.propellant().usable() < 1 && !deck.ship.fed() && !deck.ship.burns(), "empty: "
+            helper.assertTrue(deck.ship.propellant().usable() < 1 && deck.ship.fed() == 0 && !deck.ship.burns(), "empty: "
                     + deck.ship.propellant().usable());
             double wanted = ShipParts.Engine.THRUSTER.gas * Math.log(full / (full - 2 * FULL));
             Vec3 fast = velocity(deck.ship);
@@ -99,7 +100,7 @@ public class RocketGameTests {
             // A new tank is full, those it had stay empty; without one of the two, nothing burns.
             FlightGameTests.set(deck, 0, 0, 1, WorldEngineBlocks.fuelTank().defaultBlockState());
             deck.tick(5);
-            helper.assertTrue(!deck.ship.fed() && velocity(deck.ship).distanceTo(fast) < 1e-3, "nothing to burn it with");
+            helper.assertTrue(deck.ship.fed() == 0 && velocity(deck.ship).distanceTo(fast) < 1e-3, "nothing to burn it with");
             FlightGameTests.set(deck, 0, 1, 1, WorldEngineBlocks.oxidizerTank().defaultBlockState());
             deck.tick(5);
             helper.assertTrue(velocity(deck.ship).y > fast.y + 5, "it burns again: " + velocity(deck.ship));
@@ -137,7 +138,7 @@ public class RocketGameTests {
         for (int way = 0; way < 27; way++) {
             Vec3i turn = new Vec3i(way / 9 - 1, way / 3 % 3 - 1, way % 3 - 1);
             ShipPayloads.Controls told = new ShipPayloads.Controls(7, 0.5F, true, Helm.MIDSHIPS, 12_300, 9.8F, 0.5F,
-                    way % 2 == 0, turn, new Vec3i(-turn.getZ(), turn.getX(), -turn.getY()));
+                    way % 3 == 0 ? ShipParts.ALL_FED : way, turn, new Vec3i(-turn.getZ(), turn.getX(), -turn.getY()));
             ShipPayloads.Controls.CODEC.encode(buf, told);
             ShipPayloads.Controls read = ShipPayloads.Controls.CODEC.decode(buf);
             helper.assertTrue(read.equals(told), "told " + told + ", read " + read);
@@ -145,6 +146,10 @@ public class RocketGameTests {
         ShipPayloads.Gauges gauges = new ShipPayloads.Gauges(7, Float.NaN, 1, 2, 3, 4, 5, 6_000);
         ShipPayloads.Gauges.CODEC.encode(buf, gauges);
         helper.assertTrue(ShipPayloads.Gauges.CODEC.decode(buf).equals(gauges) && !buf.isReadable(), "the gauges too");
+        ShipPayloads.Parted.CODEC.encode(buf, new ShipPayloads.Parted(7, 300, new int[] {1, 70_000}));
+        ShipPayloads.Parted parted = ShipPayloads.Parted.CODEC.decode(buf);
+        helper.assertTrue(parted.ship() == 7 && parted.piece() == 300 && !buf.isReadable()
+                && Arrays.equals(parted.riders(), new int[] {1, 70_000}), "and who goes with a piece");
         helper.succeed();
     }
 

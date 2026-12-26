@@ -133,7 +133,7 @@ public class OrbitGameTests {
     }
 
     /** Someone who sees the ship from wherever {@code player} is, and has their name. */
-    private static ShipSyncGameTests.Viewer viewer(Deck deck, ServerPlayer player) {
+    static ShipSyncGameTests.Viewer viewer(Deck deck, ServerPlayer player) {
         ShipSyncGameTests.Viewer viewer = new ShipSyncGameTests.Viewer(deck.level, Vec3.ZERO, player.getUUID()) {
             @Override
             public Vec3 position() {
@@ -216,9 +216,12 @@ public class OrbitGameTests {
                 deck.near(deck.ship.frame().origin(), Vec3.atLowerCornerOf(deck.ship.anchor()), 0, "its plot stays");
                 deck.near(deck.place(player), place, 1e-6, "the player stays");
                 deck.near(deck.place(pig), standing, 0.02, "the mob stays");
+                helper.assertTrue(below.copies.containsKey(id), "still seen from below, as near as it is");
+                below.viewDistance = 64;
+                tick(deck, day, ShipSync.TRACK_TICKS, pig);
                 helper.assertTrue(!below.copies.containsKey(id), "out of sight from below");
                 SpaceState later = state(deck.ship.inOrbit());
-                SpaceState coasted = orbits().propagate(0, is, 40 * TICK);
+                SpaceState coasted = orbits().propagate(0, is, (40 + ShipSync.TRACK_TICKS) * TICK);
                 // The last of the air slows it a little.
                 deck.near(place(later), place(coasted), 0.2, "it coasts");
 

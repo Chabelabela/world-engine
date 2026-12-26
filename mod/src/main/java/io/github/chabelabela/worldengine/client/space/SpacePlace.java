@@ -2,7 +2,6 @@ package io.github.chabelabela.worldengine.client.space;
 
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
 import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
-import io.github.chabelabela.worldengine.nativebridge.SpaceState;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
@@ -14,11 +13,6 @@ import org.joml.Vector3d;
 public record SpacePlace(int body, Vector3d place, Quaterniond turn, SpaceClock clock) {
     /** Where the centre of {@code body} is when the planets' clock says {@code planets}. */
     public static Vector3d centre(NativeOrbits orbits, int body, double planets) {
-        Vector3d centre = new Vector3d();
-        for (int b = body; orbits.body(b).parent() >= 0; b = orbits.body(b).parent()) {
-            SpaceState at = orbits.bodyState(b, planets);
-            centre.add(at.x(), at.y(), at.z());
-        }
-        return centre;
+        return new Vector3d(orbits.centre(body, planets));
     }
 }

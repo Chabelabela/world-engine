@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.content.DecouplerBlock;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
@@ -27,6 +28,7 @@ import io.github.chabelabela.worldengine.planet.SeamBands;
 import io.github.chabelabela.worldengine.ship.fly.PilotKeys;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
+import io.github.chabelabela.worldengine.ship.fly.ShipStages;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
@@ -34,9 +36,15 @@ import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.ride.ShipJump;
 import io.github.chabelabela.worldengine.ship.ride.ShipRides;
+import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -55,8 +63,10 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -76,7 +86,8 @@ import net.minecraft.world.phys.Vec3;
  * <ul>
  *   <li>takes the ships' latest motion from the physics thread into {@link Ships}, which is saved with the level;
  *   <li>takes what changed in the ships' plots: a ship whose shape or mass changed is built again for the physics
- *       world, where it is and moving as it was ({@link #takeChanges});
+ *       world, where it is and moving as it was ({@link #takeChanges}), and one whose blocks don't hold together any
+ *       more comes apart ({@link #comeApart});
  *   <li>gives the physics world the terrain and water around each ship, 16x16x16 section by section, sends a section again when
  *       a block in it changes, and drops it once no ship has needed it for {@link #FORGET_TICKS} ticks; chunks a
  *       ship needs are kept loaded and ticking (vanilla reports block changes only in ticking chunks);
@@ -119,6 +130,9 @@ public final class ShipHost implements AutoCloseable {
     public static final double GROUND_FROM = 1_200;
     /** Ground is made ready for a ship in orbit that will come down to it within this many seconds. */
     private static final double LANDING_SECONDS = 15;
+    /** Decouplers push what they let go of away at so many m/s, but each with at most so many N s. */
+    static final double APART = 1.5;
+    static final double DECOUPLER = 25_000;
     /** Farther than this from where its middle last was over a planet, a ship was put there. */
     private static final double PUT = 128;
     /** GameTest hosts' gravity everywhere: their level puts tests far from every planet. */
@@ -136,6 +150,11 @@ public final class ShipHost implements AutoCloseable {
         boolean body;
         /** Where liquids got to: there are none in a ship's blocks, the core keeps the water aboard. */
         final Set<BlockPos> liquids = new HashSet<>();
+        /** Where in the ship there was a block, by its packed place. */
+        final LongSet gone = new LongOpenHashSet();
+        /** The decouplers that were fired, and those that are to be, as they got a signal. */
+        final LongSet fired = new LongOpenHashSet();
+        final LongSet signals = new LongOpenHashSet();
     }
 
     private static TicketType shipTicket;
@@ -155,6 +174,8 @@ public final class ShipHost implements AutoCloseable {
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
     private final Map<Integer, Double> lastGravity = new HashMap<>();
     private final Map<Integer, Changes> changed = new TreeMap<>();
+    /** The ships that come apart in this tick, and into what. */
+    private final Map<ShipRecord, ShipPieces> apart = new LinkedHashMap<>();
     /** Sections of {@link #fed} that the physics world has as {@link GuessedGround}. */
     private final Set<Long> guessed = new HashSet<>();
     /** What the generator last said of the ground of chunks that weren't there. */
@@ -261,7 +282,7 @@ public final class ShipHost implements AutoCloseable {
         // Before vanilla confirms the players' own changes to them, which it does right after ticking the levels.
         ServerTickEvents.END_LEVEL_TICK.register(level -> {
             if (universe != null && universe.level == level) {
-                universe.takeChanges();
+                universe.takeChanges(false);
                 universe.sync.sendChanges();
             }
         });
@@ -399,6 +420,18 @@ public final class ShipHost implements AutoCloseable {
         ship.parts().set(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
                 pos.getZ() - ship.anchor().getZ(), now);
         changes.body |= !BlockShapes.sameBody(level, pos, old, now);
+        long cell = ShipCells.pack(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
+                pos.getZ() - ship.anchor().getZ());
+        if (now.isAir() && !(old.getBlock() instanceof LiquidBlock)) {
+            changes.gone.add(cell);
+        }
+        if (old.getBlock() instanceof DecouplerBlock && old.is(now.getBlock()) && !old.getValue(DecouplerBlock.FIRED)) {
+            if (now.getValue(DecouplerBlock.FIRED)) {
+                changes.fired.add(cell);
+            } else if (now.getValue(DecouplerBlock.POWERED) && !old.getValue(DecouplerBlock.POWERED)) {
+                changes.signals.add(cell);
+            }
+        }
         ships.setDirty();
         sync.onBlockUpdated(pos);
     }
@@ -440,6 +473,11 @@ public final class ShipHost implements AutoCloseable {
     /** Whether the physics world has the terrain of the section that block column (x, z) is in at height {@code y}. */
     public boolean hasTerrain(double x, double y, double z) {
         return fed.containsKey(SectionPos.asLong(BlockPos.containing(x, y, z)));
+    }
+
+    /** For tests: waits until the physics world has done all it was told. */
+    public void settle() {
+        physics.ask(world -> true);
     }
 
     /** The number of terrain sections the physics world has. */
@@ -493,7 +531,9 @@ public final class ShipHost implements AutoCloseable {
         }
         ShipBlocks blocks = new ShipBlocks();
         ship.parts().clear();
-        if (!readPlot(ship, blocks, null, null)) {
+        boolean solid = readPlot(ship, blocks, null, null);
+        restage(ship);
+        if (!solid) {
             WorldEngineMod.LOGGER.error("Ship {}'s plot {} has nothing to collide with; forgetting the ship", id,
                     ship.plot());
             ships.remove(id);
@@ -578,9 +618,10 @@ public final class ShipHost implements AutoCloseable {
 
     /**
      * Takes what changed in the ships' plots since the last time: liquids run off, and ships whose shape or mass
-     * changed are built again.
+     * changed are built again. Those that may come apart by it wait for the next tick to {@code begin}, right after:
+     * then decouplers with a signal are fired too, and what doesn't hold together any more is kept in {@link #apart}.
      */
-    void takeChanges() {
+    void takeChanges(boolean begin) {
         if (changed.isEmpty()) {
             return;
         }
@@ -598,19 +639,94 @@ public final class ShipHost implements AutoCloseable {
         }
         for (int id : List.copyOf(changed.keySet())) {
             ShipRecord ship = ships.get(id);
-            if (ship == null || !changed.get(id).body) {
+            Changes changes = changed.get(id);
+            if (ship != null && begin) {
+                for (long cell : changes.signals.toLongArray()) {
+                    ShipFlight.fire(level, ship, ship.parts().stages().with(cell));
+                }
+                changes.signals.clear();
+            }
+            boolean loose = ship != null && (!changes.fired.isEmpty() || mayComeLoose(ship, changes.gone));
+            if (ship == null || !changes.body && !loose && changes.signals.isEmpty()) {
                 changed.remove(id);
-            } else if (ticks - built.getOrDefault(id, Long.MIN_VALUE / 2) > ship.blockCount() / BLOCKS_PER_TICK) {
+            } else if ((begin || !loose && changes.signals.isEmpty()) && (!changes.fired.isEmpty()
+                    || ticks - built.getOrDefault(id, Long.MIN_VALUE / 2) > ship.blockCount() / BLOCKS_PER_TICK)) {
                 changed.remove(id);
                 built.put(id, ticks);
-                rebuild(ship);
+                ShipPieces pieces = loose ? new ShipPieces(blocksOf(ship), changes.fired, (cell, state) ->
+                        BlockShapes.collides(level, at(ship, cell), state)) : null;
+                if (pieces != null && !pieces.pieces().isEmpty() && !pieces.whole()) {
+                    apart.put(ship, pieces);
+                } else if (changes.body) {
+                    rebuild(ship);
+                } else {
+                    restage(ship);
+                }
             }
         }
     }
 
+    private static BlockPos at(ShipRecord ship, long cell) {
+        return ship.anchor().offset(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell));
+    }
+
     /**
-     * Builds {@code ship}'s body again from its plot, moving as it was, with the water aboard where it was. A ship with nothing left is gone; one with
-     * nothing left to collide with falls apart.
+     * Whether something of {@code ship} may have come loose as its blocks at {@code gone} aren't there any more. It
+     * hasn't if around each of them those that were next to it still hang together, unless two of them were neighbours.
+     */
+    private boolean mayComeLoose(ShipRecord ship, LongSet gone) {
+        for (long cell : gone) {
+            Long2ObjectMap<BlockState> around = new Long2ObjectOpenHashMap<>();
+            for (BlockPos pos : BlockPos.betweenClosed(-1, -1, -1, 1, 1, 1)) {
+                long near = ShipCells.pack(ShipCells.x(cell) + pos.getX(), ShipCells.y(cell) + pos.getY(),
+                        ShipCells.z(cell) + pos.getZ());
+                BlockState state = level.getBlockState(at(ship, near));
+                if (!state.isAir()) {
+                    around.put(near, state);
+                }
+            }
+            if (around.containsKey(cell)) {
+                continue; // there is another one by now
+            }
+            Long2IntMap parts = ShipJoints.parts(around, ShipJoints::joined);
+            int part = -1;
+            for (Direction way : Direction.values()) {
+                long next = ShipJoints.next(cell, way);
+                int beside = parts.get(next);
+                if (gone.contains(next) && beside < 0 || beside >= 0 && part >= 0 && beside != part) {
+                    return true;
+                }
+                part = Math.max(part, beside);
+            }
+        }
+        return false;
+    }
+
+    /** The blocks of {@code ship}, by their packed places in it. */
+    private Long2ObjectMap<BlockState> blocksOf(ShipRecord ship) {
+        Long2ObjectMap<BlockState> blocks = new Long2ObjectOpenHashMap<>(ship.blockCount());
+        int[] min = ship.min();
+        int[] max = ship.max();
+        BlockPos anchor = ship.anchor();
+        for (BlockPos pos : BlockPos.betweenClosed(anchor.offset(min[0], min[1], min[2]),
+                anchor.offset(max[0], max[1], max[2]))) {
+            BlockState state = level.getBlockState(pos);
+            if (!state.isAir()) {
+                blocks.put(ShipCells.pack(pos.getX() - anchor.getX(), pos.getY() - anchor.getY(),
+                        pos.getZ() - anchor.getZ()), state);
+            }
+        }
+        return blocks;
+    }
+
+    /** Finds out anew how the parts of {@code ship} are held together. */
+    private void restage(ShipRecord ship) {
+        ship.parts().setStages(ship.parts().staged() ? ShipStages.of(blocksOf(ship)) : ShipStages.WHOLE);
+    }
+
+    /**
+     * Builds {@code ship}'s body again from its plot, moving as it was, with the water aboard where it was. A ship with
+     * nothing left is gone; one with nothing left to collide with falls apart.
      */
     private void rebuild(ShipRecord ship) {
         int id = ship.id();
@@ -635,11 +751,126 @@ public final class ShipHost implements AutoCloseable {
         }
         ship.setBox(low, high);
         ship.setBlockCount(blocks.size());
+        restage(ship);
         ship.weighedSince(physics.queuedTicks());
         physics.submit(world -> {
             world.rebuildShip(id, blocks);
             ship.setMass(world.shipMass(id));
         });
+    }
+
+    // ------------------------------------------------------------------------------------------------ coming apart
+
+    /**
+     * {@code ship} falls into {@code pieces}. The first goes on as the ship it was; each other one is a new ship in a plot
+     * of its own from now on, with the same places in it, and moves on from where it is as it moved. Whoever is aboard
+     * stays with what is next to them. Fired decouplers push apart what they held together, and crumbs become items.
+     *
+     * <p>The physics world has done all that was queued, and the ship's record is as of that.
+     */
+    private void comeApart(ShipRecord ship, ShipPieces pieces) {
+        List<ShipRecord> all = new ArrayList<>(List.of(ship));
+        Long2ObjectMap<BlockState> left = new Long2ObjectOpenHashMap<>();
+        pieces.pieces().forEach(piece -> left.putAll(piece.blocks()));
+        for (long cell : pieces.crumbs()) {
+            level.destroyBlock(at(ship, cell), true);
+        }
+        double ballast = ship.parts().ballastTanks() == 0 ? 0 : ship.ballast() / ship.parts().ballastTanks();
+        for (ShipPieces.Piece piece : pieces.pieces().subList(1, pieces.pieces().size())) {
+            ShipRecord other = ships.create(ship.anchorY(), piece.min(), piece.max(), piece.blocks().size(),
+                    ship.motion());
+            other.comeFrom(ship);
+            // Its body is made of what is in the old plot, as shapes may depend on neighbours; then all moves.
+            ShipBlocks blocks = new ShipBlocks();
+            boolean[] goes = new boolean[left.size()];
+            int i = 0;
+            for (var block : left.long2ObjectEntrySet()) {
+                long cell = block.getLongKey();
+                goes[i++] = piece.blocks().containsKey(cell);
+                BlockShapes.addToShip(blocks, ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell), level,
+                        at(ship, cell), block.getValue());
+            }
+            ShipAssembly.move(level, piece.blocks().keySet(), ship.anchor(), other.anchor());
+            piece.blocks().forEach((cell, state) -> {
+                other.parts().set(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell), state);
+                left.remove(cell);
+            });
+            restage(other);
+            other.propellant().takeOver(ship.propellant(), piece.blocks().keySet());
+            other.setBallast(ballast * other.parts().ballastTanks());
+            physics.submit(world -> {
+                world.splitShip(ship.id(), other.id(), blocks, goes);
+                if (time == null) {
+                    world.setShipGravity(other.id(), other.gravity());
+                }
+            });
+            added.add(other.id());
+            if (lastGood.containsKey(ship.id())) {
+                lastGood.put(other.id(), lastGood.get(ship.id()));
+            }
+            lastGravity.put(other.id(), other.gravity());
+            all.add(other);
+        }
+        changed.remove(ship.id()); // all that has just changed is known here
+        ship.setBallast(ballast * ship.parts().ballastTanks());
+        ship.setBox(pieces.pieces().getFirst().min(), pieces.pieces().getFirst().max());
+        ship.setBlockCount(pieces.pieces().getFirst().blocks().size());
+        restage(ship);
+        if (all.size() == 1) {
+            rebuild(ship);
+            return;
+        }
+        goOn(all, pieces.joints());
+        Map<ShipRecord, List<Entity>> moved = riders.part(ship, (place, on) -> all.get(pieces.at(place, on)),
+                player -> sync.sees(player.getUUID(), ship.id()));
+        for (ShipRecord other : all.subList(1, all.size())) {
+            sync.part(ship, other, moved.getOrDefault(other, List.of()));
+        }
+        for (ShipPieces.Joint joint : pieces.joints()) {
+            Vec3 middle = joint.middle().add(Vec3.atLowerCornerOf(ship.anchor()));
+            level.sendParticles(ParticleTypes.CLOUD, middle.x, middle.y, middle.z, Math.min(10 * joint.count(), 60),
+                    0.4 * Math.sqrt(joint.count()), 0.1, 0.4 * Math.sqrt(joint.count()), 0.05);
+        }
+        ships.setDirty();
+    }
+
+    /** The ships {@code all}, which were one, go on from where they are, pushed apart at {@code joints}. */
+    private void goOn(List<ShipRecord> all, List<ShipPieces.Joint> joints) {
+        record Now(ShipState state, ShipMass mass) {
+        }
+        for (ShipRecord ship : all) {
+            flight.shareTanks(ship); // first, as they weigh so much
+        }
+        List<Now> now = physics.ask(world -> {
+            for (ShipPieces.Joint joint : joints) {
+                int one = all.get(joint.one()).id();
+                int other = all.get(joint.other()).id();
+                double a = world.shipMass(one).mass();
+                double b = world.shipMass(other).mass();
+                Vec3 push = joint.way().scale(Math.min(a * b / (a + b) * APART, joint.count() * DECOUPLER));
+                Vec3 at = joint.middle();
+                world.pushShip(other, push.x, push.y, push.z, at.x, at.y, at.z);
+                world.pushShip(one, -push.x, -push.y, -push.z, at.x, at.y, at.z);
+            }
+            Map<Integer, ShipState> states = new HashMap<>();
+            world.ships().forEach(state -> states.put(state.id(), state));
+            return all.stream().map(ship -> new Now(states.get(ship.id()), world.shipMass(ship.id()))).toList();
+        });
+        if (now == null) {
+            return; // the world has stopped, and all ships with it
+        }
+        for (int i = 0; i < all.size(); i++) {
+            ShipRecord ship = all.get(i);
+            ShipState state = now.get(i).state();
+            ship.setMass(now.get(i).mass());
+            if (state.orbit() == null) {
+                ship.setMotion(state.motion());
+            } else {
+                ship.setOrbit(state.orbit(), state.motion());
+            }
+            ship.weighedSince(physics.queuedTicks());
+            put.put(ship.id(), physics.queuedTicks());
+        }
     }
 
     /** Removes ship {@code id} and clears its plot; false if there is no such ship. */
@@ -766,12 +997,17 @@ public final class ShipHost implements AutoCloseable {
         Collection<ShipRecord> all = ships.all();
         all.forEach(ShipRecord::nextTick);
         if (!stopped) {
-            takeChanges();
-            all = ships.all();
+            takeChanges(true);
+            if (!apart.isEmpty()) {
+                physics.ask(world -> true); // so that they are where the physics world has them
+            }
         }
         if (!stopped && takeMotions()) {
             ships.setDirty();
         }
+        apart.forEach(this::comeApart);
+        apart.clear();
+        all = ships.all();
         if (!stopped && seams != null) {
             for (ShipRecord ship : all) {
                 if (added.contains(ship.id()) && !(time != null && handOver(ship)) && ship.orbit() == null) {
