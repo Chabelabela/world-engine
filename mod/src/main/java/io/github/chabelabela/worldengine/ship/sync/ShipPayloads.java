@@ -1,9 +1,12 @@
 package io.github.chabelabela.worldengine.ship.sync;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.content.ParachuteBlock;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
+import io.github.chabelabela.worldengine.nativebridge.ShipAir;
 import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.SkinHeat;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
@@ -50,6 +53,7 @@ public final class ShipPayloads {
         PayloadTypeRegistry.clientboundPlay().register(Riders.TYPE, Riders.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(PlaceAboard.TYPE, PlaceAboard.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Controls.TYPE, Controls.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Slipstream.TYPE, Slipstream.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Gauges.TYPE, Gauges.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Jump.TYPE, Jump.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Handoff.TYPE, Handoff.CODEC);
@@ -618,6 +622,62 @@ public final class ShipPayloads {
 
         @Override
         public Type<Controls> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * How a ship goes through the air, while that shows, as it is hot or fills a parachute: the way it goes along its own
+     * axes, each -100 to 100, and its {@code speed} in m/s, both 0 while nothing shows; its {@code hottest} skin, in tens
+     * of kelvin; how close the worst of it is to what it stands, in percent; and how brightly the air glows, 0 to 255.
+     */
+    public record Slipstream(int ship, Vec3i way, int speed, int hottest, int strain, int glow)
+            implements CustomPacketPayload {
+        public static final Type<Slipstream> TYPE = new Type<>(WorldEngineMod.id("ship_slipstream"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Slipstream> CODEC = CustomPacketPayload.codec(
+                Slipstream::write, Slipstream::read);
+        /** Air glows as brightly as it can that gives a ship's skin so much heat, in W/m². */
+        private static final double BRIGHTEST = 3.0e6;
+        /** Only air this hot glows, in kelvin. */
+        private static final double GLOWS = 1_000;
+
+        /** How {@code ship} goes through the air now. */
+        public static Slipstream of(ShipRecord ship) {
+            ShipAir air = ship.air();
+            SkinHeat skin = ship.skin();
+            double speed = air.speed();
+            if (speed < 0.5 || skin.hottest() == 0 && ship.parts().parachutes(ParachuteBlock.Canopy.OPEN) == 0) {
+                return new Slipstream(ship.id(), Vec3i.ZERO, 0, Math.round((float) skin.hottest() / 10),
+                        percent(skin.strain()), 0);
+            }
+            double glow = Math.sqrt(Math.clamp(air.heat(skin.air() - GLOWS) / BRIGHTEST, 0, 1));
+            return new Slipstream(ship.id(), new Vec3i(percent(air.vx() / speed), percent(air.vy() / speed),
+                    percent(air.vz() / speed)), (int) Math.ceil(speed), Math.round((float) skin.hottest() / 10),
+                    percent(skin.strain()), (int) Math.round(255 * glow));
+        }
+
+        private static int percent(double share) {
+            return (int) Math.round(100 * Math.min(share, 100));
+        }
+
+        private void write(RegistryFriendlyByteBuf buf) {
+            buf.writeVarInt(ship);
+            buf.writeByte(way.getX());
+            buf.writeByte(way.getY());
+            buf.writeByte(way.getZ());
+            buf.writeVarInt(speed);
+            buf.writeVarInt(hottest);
+            buf.writeVarInt(strain);
+            buf.writeByte(glow);
+        }
+
+        private static Slipstream read(RegistryFriendlyByteBuf buf) {
+            return new Slipstream(buf.readVarInt(), new Vec3i(buf.readByte(), buf.readByte(), buf.readByte()),
+                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUnsignedByte());
+        }
+
+        @Override
+        public Type<Slipstream> type() {
             return TYPE;
         }
     }

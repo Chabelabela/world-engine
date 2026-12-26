@@ -135,6 +135,11 @@ impl Afloat {
         pumped: 0.0,
         hull: 0,
     };
+
+    /// Whether the ship is in the water.
+    pub(crate) fn wet(&self) -> bool {
+        self.displaced > 0.0
+    }
 }
 
 /// What water does to a ship in one step.

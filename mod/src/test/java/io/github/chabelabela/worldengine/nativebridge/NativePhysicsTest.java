@@ -165,7 +165,7 @@ class NativePhysicsTest {
         try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
             // A terrain section that is only a slab floor, and a top slab dropped on it.
             world.setSection(0, 0, 0, new TerrainSection().box(0, 0, 0, 16, 0.5, 16));
-            world.addShip(1, ShipMotion.at(6, 3, 6), new ShipBlocks().boxes(0, 0, 0, 1250, 0, 0.5, 0, 1, 1, 1));
+            world.addShip(1, ShipMotion.at(6, 3, 6), new ShipBlocks().boxes(0, 0, 0, Matter.of(1250), 0, 0.5, 0, 1, 1, 1));
             for (int i = 0; i < 10; i++) {
                 world.step(60);
             }
@@ -204,7 +204,7 @@ class NativePhysicsTest {
         assertThrows(NativeCoreException.class,
                 () -> world.addShip(3, ShipMotion.at(0, 0, 0), new ShipBlocks().full(0, 0, 0, -1)));
         assertThrows(NativeCoreException.class, () -> world.step(601));
-        assertThrows(IllegalArgumentException.class, () -> new ShipBlocks().boxes(0, 0, 0, 1, 0, 0, 0, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> new ShipBlocks().boxes(0, 0, 0, Matter.of(1), 0, 0, 0, 1, 1));
         assertThrows(IllegalArgumentException.class, () -> new TerrainSection().full(16, 0, 0));
         world.close();
         world.close();
@@ -225,7 +225,7 @@ class NativePhysicsTest {
     @Test
     void aBlockThatDoesntCollideStillWeighs() {
         try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
-            world.addShip(1, ShipMotion.at(0, 50, 0), new ShipBlocks().full(1, 0, 0, 1).empty(0, 0, 0, 1));
+            world.addShip(1, ShipMotion.at(0, 50, 0), new ShipBlocks().full(1, 0, 0, 1).empty(0, 0, 0, Matter.of(1)));
             ShipMass m = world.shipMass(1);
             assertEquals(2, m.mass(), 1e-12);
             assertEquals(1.0, m.cx(), 1e-12);
@@ -238,7 +238,7 @@ class NativePhysicsTest {
         for (int i = 0; i < ShipBlocks.MAX_BLOCKS; i++) {
             blocks.full(i % 256, i / 65_536, (i / 256) % 256, 1);
         }
-        assertThrows(IllegalStateException.class, () -> blocks.boxes(0, 0, 0, 1, 0, 0, 0, 1, 1, 1));
+        assertThrows(IllegalStateException.class, () -> blocks.boxes(0, 0, 0, Matter.of(1), 0, 0, 0, 1, 1, 1));
         assertThrows(IllegalStateException.class, () -> blocks.full(0, 0, 0, 1));
         assertEquals(ShipBlocks.MAX_BLOCKS, blocks.size());
         assertEquals(0, blocks.boxCount());

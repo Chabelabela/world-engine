@@ -2,6 +2,8 @@ package io.github.chabelabela.worldengine.ship.fly;
 
 import io.github.chabelabela.worldengine.content.DecouplerBlock;
 import io.github.chabelabela.worldengine.content.LandingLegBlock;
+import io.github.chabelabela.worldengine.content.ParachuteBlock;
+import io.github.chabelabela.worldengine.content.ParachuteBlock.Canopy;
 import io.github.chabelabela.worldengine.nativebridge.Afloat;
 import io.github.chabelabela.worldengine.nativebridge.FlightParts;
 import io.github.chabelabela.worldengine.nativebridge.ShipFittings;
@@ -35,9 +37,12 @@ import net.minecraft.world.phys.Vec3;
 public final class ShipFlight {
     /** The throttle goes from nothing to full in this many ticks. */
     static final int THROTTLE_TICKS = 20;
+    /** A parachute opens once its ship is no faster than this through the air, in m/s, which presses so hard, in Pa. */
+    public static final double OPENS_AT = 250;
+    private static final double OPENS_IN = 20;
 
     /** All that decides what a ship has at work to fly; {@code parts} is its {@link ShipParts#version}. */
-    private record Working(int parts, float throttle, boolean braked) {
+    private record Working(int parts, float throttle, boolean braked, double pull) {
     }
 
     /** All that decides how it is steered. */
@@ -132,18 +137,21 @@ public final class ShipFlight {
         if (gear) {
             fold(ship);
         }
-        if (stage != null && !fire(level, ship, parts.stages().next())
-                && stage.getFirstPassenger() instanceof ServerPlayer pilot) {
+        if (stage != null && !fire(level, ship, parts.stages().next()) && !setParachutes(ship, Canopy.PACKED,
+                Canopy.READY) && stage.getFirstPassenger() instanceof ServerPlayer pilot) {
             pilot.sendOverlayMessage(Component.translatable("hud.worldengine.no_stage"));
+        }
+        if (ship.air().speed() <= OPENS_AT && ship.air().press() >= OPENS_IN) {
+            setParachutes(ship, Canopy.READY, Canopy.OPEN);
         }
         giveTanks(memory, ship);
 
         int id = ship.id();
         Working working = new Working(parts.version(), Math.max(throttle, 0),
-                !piloted || throttle == 0 && lever < 0);
+                !piloted || throttle == 0 && lever < 0, pull(ship));
         if (!working.equals(memory.working)) {
             memory.working = working;
-            FlightParts flight = parts.flight(working.throttle, working.braked ? 1 : 0);
+            FlightParts flight = parts.flight(working.throttle, working.braked ? 1 : 0, working.pull);
             physics.submit(world -> world.setShipParts(id, flight));
         }
         Steered steered = new Steered(parts.version(), assist, unit(command), unit(push));
@@ -178,6 +186,30 @@ public final class ShipFlight {
                 LandingLegBlock.fold(level, pos, state, out);
             }
         }
+    }
+
+    /** What the parachutes of {@code ship} pull with at most, in newtons; it changes in steps as the ship gets lighter. */
+    private static double pull(ShipRecord ship) {
+        if (ship.mass() == null || ship.parts().parachutes(Canopy.OPEN) == 0) {
+            return 0;
+        }
+        return ShipParts.PARACHUTES_BRAKE * Math.exp(Math.round(20 * Math.log(ship.mass().mass())) / 20.0);
+    }
+
+    /** All parachutes of {@code ship} that are {@code from} are {@code to} from now on; false if there are none. */
+    private boolean setParachutes(ShipRecord ship, Canopy from, Canopy to) {
+        if (ship.parts().parachutes(from) == 0) {
+            return false;
+        }
+        for (var parachute : List.copyOf(ship.parts().parachutes().entrySet())) {
+            long cell = parachute.getKey();
+            BlockPos pos = ship.anchor().offset(ShipCells.x(cell), ShipCells.y(cell), ShipCells.z(cell));
+            BlockState state = level.getBlockState(pos);
+            if (parachute.getValue() == from && state.getBlock() instanceof ParachuteBlock) {
+                ParachuteBlock.set(level, pos, state, to);
+            }
+        }
+        return true;
     }
 
     /**

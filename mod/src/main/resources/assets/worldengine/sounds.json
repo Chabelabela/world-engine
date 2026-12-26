@@ -27,5 +27,15 @@
         "attenuation_distance": 24
       }
     ]
+  },
+  "hot_air": {
+    "subtitle": "subtitles.worldengine.hot_air",
+    "sounds": [
+      {
+        "name": "minecraft:item/elytra/elytra_loop",
+        "pitch": 0.6,
+        "attenuation_distance": 128
+      }
+    ]
   }
 }

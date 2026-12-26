@@ -26,6 +26,7 @@ mod air;
 mod blocks;
 mod floating;
 mod flying;
+mod heat;
 mod hull;
 mod level;
 mod parts;
@@ -42,6 +43,7 @@ pub use blocks::{
 pub use floating::{
     Afloat, Ballast, Fittings, PROPELLER_SPEED, Propeller, Pump, Rudder, WATER_DENSITY,
 };
+pub use heat::{SkinHeat, stopped};
 pub use parts::{
     Chute, ENDLESS, Engine, Jet, Leg, OXIDIZER_SHARE, Parts, Propellant, Surface, Tank,
 };

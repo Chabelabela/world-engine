@@ -197,7 +197,7 @@ public class WeightGameTests {
 
                 // The engines hold the ship up again.
                 deck.ship.setControls(1, true);
-                OrbitGameTests.tick(deck, day, 60, all);
+                OrbitGameTests.tick(deck, day, 40, all);
                 double before = deck.ship.motion().vy();
                 OrbitGameTests.tick(deck, day, 1, all);
                 helper.assertTrue(deck.ship.motion().vy() - before > 0.2, "they push hard");

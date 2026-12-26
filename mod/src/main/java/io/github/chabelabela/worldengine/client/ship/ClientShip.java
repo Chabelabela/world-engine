@@ -95,6 +95,9 @@ final class ClientShip implements RideShip, AutoCloseable {
     /** What makes it fly: those of its blocks that burn and turn it. */
     final ShipParts parts = new ShipParts();
     final Undercarriage undercarriage = new Undercarriage();
+    /** The air it flies through, and its parachutes in that. */
+    final HotAir air = new HotAir();
+    final Canopies canopies = new Canopies();
     private final PlotChunks plots;
     private ShipPayloads.Controls controls;
     private static final double[] NO_WATER = new double[0];
@@ -247,6 +250,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         helmBefore = whole.helmBefore;
         turned = whole.turned;
         turnedBefore = whole.turnedBefore;
+        air.partFrom(whole.air);
         skyMax = whole.skyMax;
         outsideBlock = whole.outsideBlock;
         lightSampled = whole.lightSampled;
@@ -570,6 +574,7 @@ final class ClientShip implements RideShip, AutoCloseable {
         if (!complete && receivedSections >= expectedSections) {
             complete = true;
             restage();
+            air.reshape();
             return copy.hash() != expectedHash;
         }
         return false;
@@ -632,6 +637,7 @@ final class ClientShip implements RideShip, AutoCloseable {
                 }
             }
         }
+        air.reshape();
         failed = false;
         fitBox(level);
         refreshBlockEntity(x, y, z, level, false);
@@ -671,7 +677,7 @@ final class ClientShip implements RideShip, AutoCloseable {
     }
 
     /** The copy's sections with the guesses in them, for another thread to read. */
-    private Long2ObjectMap<BlockState[]> sections() {
+    Long2ObjectMap<BlockState[]> sections() {
         Long2ObjectMap<BlockState[]> sections = copy.sections();
         LongSet guessedIn = new LongOpenHashSet();
         for (Long2ObjectMap.Entry<Guess> entry : guesses.long2ObjectEntrySet()) {

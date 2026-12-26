@@ -13,6 +13,14 @@ public record ShipAir(double density, double pressure, double temperature, doubl
         return Math.sqrt(vx * vx + vy * vy + vz * vz);
     }
 
+    /**
+     * What heat gets into whatever meets it squarely, in W/m², if that is {@code colder} by so many kelvin than the air
+     * that is stopped there ({@link SkinHeat#air}): what the core gives a ship's skin.
+     */
+    public double heat(double colder) {
+        return 0.002 * density * 8.5 * speed() * 1005 * colder;
+    }
+
     /** How hard it presses against what goes through it, ½ρv², in Pa. */
     public double press() {
         return density / 2 * (vx * vx + vy * vy + vz * vz);

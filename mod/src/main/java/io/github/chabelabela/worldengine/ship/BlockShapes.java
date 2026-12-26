@@ -61,7 +61,7 @@ public final class BlockShapes {
         if (a.isAir() || b.isAir()) {
             return a.isAir() && b.isAir();
         }
-        if (BlockMasses.density(a) != BlockMasses.density(b)) {
+        if (!BlockMatter.same(a, b)) {
             return false;
         }
         VoxelShape one = a.getCollisionShape(level, pos);
@@ -75,17 +75,17 @@ public final class BlockShapes {
 
     /**
      * Adds the block {@code state} at {@code pos} to {@code blocks} as ship block ({@code x}, {@code y}, {@code z}),
-     * with its mass. Returns true if it collides.
+     * with what it is made of. Returns true if it collides.
      */
     public static boolean addToShip(ShipBlocks blocks, int x, int y, int z, BlockGetter level, BlockPos pos,
             BlockState state) {
         List<AABB> boxes = boxes(level, pos, state);
         if (boxes == null) {
-            blocks.full(x, y, z, BlockMasses.mass(state, 1));
+            blocks.full(x, y, z, BlockMatter.of(state, 1));
             return true;
         }
         if (boxes.isEmpty()) {
-            blocks.empty(x, y, z, BlockMasses.mass(state, 0));
+            blocks.empty(x, y, z, BlockMatter.of(state, 0));
             return false;
         }
         double[] minMax = new double[6 * boxes.size()];
@@ -95,7 +95,7 @@ public final class BlockShapes {
             System.arraycopy(new double[] {b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ}, 0, minMax, 6 * i, 6);
             volume += b.getXsize() * b.getYsize() * b.getZsize();
         }
-        blocks.boxes(x, y, z, BlockMasses.mass(state, volume), minMax);
+        blocks.boxes(x, y, z, BlockMatter.of(state, volume), minMax);
         return true;
     }
 

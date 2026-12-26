@@ -386,6 +386,7 @@ fn a_plane_flies() {
     for x in (-11..0).chain(2..13) {
         for z in 9..11 {
             blocks.push(ShipBlock {
+                limit: f64::INFINITY,
                 pos: [x, 0, z],
                 mass: 90.0,
                 shape: BlockShape::Boxes(vec![Cuboid::new([0.0, 0.4, 0.0], [1.0, 0.6, 1.0])]),

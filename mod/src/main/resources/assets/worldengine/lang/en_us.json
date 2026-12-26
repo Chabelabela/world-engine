@@ -91,7 +91,17 @@
   "hud.worldengine.no_tanks": "No tanks",
   "subtitles.worldengine.gas_jets": "Gas jets hiss",
   "block.worldengine.decoupler": "Decoupler",
-  "key.worldengine.stage": "Drop Stage",
+  "key.worldengine.stage": "Drop Stage / Parachutes",
   "hud.worldengine.stages": "Stages to drop",
-  "hud.worldengine.no_stage": "Nothing left to drop"
+  "hud.worldengine.no_stage": "Nothing left to drop or open",
+  "block.worldengine.heat_shield": "Heat Shield",
+  "block.worldengine.parachute": "Parachute",
+  "hud.worldengine.skin": "Hottest skin",
+  "hud.worldengine.parachutes": "Parachutes",
+  "hud.worldengine.parachutes.packed": "%s packed",
+  "hud.worldengine.parachutes.ready": "%s waiting",
+  "hud.worldengine.parachutes.open": "%s open",
+  "subtitles.worldengine.hot_air": "Air roars past",
+  "gamerule.worldengine.ship_damage": "Ships take damage",
+  "gamerule.worldengine.ship_damage.description": "Ships, and whoever stands out on them, burn in hot air"
 }

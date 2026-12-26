@@ -95,6 +95,13 @@ public final class ClientShips {
                 ship.setControls(payload);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Slipstream.TYPE, (payload, context) -> {
+            currentLevel();
+            ClientShip ship = SHIPS.get(payload.ship());
+            if (ship != null) {
+                ship.air.tell(payload);
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(ShipPayloads.Gauges.TYPE, (payload, context) -> {
             currentLevel();
             ClientShip ship = SHIPS.get(payload.ship());
@@ -530,6 +537,8 @@ public final class ClientShips {
         for (ClientShip ship : SHIPS.values()) {
             ship.tick(now, ticks, settings, camera);
             if (!minecraft.isPaused()) {
+                ship.air.tick(ship);
+                ship.canopies.tick(ship);
                 Plumes.tick(ship, now, minecraft.gameRenderer.mainCamera().position());
                 MovingParts.tick(ship, now, minecraft.gameRenderer.mainCamera().position());
                 ship.roar(minecraft.getSoundManager());

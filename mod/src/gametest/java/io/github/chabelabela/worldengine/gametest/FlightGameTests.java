@@ -78,7 +78,7 @@ public class FlightGameTests {
     }
 
     /** {@code player} uses block (x, y, z) of the ship with an empty hand, from above. */
-    private static void use(Deck deck, ServerPlayer player, int x, int y, int z) {
+    static void use(Deck deck, ServerPlayer player, int x, int y, int z) {
         BlockPos pos = deck.ship.anchor().offset(x, y, z);
         player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,
                 new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false), 1));
@@ -130,7 +130,7 @@ public class FlightGameTests {
         helper.assertTrue(parts.version() == version, "nothing changed");
         helper.assertTrue(parts.burns(0, ShipParts.ALL_FED) && parts.thrust(0, 0).equals(new Vec3(0, push(1), 0)),
                 "only the one with a signal: " + parts.thrust(0, 0));
-        helper.assertTrue(parts.flight(0, 0).size() == 1, "and nothing else to fly with");
+        helper.assertTrue(parts.flight(0, 0, 0).size() == 1, "and nothing else to fly with");
         helper.assertTrue(parts.thrust(0.5, 0).equals(new Vec3(0.5 * push(1), 1.5 * push(1), 0)),
                 "one each way: " + parts.thrust(0.5, 0));
         helper.assertTrue(Math.abs(parts.thrust(0, ShipParts.SEA_PRESSURE).y - 1.0e6) < 1, "less in thick air: "

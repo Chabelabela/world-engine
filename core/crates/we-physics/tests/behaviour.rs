@@ -211,6 +211,7 @@ fn partial_blocks_collide_as_their_boxes() {
     // A full block standing on a bottom slab rests with its frame at y = 0 ...
     let tower = [
         ShipBlock {
+            limit: f64::INFINITY,
             pos: [0, 0, 0],
             mass: 1250.0,
             shape: BlockShape::Boxes(vec![bottom]),
@@ -222,6 +223,7 @@ fn partial_blocks_collide_as_their_boxes() {
         .unwrap();
     // ... but the block falls onto the slab, 0.5 lower, if that slab is a top slab.
     let hanging = [ShipBlock {
+        limit: f64::INFINITY,
         pos: [0, 0, 0],
         mass: 1250.0,
         shape: BlockShape::Boxes(vec![top]),
@@ -508,6 +510,7 @@ fn bad_arguments_are_refused() {
         2,
         &at,
         &[ShipBlock {
+            limit: f64::INFINITY,
             pos: [0; 3],
             mass: 1.0,
             shape: BlockShape::Empty,
@@ -517,6 +520,7 @@ fn bad_arguments_are_refused() {
         2,
         &at,
         &[ShipBlock {
+            limit: f64::INFINITY,
             pos: [0; 3],
             mass: 1.0,
             shape: BlockShape::Boxes(vec![]),
@@ -527,6 +531,7 @@ fn bad_arguments_are_refused() {
         2,
         &at,
         &[ShipBlock {
+            limit: f64::INFINITY,
             pos: [0; 3],
             mass: 1.0,
             shape: BlockShape::Boxes(vec![too_tall]),

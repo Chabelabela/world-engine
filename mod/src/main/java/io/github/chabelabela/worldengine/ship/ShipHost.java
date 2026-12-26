@@ -169,6 +169,7 @@ public final class ShipHost implements AutoCloseable {
     private final ShipSync sync;
     private final HostRiders riders;
     private final ShipFlight flight;
+    private final ShipBurns burns;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
@@ -211,6 +212,7 @@ public final class ShipHost implements AutoCloseable {
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
         this.riders = new HostRiders(level);
         this.flight = new ShipFlight(level, physics);
+        this.burns = new ShipBurns(level);
         this.seams = seams;
         this.time = day == null ? null : new SpaceTime(day, ships);
         if (time != null) {
@@ -997,6 +999,7 @@ public final class ShipHost implements AutoCloseable {
         Collection<ShipRecord> all = ships.all();
         all.forEach(ShipRecord::nextTick);
         if (!stopped) {
+            burns.blocks(ships, physics, ticks);
             takeChanges(true);
             if (!apart.isEmpty()) {
                 physics.ask(world -> true); // so that they are where the physics world has them
@@ -1016,6 +1019,7 @@ public final class ShipHost implements AutoCloseable {
             }
         }
         riders.tick(all);
+        burns.crew(all, riders, ticks);
         if (!stopped) {
             for (ShipRecord ship : all) {
                 if (added.contains(ship.id()) && flight.tick(ship, riders.seats())) {
@@ -1138,6 +1142,7 @@ public final class ShipHost implements AutoCloseable {
             moved |= ship.setAfloat(state.afloat(), state.holds());
             moved |= ship.propellant().take(state.tanks(), latest.tick());
             ship.setAir(state.air());
+            ship.setSkin(state.skin());
             ShipMass mass = ship.mass();
             if (mass != null && latest.tick() > ship.weighedSince() && (mass.mass() != state.mass() || mass.cx() != state.cx() || mass.cy() != state.cy()
                     || mass.cz() != state.cz())) {

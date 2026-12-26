@@ -279,10 +279,10 @@ public final class PilotSeat {
 
     /**
      * The camera outside goes round the ship's middle, as far away as the ship is large. When that changes, as when a
-     * stage is dropped, it gets there little by little.
+     * stage is dropped or a parachute opens, it gets there little by little.
      */
     private static void fit(ClientShip ship) {
-        AABB box = ship.box();
+        AABB box = ship.canopies.with(ship, ship.box());
         double radius = new Vec3(box.getXsize(), box.getYsize(), box.getZsize()).length() / 2;
         double wanted = Math.min(FAR, 3 + 1.8 * radius);
         long now = System.nanoTime();

@@ -154,6 +154,8 @@ public final class ShipRenderer implements FeatureRenderer<ShipRenderer.Submit> 
             }
             submitBlockEntities(ship, pose, rotation, matrix, local, camera, partialTick, collector);
             Plumes.submit(ship, matrix, partialTick, collector);
+            HotAir.submit(ship, matrix, partialTick, collector);
+            Canopies.submit(ship, matrix, partialTick, collector);
             if (!visible.isEmpty() || ship.parting()) {
                 MovingParts.submit(ship, matrix, partialTick, collector);
                 HoldView.submit(ship, pose, matrix, new Vec3(local.x, local.y, local.z), partialTick,

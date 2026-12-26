@@ -36,6 +36,10 @@ struct Rocket {
 /// Where each stage ends.
 const FIRST_TOP: i32 = 4;
 const SECOND_TOP: i32 = 9;
+/// Where the heat shield is, and how hot it and all else may get, in kelvin.
+const SHIELD: i32 = 9;
+const SHIELD_STANDS: f64 = 3_000.0;
+const HULL_STANDS: f64 = 1_150.0;
 
 fn rocket() -> Rocket {
     let mut blocks = Vec::new();
@@ -45,7 +49,13 @@ fn rocket() -> Rocket {
             for z in 0..3 {
                 let mass = mass(x, z);
                 if mass > 0.0 {
-                    blocks.push(ShipBlock::full([x, y, z], mass));
+                    let limit = if y == SHIELD {
+                        SHIELD_STANDS
+                    } else {
+                        HULL_STANDS
+                    };
+                    let block = ShipBlock::full([x, y, z], mass);
+                    blocks.push(ShipBlock { limit, ..block });
                 }
             }
         }
@@ -112,6 +122,8 @@ struct Pilot {
     heading: Option<Heading>,
     /// The hardest pull since this was last set to 0, in m/s².
     worst: f64,
+    hottest: f64,
+    strain: f64,
     speed: Option<(BodyId, bool, DVec3)>,
     log: bool,
 }
@@ -135,6 +147,8 @@ impl Pilot {
             chutes: false,
             heading: None,
             worst: 0.0,
+            hottest: 0.0,
+            strain: 0.0,
             speed: None,
             log: std::env::var_os("MISSION_LOG").is_some(),
         }
@@ -348,6 +362,12 @@ impl Pilot {
                 self.sim.leave_orbit(ID).unwrap();
             }
         }
+        if let Some(heat) = self.sim.world().ship_heat(ID) {
+            self.hottest = self.hottest.max(heat.hottest);
+            self.strain = self.strain.max(heat.strain);
+        }
+        let burnt = self.sim.world_mut().take_ship_burnt(ID, 1_000).unwrap();
+        assert!(burnt.is_empty(), "burnt through: {burnt:?}");
         // What the crew feels: how its speed changes, but for gravity.
         let seen = self.seen();
         let frame = (seen.body, self.sim.is_orbiting(ID), seen.velocity);
@@ -760,6 +780,11 @@ fn to_the_moon_and_home_again() {
     // Into orbit.
     pilot.worst = 0.0;
     pilot.ascend(2_970.0, 1_800.0);
+    pilot.say(&format!(
+        "hot to {:.0} K, {:.2}",
+        pilot.hottest, pilot.strain
+    ));
+    assert!(pilot.strain < 0.5, "{} on the way up", pilot.strain);
     assert!(pilot.worst < 40.0, "{} m/s²", pilot.worst);
     let conic = pilot.conic();
     let radius = pilot.radius(HOME);
@@ -820,6 +845,7 @@ fn to_the_moon_and_home_again() {
     pilot.split(SECOND_TOP);
     pilot.heading = Some(Heading::Retrograde);
     pilot.worst = 0.0;
+    (pilot.hottest, pilot.strain) = (0.0, 0.0);
     let mut fastest: f64 = 0.0;
     let mut hit = None;
     for _ in 0..600 * 20 {
@@ -847,12 +873,19 @@ fn to_the_moon_and_home_again() {
     }
     let (speed, _) = hit.expect("it came down");
     pilot.say(&format!(
-        "home: {fastest:.0} m/s at most, {:.0} m/s² on touchdown; {:.0} t at the start",
+        "home: {fastest:.0} m/s at most, {:.0} K, {:.2} of what the worst stands, {:.0} m/s² on touchdown; {:.0} t \
+         at the start",
+        pilot.hottest,
+        pilot.strain,
         pilot.worst,
         full / 1_000.0
     ));
     assert!(pilot.chutes && speed < 8.0, "{speed} m/s");
     assert!(fastest > 300.0, "{fastest}");
+    // Plating alone would burn.
+    let hot = pilot.hottest;
+    assert!((1_600.0..2_600.0).contains(&hot), "{hot} K");
+    assert!(pilot.strain < 0.9, "{} of what it stands", pilot.strain);
     let rest = vec(pilot.sim.world().ship(ID).unwrap().motion.linvel).length();
     assert!(rest < 1.0, "{rest}");
 }

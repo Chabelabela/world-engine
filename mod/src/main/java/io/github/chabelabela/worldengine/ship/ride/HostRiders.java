@@ -272,6 +272,19 @@ public final class HostRiders {
         }
     }
 
+    /** Everyone aboard {@code ship} as of this tick, with those who ride them or sit. */
+    public List<Entity> on(RideShip ship) {
+        Set<Entity> on = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Collection<? extends Entity> some : List.of(aboard, seats)) {
+            for (Entity entity : some) {
+                if (!entity.isRemoved() && Riding.ship(entity) == ship.id()) {
+                    entity.getSelfAndPassengers().forEach(on::add);
+                }
+            }
+        }
+        return new ArrayList<>(on);
+    }
+
     /** Everyone aboard {@code ship} but those who ride another, also who came since the last tick. */
     private List<Entity> aboardNow(RideShip ship) {
         Set<Entity> along = Collections.newSetFromMap(new IdentityHashMap<>());

@@ -7,7 +7,7 @@
 //!   how fast the second runs against the first.
 //! - **orbit**: a body's index and a motion whose position is that of the
 //!   ship's centre of mass, all about that body along axes that don't turn.
-//! - **ship record**, 35 doubles: the id, the motion, 1 if asleep or 0, then
+//! - **ship record**, 39 doubles: the id, the motion, 1 if asleep or 0, then
 //!   how it lies in the water (`we_physics::Afloat`): how high the water
 //!   around it stands (−∞ for none), what it displaces and could displace,
 //!   the water inside it, all in m³, what its pumps throw out in m³/s, and
@@ -18,11 +18,16 @@
 //!   holds up (`we_physics::ShipState::weight`; 1 in orbit); then its mass, with
 //!   what is in its tanks; the density (kg/m³), pressure (Pa) and temperature (K)
 //!   of the air around it, all 0 for none, and how it moves through that (x, y, z)
-//!   in its own frame; and its centre of mass (x, y, z), there too. In orbit, its
-//!   motion is an orbit's.
+//!   in its own frame; and its centre of mass (x, y, z), there too; then its skin
+//!   (`we_physics::SkinHeat`): the hottest patch in K, how close the worst is to
+//!   its limit (1 where it burns), and how warm the air gets that the ship stops,
+//!   all 0 while it is cold; and how many burnt blocks wait to be
+//!   [taken](we_physics_take_burnt). In orbit, its motion is an orbit's.
 //! - **block**, 4 ints: x, y, z on the ship's grid, then its shape:
 //!   [`WE_PHYSICS_SHAPE_FULL`] (−1) for a full cube, 0 for no collision, or
 //!   k ≥ 1 for the next k boxes of the box array.
+//! - **matter** of a block, 2 doubles: its mass in kg, and how hot its skin may
+//!   get in K (infinite if no air burns it).
 //! - **box**, 6 doubles: min (x, y, z), then max (x, y, z).
 //! - **force**, 6 doubles: force (x, y, z) in newtons, then the point it acts
 //!   at (x, y, z), both in the ship's frame.
@@ -67,7 +72,9 @@ pub const WE_ERR_NO_PLANET: i32 = -6;
 /// Doubles in a motion.
 pub const WE_PHYSICS_MOTION_LEN: usize = 13;
 /// Doubles in a ship record.
-pub const WE_PHYSICS_SHIP_LEN: usize = 35;
+pub const WE_PHYSICS_SHIP_LEN: usize = 39;
+/// Doubles in a block's matter.
+pub const WE_PHYSICS_MATTER_LEN: usize = 2;
 /// Doubles in a ship's mass properties.
 pub const WE_PHYSICS_MASS_LEN: usize = 13;
 
@@ -125,12 +132,15 @@ fn cuboids(v: &[f64]) -> Vec<Cuboid> {
         .collect()
 }
 
-/// The blocks of a ship: their positions and shapes, masses, and boxes. `None` if the shapes don't use exactly the
+/// The blocks of a ship: their positions and shapes, their matter, and boxes. `None` if the shapes don't use exactly the
 /// boxes there are.
-fn ship_blocks(codes: &[i32], masses: &[f64], boxes: &[f64]) -> Option<Vec<ShipBlock>> {
+fn ship_blocks(codes: &[i32], matter: &[f64], boxes: &[f64]) -> Option<Vec<ShipBlock>> {
     let mut all_boxes = cuboids(boxes).into_iter();
-    let mut ship = Vec::with_capacity(masses.len());
-    for (code, &mass) in codes.chunks_exact(4).zip(masses) {
+    let mut ship = Vec::with_capacity(codes.len() / 4);
+    for (code, matter) in codes
+        .chunks_exact(4)
+        .zip(matter.chunks_exact(WE_PHYSICS_MATTER_LEN))
+    {
         let shape = match code[3] {
             WE_PHYSICS_SHAPE_FULL => BlockShape::Full,
             0 => BlockShape::Empty,
@@ -145,7 +155,8 @@ fn ship_blocks(codes: &[i32], masses: &[f64], boxes: &[f64]) -> Option<Vec<ShipB
         };
         ship.push(ShipBlock {
             pos: [code[0], code[1], code[2]],
-            mass,
+            mass: matter[0],
+            limit: matter[1],
             shape,
         });
     }
@@ -280,7 +291,7 @@ pub unsafe extern "C" fn we_physics_clear_section(
 }
 
 /// Adds ship `id` made of `block_count` blocks (4 ints each) with their
-/// `masses` (kg), whose boxes are the `box_count` boxes of `boxes`, taken in
+/// `matter`, whose boxes are the `box_count` boxes of `boxes`, taken in
 /// block order. `motion` is its starting motion. Returns `WE_ERR_EXISTS` if
 /// the id is taken and `WE_ERR_INVALID` for bad blocks
 /// (`we_physics::World::add_ship`), or if the blocks' shapes don't use
@@ -288,8 +299,8 @@ pub unsafe extern "C" fn we_physics_clear_section(
 ///
 /// # Safety
 /// `world` must be null or live; `motion` must be null or valid for reading
-/// 13 doubles; `blocks`, `masses` and `boxes` must be valid for reading
-/// `4 · block_count` ints, `block_count` doubles and `6 · box_count` doubles
+/// 13 doubles; `blocks`, `matter` and `boxes` must be valid for reading
+/// `4 · block_count` ints, `2 · block_count` doubles and `6 · box_count` doubles
 /// (each may be null if its count is 0). None needs to be aligned.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
@@ -298,7 +309,7 @@ pub unsafe extern "C" fn we_physics_add_ship(
     id: u32,
     motion: *const f64,
     blocks: *const i32,
-    masses: *const f64,
+    matter: *const f64,
     block_count: u32,
     boxes: *const f64,
     box_count: u32,
@@ -307,7 +318,7 @@ pub unsafe extern "C" fn we_physics_add_ship(
         return WE_ERR_NULL;
     };
     if motion.is_null()
-        || ((blocks.is_null() || masses.is_null()) && block_count > 0)
+        || ((blocks.is_null() || matter.is_null()) && block_count > 0)
         || (boxes.is_null() && box_count > 0)
     {
         return WE_ERR_NULL;
@@ -319,9 +330,9 @@ pub unsafe extern "C" fn we_physics_add_ship(
     guard(|| {
         let motion = motion_from(&unsafe { read(motion, WE_PHYSICS_MOTION_LEN) });
         let codes = unsafe { read(blocks, 4 * block_count) };
-        let masses = unsafe { read(masses, block_count) };
+        let matter = unsafe { read(matter, WE_PHYSICS_MATTER_LEN * block_count) };
         let boxes = unsafe { read(boxes, 6 * box_count) };
-        match ship_blocks(&codes, &masses, &boxes) {
+        match ship_blocks(&codes, &matter, &boxes) {
             Some(ship) => status(world.0.world_mut().add_ship(id, &motion, &ship)),
             None => WE_ERR_INVALID,
         }
@@ -338,7 +349,7 @@ pub unsafe extern "C" fn we_physics_rebuild_ship(
     world: *mut WePhysics,
     id: u32,
     blocks: *const i32,
-    masses: *const f64,
+    matter: *const f64,
     block_count: u32,
     boxes: *const f64,
     box_count: u32,
@@ -346,7 +357,7 @@ pub unsafe extern "C" fn we_physics_rebuild_ship(
     let Some(world) = (unsafe { world.as_mut() }) else {
         return WE_ERR_NULL;
     };
-    if (blocks.is_null() || masses.is_null()) && block_count > 0 || boxes.is_null() && box_count > 0
+    if (blocks.is_null() || matter.is_null()) && block_count > 0 || boxes.is_null() && box_count > 0
     {
         return WE_ERR_NULL;
     }
@@ -356,9 +367,9 @@ pub unsafe extern "C" fn we_physics_rebuild_ship(
     }
     guard(|| {
         let codes = unsafe { read(blocks, 4 * block_count) };
-        let masses = unsafe { read(masses, block_count) };
+        let matter = unsafe { read(matter, WE_PHYSICS_MATTER_LEN * block_count) };
         let boxes = unsafe { read(boxes, 6 * box_count) };
-        match ship_blocks(&codes, &masses, &boxes) {
+        match ship_blocks(&codes, &matter, &boxes) {
             Some(ship) => status(world.0.rebuild_ship(id, &ship)),
             None => WE_ERR_INVALID,
         }
@@ -735,6 +746,39 @@ pub unsafe extern "C" fn we_physics_read_ship_tanks(
     })
 }
 
+/// Writes which blocks of ship `id` have burnt through and weren't taken yet to `out`: up to `capacity` places of 3 ints
+/// (x, y, z). Returns how many, or `WE_ERR_BAD_INDEX` if there is no such ship. They stay part of it until it is rebuilt
+/// or split without them.
+///
+/// # Safety
+/// `world` must be null or live; `out` must be valid for writing `3 · capacity` ints (or null if `capacity` is 0). It
+/// needn't be aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn we_physics_take_burnt(
+    world: *mut WePhysics,
+    id: u32,
+    out: *mut i32,
+    capacity: u32,
+) -> i32 {
+    let Some(world) = (unsafe { world.as_mut() }) else {
+        return WE_ERR_NULL;
+    };
+    if out.is_null() && capacity > 0 {
+        return WE_ERR_NULL;
+    }
+    guard(
+        || match world.0.world_mut().take_ship_burnt(id, capacity as usize) {
+            Ok(burnt) => {
+                for (i, v) in burnt.iter().flatten().enumerate() {
+                    unsafe { out.add(i).write_unaligned(*v) };
+                }
+                burnt.len() as i32
+            }
+            Err(error) => status(Err(error)),
+        },
+    )
+}
+
 /// The direction that ship `id` holds its nose in while its assist is on and its pilot doesn't turn it, until set again.
 /// `kind` is 0 for none, 1 for the way it moves, 2 for back, 3 and 4 for square to its orbit (north if it goes east, or
 /// south), 5 and 6 for square to the way it moves, away from what it orbits or towards it, 7 for up, and 8 for the last
@@ -787,7 +831,7 @@ pub unsafe extern "C" fn we_physics_split_ship(
     id: u32,
     new: u32,
     blocks: *const i32,
-    masses: *const f64,
+    matter: *const f64,
     gone: *const u8,
     block_count: u32,
     boxes: *const f64,
@@ -796,7 +840,7 @@ pub unsafe extern "C" fn we_physics_split_ship(
     let Some(world) = (unsafe { world.as_mut() }) else {
         return WE_ERR_NULL;
     };
-    if blocks.is_null() || masses.is_null() || gone.is_null() || boxes.is_null() && box_count > 0 {
+    if blocks.is_null() || matter.is_null() || gone.is_null() || boxes.is_null() && box_count > 0 {
         return WE_ERR_NULL;
     }
     let (block_count, box_count) = (block_count as usize, box_count as usize);
@@ -805,10 +849,10 @@ pub unsafe extern "C" fn we_physics_split_ship(
     }
     guard(|| {
         let codes = unsafe { read(blocks, 4 * block_count) };
-        let masses = unsafe { read(masses, block_count) };
+        let matter = unsafe { read(matter, WE_PHYSICS_MATTER_LEN * block_count) };
         let gone = unsafe { read(gone, block_count) };
         let boxes = unsafe { read(boxes, 6 * box_count) };
-        let Some(ship) = ship_blocks(&codes, &masses, &boxes) else {
+        let Some(ship) = ship_blocks(&codes, &matter, &boxes) else {
             return WE_ERR_INVALID;
         };
         let (mut stays, mut goes) = (Vec::new(), Vec::new());
@@ -1114,12 +1158,12 @@ pub unsafe extern "C" fn we_physics_ship_count(world: *const WePhysics) -> i32 {
     i32::try_from(world.0.world().ship_count()).unwrap_or(i32::MAX)
 }
 
-/// Writes the records (25 doubles each) of up to `capacity` ships, by id, to
+/// Writes the records (39 doubles each) of up to `capacity` ships, by id, to
 /// `out`, and returns the number of ships there are.
 ///
 /// # Safety
 /// `world` must be null or live; `out` must be valid for writing
-/// `35 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
+/// `39 · capacity` doubles (or null if `capacity` is 0). It needn't be aligned.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn we_physics_read_ships(
     world: *const WePhysics,
@@ -1177,6 +1221,10 @@ pub unsafe extern "C" fn we_physics_read_ships(
                     record[26..29].copy_from_slice(&[air.density, air.pressure, air.temperature]);
                     record[29..32].copy_from_slice(&flow);
                 }
+                if let Some(h) = world.ship_heat(s.id) {
+                    record[35..38].copy_from_slice(&[h.hottest, h.strain, h.air]);
+                }
+                record[38] = world.ship_burnt(s.id) as f64;
                 record
             })
             .collect();
@@ -1236,6 +1284,8 @@ mod tests {
         0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     ];
 
+    const INF: f64 = f64::INFINITY;
+
     fn add_cube(w: &Handle, id: u32, motion: &[f64; 13]) -> i32 {
         let blocks = [0, 0, 0, WE_PHYSICS_SHAPE_FULL];
         unsafe {
@@ -1244,7 +1294,7 @@ mod tests {
                 id,
                 motion.as_ptr(),
                 blocks.as_ptr(),
-                [1000.0].as_ptr(),
+                [1000.0, INF].as_ptr(),
                 1,
                 std::ptr::null(),
                 0,
@@ -1262,6 +1312,48 @@ mod tests {
         out.chunks_exact(WE_PHYSICS_SHIP_LEN)
             .map(|r| r.try_into().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_wooden_ship_tells_how_hot_it_is_and_what_burnt() {
+        let w = world();
+        let mut motion = AT_REST;
+        motion[7] = 280.0;
+        let blocks = [
+            [0, 0, 0, WE_PHYSICS_SHAPE_FULL],
+            [1, 0, 0, WE_PHYSICS_SHAPE_FULL],
+        ]
+        .concat();
+        // The one behind is of something better.
+        let matter = [1e7, 700.0, 1e7, 620.0];
+        let (null, mut out) = (std::ptr::null(), [0i32; 9]);
+        unsafe {
+            let (blocks, matter) = (blocks.as_ptr(), matter.as_ptr());
+            let added = we_physics_add_ship(w.0, 1, motion.as_ptr(), blocks, matter, 2, null, 0);
+            assert_eq!(added, WE_OK);
+            let world = (*w.0).0.world_mut();
+            world.set_ship_gravity(1, 0.0).unwrap();
+            let air = we_physics::Air {
+                density: 0.012,
+                pressure: 900.0,
+                temperature: 220.0,
+                wind: [0.0; 3],
+            };
+            world.set_ship_air(1, Some(air)).unwrap();
+            assert_eq!(records(&w)[0][35..39], [0.0; 4], "cold");
+            for _ in 0..12 {
+                world.step(300).unwrap();
+            }
+            let r = records(&w)[0];
+            assert!(r[35] > 620.0 && r[36] > 1.0 && r[37] > 2_500.0, "{r:?}");
+            assert_eq!(r[38], 1.0, "{r:?}");
+            assert_eq!(we_physics_take_burnt(w.0, 1, out.as_mut_ptr(), 0), 0);
+            assert_eq!(we_physics_take_burnt(w.0, 1, out.as_mut_ptr(), 3), 1);
+            assert_eq!(out, [1, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(records(&w)[0][38], 0.0, "taken");
+            let gone = we_physics_take_burnt(w.0, 2, out.as_mut_ptr(), 3);
+            assert_eq!(gone, WE_ERR_BAD_INDEX);
+        }
     }
 
     #[test]
@@ -1292,7 +1384,7 @@ mod tests {
         // Two slabs and a full block between them: the slabs take one box each.
         let w = world();
         let blocks = [0, 0, 0, 1, 1, 0, 0, WE_PHYSICS_SHAPE_FULL, 2, 0, 0, 1];
-        let masses = [1.0, 2.0, 1.0];
+        let matter = [1.0, INF, 2.0, INF, 1.0, INF];
         let boxes = [0.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0];
         let status = unsafe {
             we_physics_add_ship(
@@ -1300,7 +1392,7 @@ mod tests {
                 1,
                 AT_REST.as_ptr(),
                 blocks.as_ptr(),
-                masses.as_ptr(),
+                matter.as_ptr(),
                 3,
                 boxes.as_ptr(),
                 2,
@@ -1327,7 +1419,7 @@ mod tests {
                     2,
                     AT_REST.as_ptr(),
                     blocks.as_ptr(),
-                    masses.as_ptr(),
+                    matter.as_ptr(),
                     3,
                     extra.as_ptr(),
                     count,
@@ -1371,7 +1463,7 @@ mod tests {
         for y in 0..4 {
             blocks.extend([0, y, 0, WE_PHYSICS_SHAPE_FULL]);
         }
-        let masses = [1_000.0; 4];
+        let matter = [[1_000.0, INF]; 4].concat();
         #[rustfmt::skip]
         let parts = [
             0.5, 0.0, 0.5, 0.0, 40_000.0, 0.0, 1.0, 40.0, 0.0, 1.0, 5.0,
@@ -1397,7 +1489,7 @@ mod tests {
                 1,
                 AT_REST.as_ptr(),
                 blocks.as_ptr(),
-                masses.as_ptr(),
+                matter.as_ptr(),
                 4,
                 std::ptr::null(),
                 0,
@@ -1453,7 +1545,7 @@ mod tests {
                 1,
                 new,
                 blocks.as_ptr(),
-                masses.as_ptr(),
+                matter.as_ptr(),
                 gone.as_ptr(),
                 4,
                 std::ptr::null(),
@@ -1544,7 +1636,7 @@ mod tests {
                 blocks.extend([x, y, z, WE_PHYSICS_SHAPE_FULL]);
             }
         }
-        let masses = [500.0; 17];
+        let matter = [[500.0, INF]; 17].concat();
         let mut motion = AT_REST;
         motion[1] = 0.0;
         let null = std::ptr::null();
@@ -1554,7 +1646,7 @@ mod tests {
                 1,
                 motion.as_ptr(),
                 blocks.as_ptr(),
-                masses.as_ptr(),
+                matter.as_ptr(),
                 17,
                 null,
                 0,
@@ -1589,10 +1681,10 @@ mod tests {
         assert!((pumped[18] - 0.15).abs() < 1e-9 && (pumped[19] - 6.0).abs() < 1e-9);
         // Filled up with a block, there is no space left.
         blocks.extend([1, 1, 1, WE_PHYSICS_SHAPE_FULL]);
-        let masses = [500.0; 18];
+        let matter = [[500.0, INF]; 18].concat();
         unsafe {
             let rebuilt =
-                we_physics_rebuild_ship(w.0, 1, blocks.as_ptr(), masses.as_ptr(), 18, null, 0);
+                we_physics_rebuild_ship(w.0, 1, blocks.as_ptr(), matter.as_ptr(), 18, null, 0);
             assert_eq!(rebuilt, WE_OK);
             let none = std::ptr::null_mut();
             assert_eq!(we_physics_read_ship_spaces(w.0, 1, none, 0), 0);

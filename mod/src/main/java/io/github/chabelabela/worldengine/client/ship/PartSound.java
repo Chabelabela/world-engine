@@ -13,9 +13,11 @@ import net.minecraft.world.phys.Vec3;
 final class PartSound extends AbstractTickableSoundInstance {
     /** It gets louder and quieter by at most this much per tick. */
     private static final float STEP = 0.08F;
+    /** Air that glows as brightly as it can roars like so many thrusters. */
+    private static final int LOUDEST = 12;
 
     enum Kind {
-        THRUSTERS("thruster"), PROPELLERS("propeller"), JETS("gas_jets");
+        THRUSTERS("thruster"), PROPELLERS("propeller"), JETS("gas_jets"), AIR("hot_air");
 
         private final SoundEvent event;
 
@@ -29,6 +31,7 @@ final class PartSound extends AbstractTickableSoundInstance {
                 case THRUSTERS -> ship.parts.thrusters().size();
                 case PROPELLERS -> ship.parts.propellers().size();
                 case JETS -> ship.parts.jets().size();
+                case AIR -> LOUDEST;
             };
         }
 
@@ -49,6 +52,12 @@ final class PartSound extends AbstractTickableSoundInstance {
                 case JETS -> {
                     for (ShipParts.Jets j : ship.parts.jets()) {
                         running.add(j.x(), j.y(), j.z(), ship.hisses(j) ? 1 : 0);
+                    }
+                }
+                case AIR -> {
+                    if (ship.air.glow() > 0.02 && ship.box() != null) {
+                        Vec3 middle = ship.box().getCenter();
+                        running.add((int) middle.x, (int) middle.y, (int) middle.z, LOUDEST * ship.air.glow());
                     }
                 }
             }

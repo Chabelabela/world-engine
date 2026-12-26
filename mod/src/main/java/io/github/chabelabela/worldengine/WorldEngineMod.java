@@ -12,8 +12,9 @@ import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeCoreException;
 import io.github.chabelabela.worldengine.nativebridge.NativeLibraryLoader;
 import io.github.chabelabela.worldengine.planet.TerrainStamp;
-import io.github.chabelabela.worldengine.ship.BlockMasses;
+import io.github.chabelabela.worldengine.ship.BlockMatter;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ShipRules;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import java.nio.file.Path;
@@ -52,7 +53,8 @@ public final class WorldEngineMod implements ModInitializer {
         Registry.register(BuiltInRegistries.BIOME_SOURCE, id("universe"), UniverseBiomeSource.CODEC);
         // Blocks too, so a world with Ship Cores loads even without the core.
         WorldEngineBlocks.register();
-        BlockMasses.register();
+        BlockMatter.register();
+        ShipRules.register();
         // Ship payloads too, so clients and servers agree on them whether or not either has the core.
         ShipPayloads.register();
         SpacePayloads.register();

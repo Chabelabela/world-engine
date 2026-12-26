@@ -20,6 +20,7 @@ import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.CircularOrbit;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.ShipRules;
 import io.github.chabelabela.worldengine.ship.Ships;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import io.github.chabelabela.worldengine.ship.SpaceTime;
@@ -45,6 +46,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
@@ -607,15 +609,23 @@ public class OrbitGameTests {
             double x = HOME.faceOriginX(PlanetFace.E2) + 3_000;
             double z = HOME.faceOriginZ(PlanetFace.E2) + 9_000;
             helper.assertTrue(!helper.getLevel().hasChunk(Mth.floor(x) >> 4, Mth.floor(z) >> 4), "nothing is there");
-            put(deck, x, 900, z, RideGameTests.roll(0), new Vec3(300, -500, 0), 0);
+            int blocks = deck.ship.blockCount();
+            GameRules rules = helper.getLevel().getGameRules();
+            rules.set(ShipRules.DAMAGE, false, null); // so fast, it would burn up
             double lowest = Double.MAX_VALUE;
-            for (int t = 0; t < 60; t++) {
-                tick(deck, day, 1);
-                Vec3 at = middle(deck.ship, deck.ship.frame());
-                TerrainColumns column = PlanetTerrain.column(Planets.at(Mth.floor(at.x), Mth.floor(at.z)),
-                        helper.getLevel().getSeed());
-                lowest = Math.min(lowest, at.y - LevelShape.surfaceY(column.height(0, 0)));
+            try {
+                put(deck, x, 900, z, RideGameTests.roll(0), new Vec3(300, -500, 0), 0);
+                for (int t = 0; t < 60; t++) {
+                    tick(deck, day, 1);
+                    Vec3 at = middle(deck.ship, deck.ship.frame());
+                    TerrainColumns column = PlanetTerrain.column(Planets.at(Mth.floor(at.x), Mth.floor(at.z)),
+                            helper.getLevel().getSeed());
+                    lowest = Math.min(lowest, at.y - LevelShape.surfaceY(column.height(0, 0)));
+                }
+            } finally {
+                rules.set(ShipRules.DAMAGE, true, null);
             }
+            helper.assertTrue(deck.ship.blockCount() == blocks, "nothing burns if it needn't");
             helper.assertTrue(lowest > -8 && lowest < 24, "it got down to the ground, not through it: " + lowest);
         }
         helper.succeed();

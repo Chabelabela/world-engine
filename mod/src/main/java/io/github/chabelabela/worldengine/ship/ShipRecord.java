@@ -9,6 +9,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
+import io.github.chabelabela.worldengine.nativebridge.SkinHeat;
 import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.fly.Helm;
@@ -94,6 +95,7 @@ public final class ShipRecord implements RideShip {
     private Vec3 command = Vec3.ZERO;
     private Vec3 push = Vec3.ZERO;
     private ShipAir air = ShipAir.NONE;
+    private SkinHeat skin = SkinHeat.COLD;
     private long weighedSince = -1;
     private double gravity;
     private Afloat afloat = Afloat.NOT;
@@ -411,6 +413,15 @@ public final class ShipRecord implements RideShip {
 
     void setAir(ShipAir air) {
         this.air = air;
+    }
+
+    /** How hot its skin is. */
+    public SkinHeat skin() {
+        return skin;
+    }
+
+    void setSkin(SkinHeat skin) {
+        this.skin = skin;
     }
 
     /** How many ticks of the physics world had been queued when its blocks last changed: it weighed otherwise then. */

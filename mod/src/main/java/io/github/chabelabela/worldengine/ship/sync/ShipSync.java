@@ -174,6 +174,7 @@ public final class ShipSync {
         final Int2ObjectMap<ShipPayloads.Rider> riders = new Int2ObjectOpenHashMap<>();
         ShipMotion sent;
         ShipPayloads.Controls controls;
+        ShipPayloads.Slipstream slipstream;
         /** The spaces inside it and their levels, as the viewers were last told. */
         ShipPayloads.Holds holds;
         /** Where it is in space, as the viewers were last told, and in which tick; null while it isn't in orbit. */
@@ -187,6 +188,7 @@ public final class ShipSync {
             this.copy = copy;
             this.sent = ship.motion();
             this.controls = controlsOf(ship);
+            this.slipstream = ShipPayloads.Slipstream.of(ship);
             this.holds = ShipPayloads.Holds.of(ship.id(), ship.holds());
         }
     }
@@ -384,6 +386,7 @@ public final class ShipSync {
         fresh.lastResync.putAll(w.lastResync);
         fresh.sent = w.sent;
         fresh.controls = w.controls;
+        fresh.slipstream = w.slipstream;
         fresh.holds = w.holds;
         fresh.orbit = w.orbit;
         fresh.orbitTold = w.orbitTold;
@@ -417,6 +420,7 @@ public final class ShipSync {
         for (Watched w : watched.values()) {
             sendRiders(w, riders.aboard(w.ship.id()));
             sendControls(w);
+            sendSlipstream(w);
             sendHolds(w);
             sendOrbit(w);
         }
@@ -586,6 +590,9 @@ public final class ShipSync {
         }
         v.send(posesOf(List.of(w), true));
         v.send(w.controls);
+        if (w.slipstream.speed() > 0 || w.slipstream.hottest() > 0) {
+            v.send(w.slipstream);
+        }
         if (ship.orbit() != null) {
             v.send(orbitOf(ship, ship.orbit().body(), ship.inOrbit(), clock, warp));
         }
@@ -774,6 +781,21 @@ public final class ShipSync {
             return;
         }
         w.controls = now;
+        for (UUID id : w.viewers) {
+            Viewer v = known.get(id);
+            if (v != null) {
+                v.send(now);
+            }
+        }
+    }
+
+    /** Tells everyone who sees {@code w} how it goes through the air, if that shows and has changed. */
+    private void sendSlipstream(Watched w) {
+        ShipPayloads.Slipstream now = ShipPayloads.Slipstream.of(w.ship);
+        if (now.equals(w.slipstream)) {
+            return;
+        }
+        w.slipstream = now;
         for (UUID id : w.viewers) {
             Viewer v = known.get(id);
             if (v != null) {

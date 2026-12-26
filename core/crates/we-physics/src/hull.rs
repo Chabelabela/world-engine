@@ -74,6 +74,21 @@ pub(crate) struct Skin {
     pub area: f64,
     /// The share of it that nothing of the ship stands in front of, looking straight out.
     pub open: f64,
+    /// Which way out its blocks' faces are: −x, +x, −y, +y, −z, +z.
+    pub side: u8,
+    /// How hot the most delicate of its blocks that nothing stands in front of may get, in kelvin.
+    pub limit: f64,
+}
+
+/// A block's outer side, which is part of a patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Face {
+    pub skin: u32,
+    pub cell: [i32; 3],
+    /// True if nothing of the ship stands in front of it, looking straight out.
+    pub front: bool,
+    /// How hot the block may get, in kelvin.
+    pub limit: f64,
 }
 
 pub(crate) struct Hull {
@@ -84,6 +99,8 @@ pub(crate) struct Hull {
     /// The openings of each space.
     pub beside: Vec<Vec<u32>>,
     pub skins: Vec<Skin>,
+    /// The sides of blocks that the patches are made of.
+    pub faces: Vec<Face>,
     /// The box the cells fill, in the ship's frame.
     min: [i32; 3],
     size: [usize; 3],
@@ -355,6 +372,7 @@ impl Hull {
                 openings: Vec::new(),
                 beside: Vec::new(),
                 skins: Vec::new(),
+                faces: Vec::new(),
                 min,
                 size: [0; 3],
                 cells: Vec::new(),
@@ -402,6 +420,7 @@ impl Hull {
             openings: Vec::new(),
             beside: Vec::new(),
             skins: Vec::new(),
+            faces: Vec::new(),
             min,
             size,
             cells,
@@ -411,7 +430,12 @@ impl Hull {
         hull.find_openings(&grid, &partial);
         hull.keep_inside(&partial);
         hull.sort_openings();
-        hull.find_skins(&grid, &partial);
+        let limits = blocks
+            .iter()
+            .filter(|b| b.limit.is_finite())
+            .map(|b| (b.pos, b.limit))
+            .collect();
+        hull.find_skins(&grid, &partial, &limits);
         hull
     }
 
@@ -645,7 +669,12 @@ impl Hull {
         found
     }
 
-    fn find_skins(&mut self, grid: &Grid, partial: &HashMap<usize, Vec<Part>>) {
+    fn find_skins(
+        &mut self,
+        grid: &Grid,
+        partial: &HashMap<usize, Vec<Part>>,
+        limits: &HashMap<[i32; 3], f64>,
+    ) {
         // What water flows around: the blocks, and the air they keep.
         let body: Vec<bool> = self.cells.iter().map(|&c| c != OUTSIDE).collect();
         let front = fronts(grid, &body);
@@ -656,6 +685,7 @@ impl Hull {
             min: [f64; 3],
             max: [f64; 3],
             normal: [f64; 3],
+            faces: Vec<Face>,
         }
         let mut patches: HashMap<(u8, [i64; 3]), Patch> = HashMap::new();
         grid.each(|c| {
@@ -689,12 +719,21 @@ impl Hull {
                         min: [f64::INFINITY; 3],
                         max: [f64::NEG_INFINITY; 3],
                         normal: [0.0; 3],
+                        faces: Vec::new(),
                     });
                 let seen = area * normal[axis].abs();
                 patch.area += seen;
-                if front[grid.beside(c, axis)] == c[axis] {
+                let first = front[grid.beside(c, axis)] == c[axis];
+                if first {
                     patch.open += seen;
                 }
+                let cell = [0, 1, 2].map(|i| self.min[i] + c[i] as i32);
+                patch.faces.push(Face {
+                    skin: 0,
+                    cell,
+                    front: first,
+                    limit: limits.get(&cell).copied().unwrap_or(f64::INFINITY),
+                });
                 for i in 0..3 {
                     let half = if i == axis { 0.0 } else { 0.5 };
                     patch.at[i] += seen * place[i];
@@ -706,9 +745,19 @@ impl Hull {
         });
         let mut patches: Vec<_> = patches.into_iter().collect();
         patches.sort_by_key(|(key, _)| *key);
+        self.faces = patches
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (_, p))| {
+                p.faces.iter().map(move |f| Face {
+                    skin: i as u32,
+                    ..*f
+                })
+            })
+            .collect();
         self.skins = patches
             .into_iter()
-            .map(|(_, p)| {
+            .map(|((side, _), p)| {
                 let length = p.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
                 Skin {
                     center: p.at.map(|v| v / p.area),
@@ -716,6 +765,13 @@ impl Hull {
                     normal: p.normal.map(|v| v / length),
                     area: p.area,
                     open: p.open / p.area,
+                    side,
+                    limit: p
+                        .faces
+                        .iter()
+                        .filter(|f| f.front)
+                        .map(|f| f.limit)
+                        .fold(f64::INFINITY, f64::min),
                 }
             })
             .collect();
@@ -881,6 +937,7 @@ mod tests {
                         _ => continue,
                     };
                     blocks.push(ShipBlock {
+                        limit: f64::INFINITY,
                         pos: [x as i32, y as i32, z as i32],
                         mass: 100.0,
                         shape,

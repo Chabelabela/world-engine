@@ -7,6 +7,7 @@
 use crate::air::{self, Air, Panel, SEA_PRESSURE};
 use crate::blocks::ShipMass;
 use crate::floating::{Effect, Moving};
+use crate::heat::Heat;
 use crate::hull::Hull;
 use crate::parts::{ENDLESS, OXIDIZER_SHARE, Parts, Propellant, Tank};
 use crate::six::{Six, halves, six};
@@ -183,6 +184,7 @@ pub(crate) struct Flying {
     open: Vec<f64>,
     /// Where each foot stands in the world.
     feet: Vec<Option<Vector>>,
+    pub heat: Heat,
 }
 
 impl Flying {
@@ -271,8 +273,10 @@ impl Flying {
             open: self.open.clone(),
             feet: self.feet.clone(),
             burnt: f64::INFINITY,
+            heat: self.heat.clone(),
             ..Self::default()
         };
+        other.heat.reshape();
         other.fit(&share(&self.parts, true));
         self.tanks = stayed;
         self.fit(&share(&self.parts, false));
@@ -284,6 +288,7 @@ impl Flying {
         self.panels = None;
         self.push = None;
         self.burnt = f64::INFINITY;
+        self.heat.reshape();
     }
 
     /// True if engines burn, so that the ship can't rest.

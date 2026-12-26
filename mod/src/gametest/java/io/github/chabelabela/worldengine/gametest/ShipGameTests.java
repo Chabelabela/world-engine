@@ -11,7 +11,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipState;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.Planets;
-import io.github.chabelabela.worldengine.ship.BlockMasses;
+import io.github.chabelabela.worldengine.ship.BlockMatter;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
@@ -306,11 +306,11 @@ public class ShipGameTests {
 
     @GameTest
     public void massesComeFromTheDensityTable(GameTestHelper helper) {
-        helper.assertTrue(BlockMasses.mass(Blocks.STONE.defaultBlockState(), 1) == 2_500, "stone is rock");
-        helper.assertTrue(BlockMasses.mass(Blocks.OAK_PLANKS.defaultBlockState(), 1) == 600, "planks are wood");
-        helper.assertTrue(BlockMasses.mass(Blocks.GOLD_BLOCK.defaultBlockState(), 1) == 19_300, "gold is gold");
-        helper.assertTrue(BlockMasses.mass(Blocks.OAK_SLAB.defaultBlockState(), 0.5) == 300, "a slab weighs half");
-        helper.assertTrue(BlockMasses.mass(Blocks.TORCH.defaultBlockState(), 0) == 10, "a torch weighs a little");
+        helper.assertTrue(BlockMatter.mass(Blocks.STONE.defaultBlockState(), 1) == 2_500, "stone is rock");
+        helper.assertTrue(BlockMatter.mass(Blocks.OAK_PLANKS.defaultBlockState(), 1) == 600, "planks are wood");
+        helper.assertTrue(BlockMatter.mass(Blocks.GOLD_BLOCK.defaultBlockState(), 1) == 19_300, "gold is gold");
+        helper.assertTrue(BlockMatter.mass(Blocks.OAK_SLAB.defaultBlockState(), 0.5) == 300, "a slab weighs half");
+        helper.assertTrue(BlockMatter.mass(Blocks.TORCH.defaultBlockState(), 0) == 10, "a torch weighs a little");
         helper.assertTrue(ShipAssembly.isShipBlock(Blocks.OAK_PLANKS.defaultBlockState()), "planks go in ships");
         helper.assertTrue(!ShipAssembly.isShipBlock(Blocks.GRASS_BLOCK.defaultBlockState()), "grass stays put");
         helper.assertTrue(!ShipAssembly.isShipBlock(Blocks.WATER.defaultBlockState()), "water stays put");

@@ -83,6 +83,7 @@ public class ShipSyncGameTests {
                 case ShipPayloads.Riders p -> roundTrip(ShipPayloads.Riders.CODEC, p);
                 case ShipPayloads.Controls p -> roundTrip(ShipPayloads.Controls.CODEC, p);
                 case ShipPayloads.Gauges p -> roundTrip(ShipPayloads.Gauges.CODEC, p);
+                case ShipPayloads.Slipstream p -> roundTrip(ShipPayloads.Slipstream.CODEC, p);
                 case ShipPayloads.Jump p -> roundTrip(ShipPayloads.Jump.CODEC, p);
                 case ShipPayloads.Parted p -> roundTrip(ShipPayloads.Parted.CODEC, p);
                 case ShipPayloads.Handoff p -> roundTrip(ShipPayloads.Handoff.CODEC, p);

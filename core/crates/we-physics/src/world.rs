@@ -6,6 +6,7 @@ use crate::blocks::{
 };
 use crate::floating::{Afloat, Effect, Fittings, Floating, Moving};
 use crate::flying::{Flying, Found, Orders};
+use crate::heat::SkinHeat;
 use crate::parts::{Parts, Tank};
 use crate::six::{Six, halves, six};
 use crate::steering::{self, Aim, Steering};
@@ -205,6 +206,14 @@ impl Ship {
         water: &Water,
         ground: impl Fn(Vector, Vector, f64) -> Option<Found>,
     ) {
+        let air = self.flying.air;
+        let through = body.linvel() - air.map_or(Vector::ZERO, |air| vector(air.wind));
+        let flow = body.rotation().inverse() * through;
+        let wet = self.floating.afloat().wet();
+        let floating = &mut self.floating;
+        self.flying
+            .heat
+            .step(air.as_ref(), flow, wet, || floating.hull(), STEP_SECONDS);
         let driven = self.is_driven();
         if !driven && body.is_sleeping() {
             return;
@@ -391,6 +400,9 @@ impl Build {
                 return Err(PhysicsError::Invalid(
                     "a block's mass must be positive and finite",
                 ));
+            }
+            if block.limit.is_nan() || block.limit <= 0.0 {
+                return Err(PhysicsError::Invalid("a block must stand some heat"));
             }
             if !seen.insert(block.pos) {
                 return Err(PhysicsError::Invalid("two blocks share a position"));
@@ -1183,6 +1195,22 @@ impl World {
         let body = &self.physics.bodies[ship.body];
         let flow = body.rotation().inverse() * (body.linvel() - vector(air.wind));
         Some((air, array(flow)))
+    }
+
+    /// How hot the skin of ship `id` is; `None` while there is nothing to tell.
+    pub fn ship_heat(&self, id: u32) -> Option<SkinHeat> {
+        self.ships.get(&id)?.flying.heat.now()
+    }
+
+    /// How many blocks of ship `id` have burnt through and weren't [taken](Self::take_ship_burnt) yet.
+    pub fn ship_burnt(&self, id: u32) -> usize {
+        self.ships.get(&id).map_or(0, |s| s.flying.heat.burnt())
+    }
+
+    /// Up to `most` blocks of ship `id` that have burnt through, each once. They stay part of it until it is
+    /// [rebuilt](Self::rebuild_ship) or [split](Self::split_ship) without them.
+    pub fn take_ship_burnt(&mut self, id: u32, most: usize) -> Result<Vec<[i32; 3]>, PhysicsError> {
+        Ok(self.known(id)?.flying.heat.take_burnt(most))
     }
 
     /// Has ship `id` point some way, until this is set again, while its assist is on and its pilot doesn't turn it.

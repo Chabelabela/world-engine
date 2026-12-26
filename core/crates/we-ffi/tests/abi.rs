@@ -92,7 +92,7 @@ fn physics_call_sequence() {
                 1,
                 motion.as_ptr(),
                 blocks.as_ptr(),
-                [2500.0, 1250.0].as_ptr(),
+                [2500.0, f64::INFINITY, 1250.0, 1_200.0].as_ptr(),
                 2,
                 slab.as_ptr(),
                 1

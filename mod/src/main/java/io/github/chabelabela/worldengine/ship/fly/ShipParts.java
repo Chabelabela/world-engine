@@ -4,6 +4,7 @@ import io.github.chabelabela.worldengine.content.ArtificialGravityBlock;
 import io.github.chabelabela.worldengine.content.GasJetsBlock;
 import io.github.chabelabela.worldengine.content.LandingLegBlock;
 import io.github.chabelabela.worldengine.content.LandingWheelBlock;
+import io.github.chabelabela.worldengine.content.ParachuteBlock;
 import io.github.chabelabela.worldengine.content.PropellerBlock;
 import io.github.chabelabela.worldengine.content.RudderBlock;
 import io.github.chabelabela.worldengine.content.ThrusterBlock;
@@ -111,6 +112,11 @@ public final class ShipParts {
     public static final double WHEEL_GIVES = 0.35;
     private static final double WHEEL_HOLDS = 5.0e5;
 
+    /** A parachute's area, in m²: it lets 10 t down at 7 m/s. */
+    public static final double PARACHUTE = 1_000;
+    /** While they are fast, parachutes open only so far that together they brake the ship by this much, in m/s². */
+    public static final double PARACHUTES_BRAKE = 150;
+
     /** A thruster at block ({@code x}, {@code y}, {@code z}) of the ship, whose nozzle points along {@code nozzle}. */
     public record Thruster(int x, int y, int z, Direction nozzle, int signal, Engine engine) {
         public long key() {
@@ -212,6 +218,7 @@ public final class ShipParts {
     private final LongSet pumps = new LongOpenHashSet();
     /** Artificial-gravity blocks that have a signal. */
     private final LongSet gravity = new LongOpenHashSet();
+    private final TreeMap<Long, ParachuteBlock.Canopy> parachutes = new TreeMap<>();
     /** Decouplers that are still to be fired. */
     private final LongSet decouplers = new LongOpenHashSet();
     private ShipStages stages = ShipStages.WHOLE;
@@ -247,6 +254,8 @@ public final class ShipParts {
         changed |= put(pumps, key, state.is(WorldEngineBlocks.pump()));
         changed |= put(gravity, key, state.is(WorldEngineBlocks.artificialGravity())
                 && state.getValue(ArtificialGravityBlock.POWERED));
+        changed |= put(parachutes, key, state.is(WorldEngineBlocks.parachute()) ? state.getValue(ParachuteBlock.CANOPY)
+                : null);
         put(decouplers, key, ShipJoints.isSet(state)); // what follows from them is in the stages
         if (changed) {
             version++;
@@ -275,6 +284,7 @@ public final class ShipParts {
         ballastTanks.clear();
         pumps.clear();
         gravity.clear();
+        parachutes.clear();
         decouplers.clear();
         stages = ShipStages.WHOLE;
         version++;
@@ -368,6 +378,16 @@ public final class ShipParts {
         return Collections.unmodifiableCollection(jets.values());
     }
 
+    /** The parachutes, by their packed places in the ship, and what each does. */
+    public Map<Long, ParachuteBlock.Canopy> parachutes() {
+        return Collections.unmodifiableMap(parachutes);
+    }
+
+    /** How many parachutes do {@code canopy}. */
+    public int parachutes(ParachuteBlock.Canopy canopy) {
+        return Collections.frequency(parachutes.values(), canopy);
+    }
+
     /** How many wing blocks there are. */
     public int wings() {
         return wings.size();
@@ -442,9 +462,10 @@ public final class ShipParts {
     }
 
     /**
-     * What the ship has to fly with: its thrusters at {@code throttle}, and its wheels braked by {@code brake}, 0 to 1.
+     * What the ship has to fly with: its thrusters at {@code throttle}, its wheels braked by {@code brake}, 0 to 1, and its
+     * parachutes, which pull with {@code pull} newtons together at most.
      */
-    public FlightParts flight(double throttle, double brake) {
+    public FlightParts flight(double throttle, double brake, double pull) {
         FlightParts parts = new FlightParts();
         boolean endless = endless();
         thrusters.values().stream().filter(t -> power(t, throttle, ALL_FED) > 0).limit(MOST_ENGINES).forEach(t -> {
@@ -466,6 +487,10 @@ public final class ShipParts {
             Vec3 at = l.overFoot();
             parts.leg(at.x, at.y, at.z, 0, -1, 0, Leg.reach(), LEG_GIVES, LEG_HOLDS, 0, 0, 0, 0);
         });
+        double each = pull / Math.clamp(parachutes(ParachuteBlock.Canopy.OPEN), 1, MOST_OTHERS);
+        parachutes.entrySet().stream().filter(p -> p.getValue() == ParachuteBlock.Canopy.OPEN).limit(MOST_OTHERS)
+                .forEach(p -> parts.chute(ShipCells.x(p.getKey()) + 0.5, ShipCells.y(p.getKey()) + 0.5,
+                        ShipCells.z(p.getKey()) + 0.5, PARACHUTE, each));
         landingWheels.values().stream().limit(MOST_OTHERS).forEach(w -> parts.leg(w.x + 0.5, w.y + 0.5, w.z + 0.5, 0,
                 -1, 0, LandingWheel.REACH, WHEEL_GIVES, WHEEL_HOLDS, w.axis == Direction.Axis.X ? 1 : 0, 0,
                 w.axis == Direction.Axis.Z ? 1 : 0, brake));

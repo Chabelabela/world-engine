@@ -87,6 +87,9 @@ public class AscentClientGameTest extends AboardClientGameTest {
             context.waitTicks(100);
             BlockPos pad = server.computeOnServer(s -> clearing(s.overworld()));
             WorldEngineMod.LOGGER.info("Ascent from {}", pad);
+            // Tall grass would reach up to the ship, and join it to the ground.
+            command("fill %d %d %d %d %d %d minecraft:air", pad.getX() - 7, pad.getY() + 1, pad.getZ() - 7,
+                    pad.getX() + 7, pad.getY() + 6, pad.getZ() + 7);
             buildShip(pad.getX(), pad.getY() + 3, pad.getZ(), () -> {
                 command("setblock %d %d %d worldengine:artificial_gravity", pad.getX() + 1, pad.getY() + 1, pad.getZ());
                 command("setblock %d %d %d minecraft:redstone_block", pad.getX() + 2, pad.getY() + 1, pad.getZ());

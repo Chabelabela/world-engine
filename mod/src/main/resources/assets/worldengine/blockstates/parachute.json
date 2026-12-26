@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "canopy=packed": {
+      "model": "worldengine:block/parachute"
+    },
+    "canopy=ready": {
+      "model": "worldengine:block/parachute_ready"
+    },
+    "canopy=open": {
+      "model": "worldengine:block/parachute_open"
+    }
+  }
+}

@@ -33,7 +33,7 @@ import org.joml.Matrix4f;
 /** The flames of a ship's thrusters, with the smoke and dust they make, and the puffs of its gas jets. */
 final class Plumes {
     /** Vanilla's lightning, but one layer of a flame doesn't hide another. */
-    private static final RenderType FLAME = RenderType.create("worldengine_flame", RenderSetup.builder(
+    static final RenderType FLAME = RenderType.create("worldengine_flame", RenderSetup.builder(
             RenderPipelines.register(RenderPipeline.builder(RenderPipelines.LIGHTNING_SNIPPET)
                     .withLocation(WorldEngineMod.id("pipeline/flame"))
                     .withColorTargetState(new ColorTargetState(BlendFunction.LIGHTNING))

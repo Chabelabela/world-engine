@@ -64,19 +64,23 @@ pub enum BlockShape {
 }
 
 /// One block of a ship: where it is on the ship's grid, its mass in
-/// kilograms, and how it collides.
+/// kilograms, how hot its skin may get, and how it collides.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShipBlock {
     pub pos: [i32; 3],
     pub mass: f64,
+    /// In kelvin; infinite for a block that no air burns.
+    pub limit: f64,
     pub shape: BlockShape,
 }
 
 impl ShipBlock {
+    /// A full cube that no air burns.
     pub fn full(pos: [i32; 3], mass: f64) -> Self {
         Self {
             pos,
             mass,
+            limit: f64::INFINITY,
             shape: BlockShape::Full,
         }
     }
@@ -200,6 +204,7 @@ mod tests {
     fn a_slab_puts_its_mass_in_its_box() {
         let slab = ShipBlock {
             pos: [2, 0, 0],
+            limit: f64::INFINITY,
             mass: 1250.0,
             shape: BlockShape::Boxes(vec![Cuboid::new([0.0; 3], [1.0, 0.5, 1.0])]),
         };
@@ -213,6 +218,7 @@ mod tests {
         // A stair: a bottom slab (volume 1/2) and a back quarter (volume 1/4).
         let stair = ShipBlock {
             pos: [0, 0, 0],
+            limit: f64::INFINITY,
             mass: 3.0,
             shape: BlockShape::Boxes(vec![
                 Cuboid::new([0.0; 3], [1.0, 0.5, 1.0]),
@@ -230,6 +236,7 @@ mod tests {
     fn a_block_without_collision_still_weighs() {
         let torch = ShipBlock {
             pos: [0, 0, 0],
+            limit: f64::INFINITY,
             mass: 1.0,
             shape: BlockShape::Empty,
         };

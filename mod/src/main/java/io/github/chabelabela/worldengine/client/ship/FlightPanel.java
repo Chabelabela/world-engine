@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.client.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
+import io.github.chabelabela.worldengine.content.ParachuteBlock.Canopy;
 import io.github.chabelabela.worldengine.ship.fly.PropellantAboard;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.nav.Course;
@@ -34,6 +35,10 @@ final class FlightPanel {
     private static final int GOOD = 0xFF7BD88F;
     private static final int BAD = 0xFFFF8A65;
     private static final int THROTTLE = 0xFFE88632;
+    private static final int WARM = 0xFFFFC857;
+    private static final int BURNS = 0xFFFF4D3D;
+    /** Skin colder than this, in kelvin, is nothing to tell a pilot of. */
+    private static final int HOT = 400;
     /** Of all it could displace, a ship under water displaces this share or more. */
     private static final double UNDER = 0.98;
 
@@ -107,6 +112,7 @@ final class FlightPanel {
             lines.add(new Line("mass", number("%.1f t", ship.mass() / 1000), VALUE));
             propellant(lines, ship);
             stages(lines, ship);
+            skin(lines, ship);
             lines.add(assist(ship));
             return lines;
         }
@@ -142,6 +148,7 @@ final class FlightPanel {
         lines.add(new Line("mass", number("%.1f t", mass / 1000), VALUE));
         propellant(lines, ship);
         stages(lines, ship);
+        skin(lines, ship);
         if (water != null && water.aboard() >= 0.05) {
             lines.add(new Line("aboard", number("%.1f t", water.aboard()), BAD));
         }
@@ -196,6 +203,24 @@ final class FlightPanel {
         int left = ship.parts.stages().left();
         if (left > 0) {
             lines.add(new Line("stages", Integer.toString(left), VALUE));
+        }
+        for (Canopy canopy : List.of(Canopy.OPEN, Canopy.READY, Canopy.PACKED)) {
+            int those = ship.parts.parachutes(canopy);
+            if (those > 0) {
+                lines.add(new Line(Component.translatable("hud.worldengine.parachutes"), Component.translatable(
+                        "hud.worldengine.parachutes." + canopy.getSerializedName(), those), canopy == Canopy.PACKED ? VALUE
+                        : canopy == Canopy.READY ? WARM : GOOD));
+                return;
+            }
+        }
+    }
+
+    /** How hot its skin is, once that is worth knowing. */
+    private static void skin(List<Line> lines, ClientShip ship) {
+        ShipPayloads.Slipstream air = ship.air.told();
+        if (air != null && 10 * air.hottest() >= HOT) {
+            lines.add(new Line("skin", number("%,.0f K", 10 * air.hottest()), air.strain() >= 100 ? BURNS
+                    : air.strain() >= 80 ? WARM : VALUE));
         }
     }
 
