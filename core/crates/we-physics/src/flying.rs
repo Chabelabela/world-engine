@@ -174,6 +174,9 @@ pub(crate) struct Flying {
     tanks: Vec<Tank>,
     /// How hard each engine really burns, by what is in its tanks.
     burning: Vec<f64>,
+    /// Where its parts pushed the ship in this step, and how hard, in the ship's frame, if `tells`.
+    pub did: Vec<(Vector, Vector)>,
+    pub tells: bool,
     /// What gas jets took since tanks were last drawn from, in kg, by the number of their tanks.
     jetted: Vec<(u32, f64)>,
     /// Kilograms burnt since the ship was last weighed.
@@ -494,6 +497,19 @@ impl Flying {
             force += e.way * e.push;
             torque += e.arm.cross(e.way * e.push);
         }
+        let tells = self.tells;
+        let mut did = std::mem::take(&mut self.did);
+        if tells {
+            did.extend(engines.iter().map(|e| (e.arm + middle, e.way * e.push)));
+        }
+        let mut tell = |flap: &Flap, normal: Vector| {
+            if tells {
+                let mut own = Six::ZERO;
+                let pull = flap.resist(normal, &mut own);
+                let slow = halves(own.times(six(flow, spin))).0;
+                did.push((flap.arm + middle, pull - slow));
+            }
+        };
         let mut any = !engines.is_empty();
 
         let steering = orders.steering;
@@ -505,7 +521,9 @@ impl Flying {
                 let pull = flap.resist(flap.normal, drag.as_mut().expect("there is air"));
                 force += pull;
                 torque += flap.arm.cross(pull);
+                tell(flap, flap.normal);
             }
+            self.did = did;
             return Flown {
                 force,
                 torque,
@@ -624,7 +642,9 @@ impl Flying {
             let pull = flap.resist(normal, drag);
             force += pull;
             torque += flap.arm.cross(pull);
+            tell(flap, normal);
         }
+        self.did = did;
         let limit = |v: Vector, most: f64| v.clamp(Vector::splat(-most), Vector::splat(most));
         let wheels = limit(wanted - given, able.wheels);
         torque += leaned + wheels; // what surfaces give is in `drag`
@@ -675,6 +695,11 @@ impl Flying {
             // In a fast wind it opens only as far as its lines hold.
             let pull = (press * chute.area * *open * *open).min(chute.most);
             let slow = pull / speed;
+            if self.tells {
+                let at = vector(chute.point);
+                self.did
+                    .push((at, pose.rotation.inverse() * (flow * -slow)));
+            }
             effect.drag.point(arm, slow);
             effect.push(arm, vector(air.wind) * slow);
         }
@@ -739,6 +764,10 @@ impl Flying {
             effect.drag.along(t.up, arm, damp);
 
             let held = (spring + damp * sinking).max(0.0);
+            if self.tells {
+                let at = vector(leg.point);
+                self.did.push((at, turn.inverse() * (t.up * held)));
+            }
             let grip = GRIP * held;
             let slide = speed + t.up * sinking;
             let rolls = turn * vector(leg.rolls);

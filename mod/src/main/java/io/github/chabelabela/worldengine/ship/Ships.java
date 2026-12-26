@@ -93,6 +93,11 @@ public final class Ships extends SavedData {
         return ships.get(id);
     }
 
+    /** The plot the next new ship gets. */
+    int nextPlot() {
+        return nextPlot;
+    }
+
     /** The ship whose plot is {@code plot}, or null. */
     public ShipRecord inPlot(int plot) {
         return byPlot.get(plot);

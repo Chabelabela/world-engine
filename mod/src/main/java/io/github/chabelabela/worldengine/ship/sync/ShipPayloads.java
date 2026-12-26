@@ -576,10 +576,11 @@ public final class ShipPayloads {
      * How a ship's pilot has set it: its throttle, -1 to 1, whether its reaction wheels hold it steady, and its rudders;
      * what it has to lift: its {@code mass} in kg (0 while unknown) and the {@code gravity} there in m/s²; how much
      * of their {@code weight} those aboard feel ({@code RideShip.weight}); whether its thrusters and gas jets are {@code
-     * fed}; and which way the pilot turns it about its axes and has jets push it along them, -1, 0 or 1 each.
+     * fed}; how much is asked of its weakest joint, in percent of what that can take; and which way the pilot turns it
+     * about its axes and has jets push it along them, -1, 0 or 1 each.
      */
     public record Controls(int ship, float throttle, boolean assist, Helm helm, float mass, float gravity, float weight,
-            int fed, Vec3i command, Vec3i push) implements CustomPacketPayload {
+            int fed, int strain, Vec3i command, Vec3i push) implements CustomPacketPayload {
         public static final Type<Controls> TYPE = new Type<>(WorldEngineMod.id("ship_controls"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Controls> CODEC = CustomPacketPayload.codec(
                 Controls::write, Controls::read);
@@ -595,6 +596,7 @@ public final class ShipPayloads {
             buf.writeFloat(gravity);
             buf.writeFloat(weight);
             buf.writeVarInt(fed);
+            buf.writeByte(strain);
             buf.writeShort(pack(command) * 27 + pack(push));
         }
 
@@ -615,9 +617,10 @@ public final class ShipPayloads {
             float gravity = buf.readFloat();
             float weight = buf.readFloat();
             int fed = buf.readVarInt();
+            int strain = buf.readUnsignedByte();
             int ways = buf.readShort();
-            return new Controls(ship, throttle, assist, helm, mass, gravity, weight, fed, unpack(ways / 27),
-                    unpack(ways % 27));
+            return new Controls(ship, throttle, assist, helm, mass, gravity, weight, fed, strain,
+                    unpack(ways / 27), unpack(ways % 27));
         }
 
         @Override

@@ -18,6 +18,7 @@ import io.github.chabelabela.worldengine.planet.PlanetSpec;
 import io.github.chabelabela.worldengine.planet.Planets;
 import io.github.chabelabela.worldengine.ship.CircularOrbit;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.ShipRules;
 import io.github.chabelabela.worldengine.ship.sync.SpacePayloads;
 import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -25,6 +26,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.Vec3;
 
@@ -89,7 +91,14 @@ public class SpaceGameTests {
             WeightGameTests.put(deck, 1, -2, 0, Blocks.REDSTONE_BLOCK.defaultBlockState());
             OrbitGameTests.tick(deck, day, 4);
             // The engine isn't in line with its mass: it ends up turning at 20 rad/s.
-            int pushed = follow(helper, deck, day, viewer, 100, 1.5, 0.12, "pushed");
+            GameRules rules = helper.getLevel().getGameRules();
+            rules.set(ShipRules.DAMAGE, false, null); // that would tear planks off
+            int pushed;
+            try {
+                pushed = follow(helper, deck, day, viewer, 100, 1.5, 0.12, "pushed");
+            } finally {
+                rules.set(ShipRules.DAMAGE, true, null);
+            }
             helper.assertTrue(pushed <= 5 * 2_048, "sent while it is pushed: " + pushed + " bytes in 5 s");
             helper.assertTrue(viewer.received(SpacePayloads.Orbit.class).getLast().pull().aft().z < -0.01,
                     "told of what they feel");

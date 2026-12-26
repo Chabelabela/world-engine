@@ -9,6 +9,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipHolds;
 import io.github.chabelabela.worldengine.nativebridge.ShipMass;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.nativebridge.ShipOrbit;
+import io.github.chabelabela.worldengine.nativebridge.ShipStress;
 import io.github.chabelabela.worldengine.nativebridge.SkinHeat;
 import io.github.chabelabela.worldengine.planet.Daylight;
 import io.github.chabelabela.worldengine.planet.Planets;
@@ -38,6 +39,9 @@ import net.minecraft.world.phys.Vec3;
  * blocks are, and stands still ({@link #berthed}). How it moves in space is {@link #inOrbit}.
  */
 public final class ShipRecord implements RideShip {
+    /** What is told of a ship's strain goes down by so much in a tick, at most. */
+    private static final double RELAXES = 0.02;
+
     public static final Codec<ShipRecord> CODEC = RecordCodecBuilder.create(i -> i.group(
             Codec.INT.fieldOf("id").forGetter(ShipRecord::id),
             Codec.INT.fieldOf("plot").forGetter(ShipRecord::plot),
@@ -96,6 +100,7 @@ public final class ShipRecord implements RideShip {
     private Vec3 push = Vec3.ZERO;
     private ShipAir air = ShipAir.NONE;
     private SkinHeat skin = SkinHeat.COLD;
+    private double strain;
     private long weighedSince = -1;
     private double gravity;
     private Afloat afloat = Afloat.NOT;
@@ -422,6 +427,18 @@ public final class ShipRecord implements RideShip {
 
     void setSkin(SkinHeat skin) {
         this.skin = skin;
+    }
+
+    /** What is asked of its weakest joint or wall, as a share of what that can take: the most of late. */
+    public double strain() {
+        return strain;
+    }
+
+    void setStress(ShipStress stress) {
+        strain = Math.max(stress.strain(), strain - RELAXES);
+        if (strain < RELAXES) {
+            strain = 0;
+        }
     }
 
     /** How many ticks of the physics world had been queued when its blocks last changed: it weighed otherwise then. */

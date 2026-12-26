@@ -1,15 +1,18 @@
 package io.github.chabelabela.worldengine.physics;
 
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
+import io.github.chabelabela.worldengine.nativebridge.ShipState;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -82,6 +85,11 @@ public final class PhysicsThread implements AutoCloseable {
 
     /** As {@link #tick()}, with the clocks and the ships in orbit {@code warp} times as fast. */
     public void tick(double warp) {
+        tick(warp, (world, ships) -> { });
+    }
+
+    /** As {@link #tick(double)}, and then has {@code after} look at the ships' states, on the physics thread. */
+    public void tick(double warp, BiConsumer<NativeCore.PhysicsWorld, List<ShipState>> after) {
         pendingTicks.incrementAndGet();
         queuedTicks++;
         queue(() -> {
@@ -89,6 +97,7 @@ public final class PhysicsThread implements AutoCloseable {
                 world.advance(STEPS_PER_TICK, warp);
                 ticks++;
                 latest = new PhysicsSnapshot(ticks, world.clock(), world.ships());
+                after.accept(world, latest.ships());
             } finally {
                 pendingTicks.decrementAndGet();
             }

@@ -86,7 +86,9 @@ public class StageGameTests {
         blocks.put(ShipCells.pack(0, -5, 0), decoupler(Direction.UP));
         stage(blocks, 0, -6, 0);
         for (int i = 1; i <= more; i++) {
-            blocks.put(ShipCells.pack(i, -6, 0), Blocks.IRON_BLOCK.defaultBlockState());
+            Direction side = Direction.from2DDataValue(i); // all around, or it would tear off sideways
+            blocks.put(ShipCells.pack(side.getStepX(), -6 - (i - 1) / 4, side.getStepZ()),
+                    Blocks.IRON_BLOCK.defaultBlockState());
         }
         blocks.put(ShipCells.pack(0, 0, -2), WorldEngineBlocks.controlSeat().defaultBlockState());
         blocks.forEach((cell, state) -> FlightGameTests.set(deck, ShipCells.x(cell), ShipCells.y(cell),
@@ -170,8 +172,8 @@ public class StageGameTests {
         for (boolean threaded : new boolean[] {false, true}) {
             try (Deck deck = new Deck(helper, false, threaded)) {
                 rocket(deck, 4);
-                FlightGameTests.set(deck, 4, -5, 0, Blocks.CHEST.defaultBlockState());
-                BlockPos chest = deck.ship.anchor().offset(4, -5, 0);
+                FlightGameTests.set(deck, 1, -5, 0, Blocks.CHEST.defaultBlockState());
+                BlockPos chest = deck.ship.anchor().offset(1, -5, 0);
                 ((ChestBlockEntity) deck.level.getBlockEntity(chest)).setItem(5, new ItemStack(Items.DIAMOND, 7));
                 deck.tick(2);
                 ServerPlayer player = FlightGameTests.aboard(deck, 1.5, 0, -1.5);
@@ -226,7 +228,7 @@ public class StageGameTests {
                     helper.assertTrue(Math.abs(stage.propellant().usable() + deck.ship.propellant().usable() - left) < 1
                             && Math.abs(deck.ship.propellant().usable() - FULL) < 1, "each with its tanks: "
                             + stage.propellant().usable() + ", " + deck.ship.propellant().usable());
-                    BlockPos moved = stage.anchor().offset(4, -5, 0);
+                    BlockPos moved = stage.anchor().offset(1, -5, 0);
                     helper.assertTrue(deck.level.getBlockEntity(moved) instanceof ChestBlockEntity there
                             && there.getItem(5).is(Items.DIAMOND) && there.getItem(5).getCount() == 7
                             && deck.level.getBlockState(chest).isAir(), "with all that is in it");

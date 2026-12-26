@@ -92,7 +92,7 @@ fn physics_call_sequence() {
                 1,
                 motion.as_ptr(),
                 blocks.as_ptr(),
-                [2500.0, f64::INFINITY, 1250.0, 1_200.0].as_ptr(),
+                [2500.0, f64::INFINITY, 8.0e6, 1250.0, 1_200.0, 8.0e6].as_ptr(),
                 2,
                 slab.as_ptr(),
                 1
@@ -120,6 +120,29 @@ fn physics_call_sequence() {
             (records[24] - 1.0).abs() < 1e-3,
             "with its weight: {records:?}"
         );
+        assert!(
+            records[39] < 0.1 && records[41] == 0.0,
+            "whole: {records:?}"
+        );
+        // Thrown at the floor, its lower side breaks.
+        let mut thrown = motion;
+        thrown[8] = -60.0;
+        let mut broken = [0i32; 4 * WE_PHYSICS_BROKEN_LEN];
+        for breaks in [0, 1] {
+            assert_eq!(we_physics_set_breaking(world, breaks), WE_OK);
+            assert_eq!(we_physics_set_ship_motion(world, 1, thrown.as_ptr()), WE_OK);
+            assert_eq!(we_physics_advance(world, 6, 1.0), WE_OK);
+            assert_eq!(we_physics_read_ships(world, records.as_mut_ptr(), 1), 1);
+            assert_eq!(records[41] > 0.0, breaks == 1, "{records:?}");
+        }
+        assert_eq!(
+            we_physics_take_damage(world, 1, broken.as_mut_ptr(), 0),
+            WE_ERR_INVALID
+        );
+        let count = we_physics_take_damage(world, 1, broken.as_mut_ptr(), 4);
+        assert_eq!(f64::from(count), records[41]);
+        assert_eq!(broken[..4], [0, 0, 0, -1]);
+        assert_eq!(we_physics_take_damage(world, 1, broken.as_mut_ptr(), 4), 0);
         let mut mass = [0.0f64; WE_PHYSICS_MASS_LEN];
         assert_eq!(we_physics_ship_mass(world, 1, mass.as_mut_ptr()), WE_OK);
         assert_eq!(mass[0], 3750.0);

@@ -61,12 +61,12 @@ final class ShipPieces {
     private final Long2IntOpenHashMap in = new Long2IntOpenHashMap();
 
     /**
-     * What a ship of {@code blocks} falls into, the decouplers at {@code fired} having just let go. There are no pieces
-     * if nothing of it is {@code solid}.
+     * What a ship of {@code blocks} falls into, the decouplers at {@code fired} having just let go, and some joints being
+     * {@code torn}. There are no pieces if nothing of it is {@code solid}.
      */
-    ShipPieces(Long2ObjectMap<BlockState> blocks, LongSet fired, Solid solid) {
+    ShipPieces(Long2ObjectMap<BlockState> blocks, LongSet fired, ShipJoints.Torn torn, Solid solid) {
         in.defaultReturnValue(-1);
-        Long2IntOpenHashMap parts = ShipJoints.parts(blocks, ShipJoints::joined);
+        Long2IntOpenHashMap parts = ShipJoints.parts(blocks, ShipJoints::joined, torn);
         int count = 1 + parts.values().intStream().max().orElse(-1);
         if (count == 0) {
             return;

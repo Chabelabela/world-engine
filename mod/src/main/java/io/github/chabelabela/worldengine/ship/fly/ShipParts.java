@@ -116,6 +116,8 @@ public final class ShipParts {
     public static final double PARACHUTE = 1_000;
     /** While they are fast, parachutes open only so far that together they brake the ship by this much, in m/s². */
     public static final double PARACHUTES_BRAKE = 150;
+    /** Nor does any of them pull harder than this, in newtons, which a block of wood stands from any side. */
+    private static final double PARACHUTE_HOLDS = 1.5e6;
 
     /** A thruster at block ({@code x}, {@code y}, {@code z}) of the ship, whose nozzle points along {@code nozzle}. */
     public record Thruster(int x, int y, int z, Direction nozzle, int signal, Engine engine) {
@@ -487,10 +489,11 @@ public final class ShipParts {
             Vec3 at = l.overFoot();
             parts.leg(at.x, at.y, at.z, 0, -1, 0, Leg.reach(), LEG_GIVES, LEG_HOLDS, 0, 0, 0, 0);
         });
-        double each = pull / Math.clamp(parachutes(ParachuteBlock.Canopy.OPEN), 1, MOST_OTHERS);
+        double each = Math.min(pull / Math.clamp(parachutes(ParachuteBlock.Canopy.OPEN), 1, MOST_OTHERS),
+                PARACHUTE_HOLDS);
         parachutes.entrySet().stream().filter(p -> p.getValue() == ParachuteBlock.Canopy.OPEN).limit(MOST_OTHERS)
-                .forEach(p -> parts.chute(ShipCells.x(p.getKey()) + 0.5, ShipCells.y(p.getKey()) + 0.5,
-                        ShipCells.z(p.getKey()) + 0.5, PARACHUTE, each));
+                .forEach(p -> parts.chute(ShipCells.x(p.getKey()) + 0.5, ShipCells.y(p.getKey()),
+                        ShipCells.z(p.getKey()) + 0.5, PARACHUTE, each)); // its lines are tied to what it is on
         landingWheels.values().stream().limit(MOST_OTHERS).forEach(w -> parts.leg(w.x + 0.5, w.y + 0.5, w.z + 0.5, 0,
                 -1, 0, LandingWheel.REACH, WHEEL_GIVES, WHEEL_HOLDS, w.axis == Direction.Axis.X ? 1 : 0, 0,
                 w.axis == Direction.Axis.Z ? 1 : 0, brake));

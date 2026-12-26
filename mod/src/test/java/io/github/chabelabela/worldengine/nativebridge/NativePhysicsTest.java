@@ -191,6 +191,46 @@ class NativePhysicsTest {
         }
     }
 
+    /** What broke of a tower of three blocks, 5 MPa strong each, that hit the ground at 30 m/s. */
+    private static int[] crash(NativeCore.PhysicsWorld world) {
+        Matter weak = new Matter(1000, Double.POSITIVE_INFINITY, 5e6);
+        world.setSection(0, 0, 0, new TerrainSection().box(0, 0, 0, 16, 1, 16));
+        ShipBlocks tower = new ShipBlocks();
+        for (int y = 0; y < 3; y++) {
+            tower.boxes(0, y, 0, weak, 0, 0, 0, 1, 1, 1);
+        }
+        world.addShip(1, new ShipMotion(6, 4, 6, 0, 0, 0, 1, 0, -30, 0, 0, 0, 0), tower);
+        int[] broken = new int[0];
+        double jolt = 0;
+        for (int i = 0; i < 80; i++) {
+            world.step(1);
+            ShipStress stress = world.ships().get(0).stress();
+            jolt = Math.max(jolt, stress.jolt());
+            if (stress.broken() > 0 && broken.length == 0) {
+                broken = world.takeDamage(1, stress.broken());
+                assertEquals(4 * stress.broken(), broken.length);
+                assertEquals(0, world.takeDamage(1, 100).length, "each once");
+            }
+        }
+        // Nobody rebuilds it without what broke, so it stays where the ground stopped it.
+        assertEquals(broken.length > 0 ? 31 : 0, jolt, 1, "how hard it was jolted, in m/s");
+        return broken;
+    }
+
+    @Test
+    void crashesBreakShipsUnlessToldNotTo() {
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            int[] broken = crash(world);
+            assertTrue(broken.length >= 4, "nothing broke");
+            assertEquals(List.of(0, 0, 0, -1), java.util.Arrays.stream(broken).limit(4).boxed().toList(),
+                    "its lowest block is crushed");
+        }
+        try (NativeCore.PhysicsWorld world = core.newPhysicsWorld()) {
+            world.setBreaking(false);
+            assertEquals(0, crash(world).length);
+        }
+    }
+
     @Test
     void badCallsThrow() {
         NativeCore.PhysicsWorld world = core.newPhysicsWorld();

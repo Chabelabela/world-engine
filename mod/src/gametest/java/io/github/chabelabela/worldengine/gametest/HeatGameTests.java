@@ -172,12 +172,12 @@ public class HeatGameTests {
                         + " at " + deck.ship.air().speed());
                 OrbitGameTests.tick(deck, day, 10);
                 helper.assertTrue(canopy(deck, 2, 0, 0) == Canopy.READY, "for as long as it is too fast");
-                OrbitGameTests.put(deck, OrbitGameTests.X, LevelShape.SEA_LEVEL + 1000, OrbitGameTests.Z, LEVEL,
+                OrbitGameTests.put(deck, OrbitGameTests.X, LevelShape.SEA_LEVEL + 1150, OrbitGameTests.Z, LEVEL,
                         new Vec3(0, -ShipFlight.OPENS_AT + 5, 0), 0);
                 OrbitGameTests.tick(deck, day, 3);
                 helper.assertTrue(canopy(deck, 2, 0, 0) == Canopy.OPEN && canopy(deck, -2, 0, 0) == Canopy.OPEN,
                         "they open once it is slow enough: " + deck.ship.air());
-                OrbitGameTests.tick(deck, day, 150);
+                OrbitGameTests.tick(deck, day, 195);
                 double slow = -velocity(deck.ship).y;
                 double mass = deck.ship.mass().mass();
                 double fall = Math.sqrt(2 * mass * 9.81 / (2_000 * deck.ship.air().density()));

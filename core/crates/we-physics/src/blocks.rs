@@ -46,7 +46,7 @@ impl Cuboid {
         )
     }
 
-    fn volume(&self) -> f64 {
+    pub(crate) fn volume(&self) -> f64 {
         let h = self.half_extents();
         8.0 * h.x * h.y * h.z
     }
@@ -64,23 +64,26 @@ pub enum BlockShape {
 }
 
 /// One block of a ship: where it is on the ship's grid, its mass in
-/// kilograms, how hot its skin may get, and how it collides.
+/// kilograms, how hot its skin may get, how strong it is, and how it collides.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShipBlock {
     pub pos: [i32; 3],
     pub mass: f64,
     /// In kelvin; infinite for a block that no air burns.
     pub limit: f64,
+    /// What it stands before it tears, in pascals; infinite for a block that nothing breaks.
+    pub strength: f64,
     pub shape: BlockShape,
 }
 
 impl ShipBlock {
-    /// A full cube that no air burns.
+    /// A full cube that no air burns and nothing breaks.
     pub fn full(pos: [i32; 3], mass: f64) -> Self {
         Self {
             pos,
             mass,
             limit: f64::INFINITY,
+            strength: f64::INFINITY,
             shape: BlockShape::Full,
         }
     }
@@ -205,6 +208,7 @@ mod tests {
         let slab = ShipBlock {
             pos: [2, 0, 0],
             limit: f64::INFINITY,
+            strength: f64::INFINITY,
             mass: 1250.0,
             shape: BlockShape::Boxes(vec![Cuboid::new([0.0; 3], [1.0, 0.5, 1.0])]),
         };
@@ -219,6 +223,7 @@ mod tests {
         let stair = ShipBlock {
             pos: [0, 0, 0],
             limit: f64::INFINITY,
+            strength: f64::INFINITY,
             mass: 3.0,
             shape: BlockShape::Boxes(vec![
                 Cuboid::new([0.0; 3], [1.0, 0.5, 1.0]),
@@ -237,6 +242,7 @@ mod tests {
         let torch = ShipBlock {
             pos: [0, 0, 0],
             limit: f64::INFINITY,
+            strength: f64::INFINITY,
             mass: 1.0,
             shape: BlockShape::Empty,
         };

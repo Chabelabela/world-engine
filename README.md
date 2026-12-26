@@ -44,6 +44,9 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 | [docs/superpowers/plans/2026-12-25-m5-overview.md](docs/superpowers/plans/2026-12-25-m5-overview.md) | Overview of M5, spacecraft engineering and the Ultimate Test: phases M5a–M5h, the design decisions and the numbers they rest on, in progress |
 | [docs/superpowers/plans/2026-12-25-m5a-rocket-science.md](docs/superpowers/plans/2026-12-25-m5a-rocket-science.md) | Design record of M5a: air, engines, wings, parachutes, legs and splitting in the core, and a headless flight to the moon and back, done |
 | [docs/superpowers/plans/2026-12-25-m5b-rockets-and-planes.md](docs/superpowers/plans/2026-12-25-m5b-rockets-and-planes.md) | Design record of M5b: tanks, engines, gas jets, wings, legs and wheels in the game, and how to build a lander and a plane, done |
+| [docs/superpowers/plans/2026-12-26-m5c-ships-that-come-apart.md](docs/superpowers/plans/2026-12-26-m5c-ships-that-come-apart.md) | Design record of M5c: decouplers and stages, and ships that come apart into ships, done |
+| [docs/superpowers/plans/2026-12-26-m5d-coming-home.md](docs/superpowers/plans/2026-12-26-m5d-coming-home.md) | Design record of M5d: hot air, heat shields and parachutes, and how to bring a capsule home, done |
+| [docs/superpowers/plans/2026-12-26-m5e-strength.md](docs/superpowers/plans/2026-12-26-m5e-strength.md) | Design record of M5e: ships that break in crashes, under strain and in deep water, done |
 
 ## Building
 

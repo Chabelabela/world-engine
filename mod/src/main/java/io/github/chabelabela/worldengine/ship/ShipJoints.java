@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship;
 import io.github.chabelabela.worldengine.content.DecouplerBlock;
 import io.github.chabelabela.worldengine.content.WorldEngineBlocks;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -21,6 +22,29 @@ public final class ShipJoints {
     @FunctionalInterface
     public interface Joint {
         boolean holds(BlockState block, Direction way, BlockState neighbour);
+    }
+
+    /** Joints that tore, given by either of their two blocks. */
+    public static final class Torn {
+        private final Long2ByteOpenHashMap sides = new Long2ByteOpenHashMap();
+
+        /** The block at {@code cell} doesn't hold on to its neighbour on the side {@code way} any more. */
+        public void add(long cell, Direction way) {
+            sides.put(cell, (byte) (sides.get(cell) | 1 << way.ordinal()));
+        }
+
+        void addAll(Torn others) {
+            others.sides.forEach((cell, some) -> sides.put((long) cell, (byte) (sides.get((long) cell) | some)));
+        }
+
+        public boolean isEmpty() {
+            return sides.isEmpty();
+        }
+
+        boolean has(long cell, Direction way, long next) {
+            return (sides.get(cell) >> way.ordinal() & 1) == 1
+                    || (sides.get(next) >> way.getOpposite().ordinal() & 1) == 1;
+        }
     }
 
     private ShipJoints() {
@@ -61,6 +85,11 @@ public final class ShipJoints {
      * the same way: which part each block is in, -1 where there is none.
      */
     public static Long2IntOpenHashMap parts(Long2ObjectMap<BlockState> blocks, Joint joint) {
+        return parts(blocks, joint, new Torn());
+    }
+
+    /** As {@link #parts(Long2ObjectMap, Joint)}, where some joints are {@code torn}. */
+    public static Long2IntOpenHashMap parts(Long2ObjectMap<BlockState> blocks, Joint joint, Torn torn) {
         long[] cells = blocks.keySet().toLongArray();
         Arrays.sort(cells);
         Long2IntOpenHashMap parts = new Long2IntOpenHashMap(cells.length);
@@ -79,7 +108,7 @@ public final class ShipJoints {
                 for (Direction way : WAYS) {
                     long next = next(cell, way);
                     BlockState neighbour = blocks.get(next);
-                    if (neighbour != null && joint.holds(state, way, neighbour)
+                    if (neighbour != null && joint.holds(state, way, neighbour) && !torn.has(cell, way, next)
                             && parts.putIfAbsent(next, count) < 0) {
                         queue.enqueue(next);
                     }

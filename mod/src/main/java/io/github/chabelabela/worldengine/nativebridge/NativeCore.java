@@ -27,7 +27,7 @@ import java.util.Objects;
  * {@link #EXPECTED_ABI_VERSION} together with {@code WE_ABI_VERSION}.
  */
 public final class NativeCore {
-    public static final int EXPECTED_ABI_VERSION = 19;
+    public static final int EXPECTED_ABI_VERSION = 20;
 
     /** Largest region {@link #terrainColumns} accepts, in columns. */
     public static final int MAX_COLUMNS = 1 << 20; // keep equal to we_planet::MAX_COLUMNS
@@ -38,7 +38,7 @@ public final class NativeCore {
      * water and its hull's number, its orbit, how much of its weight something holds up, its mass, the air around it, how it
      * moves through that, and its centre of mass.
      */
-    private static final int SHIP_RECORD = 39;
+    private static final int SHIP_RECORD = 42;
     private static final double[] NO_TANKS = new double[0];
 
     private final MethodHandle abiVersionFn;
@@ -63,6 +63,8 @@ public final class NativeCore {
     private final MethodHandle splitShipFn;
     private final MethodHandle pushShipFn;
     private final MethodHandle takeBurntFn;
+    private final MethodHandle takeDamageFn;
+    private final MethodHandle setBreakingFn;
     private final MethodHandle setShipOverPlanetFn;
     private final MethodHandle enterOrbitFn;
     private final MethodHandle leaveOrbitFn;
@@ -137,6 +139,8 @@ public final class NativeCore {
         FunctionDescriptor readOfShip = FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_INT);
         readShipWaterFn = handle(lib, "we_physics_read_ship_water", readOfShip);
         takeBurntFn = handle(lib, "we_physics_take_burnt", readOfShip);
+        takeDamageFn = handle(lib, "we_physics_take_damage", readOfShip);
+        setBreakingFn = handle(lib, "we_physics_set_breaking", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
         readShipTanksFn = handle(lib, "we_physics_read_ship_tanks", readOfShip);
         readShipSpacesFn = handle(lib, "we_physics_read_ship_spaces", readOfShip);
         readShipLevelsFn = handle(lib, "we_physics_read_ship_levels", readOfShip);
@@ -546,6 +550,34 @@ public final class NativeCore {
             }
         }
 
+        /**
+         * What broke of ship {@code id}, {@code broken} things as {@link ShipStress} says, four ints each and each once: a
+         * block's place (x, y, z on its grid), then -1 if it was crushed, or the side of it that tore off the block beside it
+         * (0 to 5 for -x, +x, -y, +y, -z, +z). They stay part of it until it is rebuilt or split without them; if that is
+         * soon, each piece then goes on as the knock left it.
+         */
+        public int[] takeDamage(int id, int broken) {
+            MemorySegment h = live();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(JAVA_INT, Math.max(1, 4L * broken));
+                int count = (int) takeDamageFn.invokeExact(h, id, out, broken);
+                checkShip(count, "we_physics_take_damage", id);
+                return out.asSlice(0, (long) Integer.BYTES * 4 * count).toArray(JAVA_INT);
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
+        /** Whether ships break when they are knocked, strained or pressed by water; they do from the start. */
+        public void setBreaking(boolean breaks) {
+            MemorySegment h = live();
+            try {
+                check((int) setBreakingFn.invokeExact(h, breaks ? 1 : 0), "we_physics_set_breaking");
+            } catch (Throwable t) {
+                throw wrap(t);
+            }
+        }
+
         /** Adds ship {@code id}, made of {@code blocks}, moving as {@code motion} says. */
         public void addShip(int id, ShipMotion motion, ShipBlocks blocks) {
             MemorySegment h = live();
@@ -793,7 +825,9 @@ public final class NativeCore {
                             r[o + 25], r[o + 26] == 0 ? ShipAir.NONE : new ShipAir(r[o + 26], r[o + 27], r[o + 28],
                                     r[o + 29], r[o + 30], r[o + 31]), r[o + 32], r[o + 33], r[o + 34],
                             r[o + 35] == 0 && r[o + 38] == 0 ? SkinHeat.COLD
-                                    : new SkinHeat(r[o + 35], r[o + 36], r[o + 37], (int) r[o + 38]), tanks(id)));
+                                    : new SkinHeat(r[o + 35], r[o + 36], r[o + 37], (int) r[o + 38]),
+                            r[o + 39] == 0 && r[o + 40] == 0 && r[o + 41] == 0 ? ShipStress.NONE
+                                    : new ShipStress(r[o + 39], r[o + 40], (int) r[o + 41]), tanks(id)));
                 }
                 last.clear();
                 ships.forEach(ship -> last.put(ship.id(), ship));

@@ -130,6 +130,8 @@ public final class ShipHost implements AutoCloseable {
     public static final double GROUND_FROM = 1_200;
     /** Ground is made ready for a ship in orbit that will come down to it within this many seconds. */
     private static final double LANDING_SECONDS = 15;
+    /** So many plots are ready for ships to come: loading one takes far longer than a tick. */
+    private static final int PLOTS_READY = 4;
     /** Decouplers push what they let go of away at so many m/s, but each with at most so many N s. */
     static final double APART = 1.5;
     static final double DECOUPLER = 25_000;
@@ -155,6 +157,9 @@ public final class ShipHost implements AutoCloseable {
         /** The decouplers that were fired, and those that are to be, as they got a signal. */
         final LongSet fired = new LongOpenHashSet();
         final LongSet signals = new LongOpenHashSet();
+        final ShipJoints.Torn torn = new ShipJoints.Torn();
+        /** Something broke: the physics world waits for the ship to be built again without that. */
+        boolean broke;
     }
 
     private static TicketType shipTicket;
@@ -170,6 +175,7 @@ public final class ShipHost implements AutoCloseable {
     private final HostRiders riders;
     private final ShipFlight flight;
     private final ShipBurns burns;
+    private final ShipWrecks wrecks;
     private final Map<Long, Long> fed = new HashMap<>(); // section → tick it was last needed
     private final Set<Long> dirty = new HashSet<>();
     private final Set<Integer> added = new HashSet<>(); // ships the physics world has
@@ -213,6 +219,7 @@ public final class ShipHost implements AutoCloseable {
         this.riders = new HostRiders(level);
         this.flight = new ShipFlight(level, physics);
         this.burns = new ShipBurns(level);
+        this.wrecks = new ShipWrecks(level);
         this.seams = seams;
         this.time = day == null ? null : new SpaceTime(day, ships);
         if (time != null) {
@@ -648,15 +655,16 @@ public final class ShipHost implements AutoCloseable {
                 }
                 changes.signals.clear();
             }
-            boolean loose = ship != null && (!changes.fired.isEmpty() || mayComeLoose(ship, changes.gone));
+            boolean loose = ship != null && (!changes.fired.isEmpty() || !changes.torn.isEmpty()
+                    || mayComeLoose(ship, changes.gone));
             if (ship == null || !changes.body && !loose && changes.signals.isEmpty()) {
                 changed.remove(id);
-            } else if ((begin || !loose && changes.signals.isEmpty()) && (!changes.fired.isEmpty()
+            } else if ((begin || !loose && changes.signals.isEmpty()) && (!changes.fired.isEmpty() || changes.broke
                     || ticks - built.getOrDefault(id, Long.MIN_VALUE / 2) > ship.blockCount() / BLOCKS_PER_TICK)) {
                 changed.remove(id);
                 built.put(id, ticks);
-                ShipPieces pieces = loose ? new ShipPieces(blocksOf(ship), changes.fired, (cell, state) ->
-                        BlockShapes.collides(level, at(ship, cell), state)) : null;
+                ShipPieces pieces = loose ? new ShipPieces(blocksOf(ship), changes.fired, changes.torn,
+                        (cell, state) -> BlockShapes.collides(level, at(ship, cell), state)) : null;
                 if (pieces != null && !pieces.pieces().isEmpty() && !pieces.whole()) {
                     apart.put(ship, pieces);
                 } else if (changes.body) {
@@ -666,6 +674,13 @@ public final class ShipHost implements AutoCloseable {
                 }
             }
         }
+    }
+
+    /** Something of {@code ship} broke: blocks that are gone already, and what is {@code torn}. */
+    private void broke(ShipRecord ship, ShipJoints.Torn torn) {
+        Changes changes = changed.computeIfAbsent(ship.id(), id -> new Changes());
+        changes.broke = true;
+        changes.torn.addAll(torn);
     }
 
     private static BlockPos at(ShipRecord ship, long cell) {
@@ -1000,6 +1015,8 @@ public final class ShipHost implements AutoCloseable {
         all.forEach(ShipRecord::nextTick);
         if (!stopped) {
             burns.blocks(ships, physics, ticks);
+            wrecks.obey(physics);
+            wrecks.blocks(ships, this::broke);
             takeChanges(true);
             if (!apart.isEmpty()) {
                 physics.ask(world -> true); // so that they are where the physics world has them
@@ -1020,6 +1037,8 @@ public final class ShipHost implements AutoCloseable {
         }
         riders.tick(all);
         burns.crew(all, riders, ticks);
+        wrecks.crew(ships, riders);
+        wrecks.creak(all, ticks);
         if (!stopped) {
             for (ShipRecord ship : all) {
                 if (added.contains(ship.id()) && flight.tick(ship, riders.seats())) {
@@ -1032,6 +1051,9 @@ public final class ShipHost implements AutoCloseable {
             return;
         }
         ticks++;
+        if (this == universe && ticks % (TICKET_TICKS / 4) == 0) {
+            readyPlots();
+        }
         Set<Long> chunks = new HashSet<>();
         for (ShipRecord ship : ships.all()) {
             if (ship.orbit() != null) {
@@ -1082,7 +1104,7 @@ public final class ShipHost implements AutoCloseable {
             physics.submit(world -> world.setPlanets(now.planets(), now.pace()));
         }
         if (physics.pendingTicks() < MAX_PENDING_TICKS) {
-            physics.tick(warp);
+            physics.tick(warp, wrecks::look);
             if (time != null) {
                 time.ticked();
             }
@@ -1143,6 +1165,7 @@ public final class ShipHost implements AutoCloseable {
             moved |= ship.propellant().take(state.tanks(), latest.tick());
             ship.setAir(state.air());
             ship.setSkin(state.skin());
+            ship.setStress(state.stress());
             ShipMass mass = ship.mass();
             if (mass != null && latest.tick() > ship.weighedSince() && (mass.mass() != state.mass() || mass.cx() != state.cx() || mass.cy() != state.cy()
                     || mass.cz() != state.cz())) {
@@ -1445,6 +1468,29 @@ public final class ShipHost implements AutoCloseable {
             }
             level.getChunkSource().addTicketWithRadius(aheadTicket, new ChunkPos(
                     Mth.floor(at.x + m.vx() * t) >> 4, Mth.floor(at.z + m.vz() * t) >> 4), 2);
+        }
+    }
+
+    /** Loads the next few plots, wherever there are blocks in one now: each piece of a ship that breaks needs one. */
+    private void readyPlots() {
+        int[] box = null;
+        for (ShipRecord ship : ships.all()) {
+            int[] min = ship.min();
+            int[] max = ship.max();
+            box = box == null ? new int[] {min[0], min[2], max[0], max[2]} : new int[] {Math.min(box[0], min[0]),
+                Math.min(box[1], min[2]), Math.max(box[2], max[0]), Math.max(box[3], max[2])};
+        }
+        if (box == null) {
+            return;
+        }
+        for (int plot = ships.nextPlot(); plot < ships.nextPlot() + PLOTS_READY; plot++) {
+            int x = Shipyard.anchorX(plot);
+            int z = Shipyard.anchorZ(plot);
+            for (int cx = x + box[0] - 1 >> 4; cx <= x + box[2] + 1 >> 4; cx++) {
+                for (int cz = z + box[1] - 1 >> 4; cz <= z + box[3] + 1 >> 4; cz++) {
+                    level.getChunkSource().addTicketWithRadius(aheadTicket, new ChunkPos(cx, cz), 1);
+                }
+            }
         }
     }
 

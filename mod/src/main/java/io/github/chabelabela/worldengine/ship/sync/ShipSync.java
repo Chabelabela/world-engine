@@ -92,6 +92,9 @@ public final class ShipSync {
     public static final int EDITS_PER_PAYLOAD = 4096;
     /** How often viewers are told of the water aboard, and by how much it must have moved: 2 mm. */
     static final int LEVEL_TICKS = 2;
+    /** A ship's strain is told from so many percent on, and only as exactly as this. */
+    private static final int STRAINED = 50;
+    private static final int STRAIN_STEP = 5;
     private static final int LEVEL_CHANGE = 4;
     /** Those who sit in a ship are told how it lies in the water this often if that changed, and this often anyway. */
     private static final int GAUGE_TICKS = 4;
@@ -762,7 +765,13 @@ public final class ShipSync {
         // Mass and gravity only so exactly: they change all the time as a ship climbs and burns.
         return new ShipPayloads.Controls(ship.id(), ship.throttle(), ship.assist(), ship.helm(),
                 mass == null ? 0 : roughly(mass.mass()), Math.round(ship.gravity() * 10) / 10F,
-                (float) ship.weight(), ship.fed(), signs(ship.command()), signs(ship.push()));
+                (float) ship.weight(), ship.fed(), strain(ship.strain()), signs(ship.command()), signs(ship.push()));
+    }
+
+    /** In percent, and only so exactly; 0 while it isn't worth telling. */
+    private static int strain(double share) {
+        int percent = STRAIN_STEP * (int) Math.min(Math.round(100 * share / STRAIN_STEP), 200 / STRAIN_STEP);
+        return percent < STRAINED ? 0 : percent;
     }
 
     private static float roughly(double mass) {

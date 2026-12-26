@@ -138,7 +138,7 @@ public class RocketGameTests {
         for (int way = 0; way < 27; way++) {
             Vec3i turn = new Vec3i(way / 9 - 1, way / 3 % 3 - 1, way % 3 - 1);
             ShipPayloads.Controls told = new ShipPayloads.Controls(7, 0.5F, true, Helm.MIDSHIPS, 12_300, 9.8F, 0.5F,
-                    way % 3 == 0 ? ShipParts.ALL_FED : way, turn, new Vec3i(-turn.getZ(), turn.getX(), -turn.getY()));
+                    way % 3 == 0 ? ShipParts.ALL_FED : way, 5 * way, turn, new Vec3i(-turn.getZ(), turn.getX(), -turn.getY()));
             ShipPayloads.Controls.CODEC.encode(buf, told);
             ShipPayloads.Controls read = ShipPayloads.Controls.CODEC.decode(buf);
             helper.assertTrue(read.equals(told), "told " + told + ", read " + read);
@@ -196,7 +196,7 @@ public class RocketGameTests {
     }
 
     /** A ship over a stone floor, whose top is as high as the ship's (0, -8, 0), with gravity. */
-    private static Deck overGround(GameTestHelper helper) {
+    static Deck overGround(GameTestHelper helper) {
         Deck deck = new Deck(helper, viewers -> ShipHost.forTest(helper.getLevel(),
                 RideGameTests.PLOTS.getAndAdd(16), () -> viewers));
         BlockPos under = BlockPos.containing(deck.at(0.5, -8.5, 0.5));
@@ -206,7 +206,14 @@ public class RocketGameTests {
         return deck;
     }
 
-    private static void clear(Deck deck, BlockPos under) {
+    /** Puts the ship so much lower: it would break if it fell all the way. */
+    static void lower(Deck deck, double by) {
+        ShipMotion m = deck.ship.motion();
+        deck.host.setMotion(deck.ship.id(), new ShipMotion(m.x(), m.y() - by, m.z(), m.qx(), m.qy(), m.qz(), m.qw(), 0,
+                0, 0, 0, 0, 0));
+    }
+
+    static void clear(Deck deck, BlockPos under) {
         for (BlockPos pos : BlockPos.betweenClosed(under.offset(-7, 0, -7), under.offset(7, 0, 7))) {
             deck.level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
         }
@@ -230,6 +237,7 @@ public class RocketGameTests {
             deck.tick(1);
             seat.press(PilotKeys.NONE);
             helper.assertTrue(deck.ship.parts().legs().stream().allMatch(ShipParts.Leg::out), "all out");
+            lower(deck, 3.5);
             helper.assertTrue(deck.level.getBlockState(deck.ship.anchor().offset(3, -2, 2)).getValue(
                     LandingLegBlock.OPEN), "the blocks too");
             deck.tick(200);
@@ -267,6 +275,7 @@ public class RocketGameTests {
             deck.tick(2);
             ServerPlayer player = FlightGameTests.aboard(deck, 1.5, 0, -1.5);
             SeatEntity seat = FlightGameTests.sit(deck, player);
+            lower(deck, 5);
             deck.tick(100);
             double high = deck.at(0, 0, 0).y - under.getY() - 1;
             helper.assertTrue(high > 1.65 && high < 2, "on its wheels: " + high);

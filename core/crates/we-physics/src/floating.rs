@@ -4,6 +4,8 @@ use crate::blocks::ShipBlock;
 use crate::hull::{Hull, OUTSIDE, Opening, Space};
 use crate::level::{self, Below};
 use crate::six::Six;
+use crate::strength::Lump;
+use crate::walls::Walls;
 use crate::water::{Surface, Water};
 use rapier3d_f64::prelude::{Pose, Vector};
 use std::sync::Arc;
@@ -244,6 +246,8 @@ struct Wet {
     press: Vec<f64>,
     /// The order the openings are worked through in while some space is full.
     order: Vec<(f64, u32)>,
+    /// The walls that keep water out, once they matter.
+    walls: Option<Walls>,
 }
 
 /// How a ship meets water.
@@ -463,6 +467,91 @@ impl Floating {
     }
 }
 
+/// Walls that give in to the water at once, at most.
+const GIVE_IN: usize = 4;
+
+impl Floating {
+    /// How much water presses on the ship's walls, as a share of what the weakest holds, and those that give in to it.
+    /// The ship is made of `lumps`. Call it after [`Self::step`].
+    pub fn press(
+        &mut self,
+        lumps: &[Lump],
+        pose: &Pose,
+        moving: &Moving,
+        gravity: f64,
+    ) -> (f64, Vec<[i32; 3]>) {
+        let Some(wet) = self.wet.as_mut().filter(|_| self.afloat.wet()) else {
+            return (0.0, Vec::new());
+        };
+        let reach = vector(self.size).length() / 2.0;
+        let at = pose.transform_point(vector(self.center));
+        let fast = moving.velocity.length() + moving.spin.length() * 2.0 * reach;
+        let weight = WATER_DENSITY * gravity;
+        let ram = |speed: f64| WATER_DENSITY / 2.0 * speed * speed;
+        let most = weight * (self.surface.at(at.x, at.z) - at.y + reach).max(0.0) + ram(fast);
+        if wet.walls.as_ref().is_some_and(|w| most < w.least * 0.4) {
+            return (0.0, Vec::new());
+        }
+        wet.press(lumps, &self.surface, pose, moving, weight, ram)
+    }
+}
+
+impl Wet {
+    fn press(
+        &mut self,
+        lumps: &[Lump],
+        surface: &Surface,
+        pose: &Pose,
+        moving: &Moving,
+        weight: f64,
+        ram: impl Fn(f64) -> f64,
+    ) -> (f64, Vec<[i32; 3]>) {
+        let hull = self.hull.clone();
+        let walls = self.walls.get_or_insert_with(|| Walls::of(&hull, lumps));
+        // Air that can't get out is pressed together until it holds the water off at the highest opening.
+        let mut air = vec![f64::INFINITY; hull.spaces.len()];
+        for o in &hull.openings {
+            let space = match (o.from, o.to) {
+                (s, OUTSIDE) | (OUTSIDE, s) => s,
+                _ => continue,
+            };
+            let at = pose.transform_point(vector(o.center));
+            let deep = (surface.at(at.x, at.z) - at.y).max(0.0);
+            let shared = &mut air[walls.air[space as usize] as usize];
+            *shared = shared.min(weight * deep);
+        }
+        let mut worst = 0.0f64;
+        let mut weak: Vec<(f64, [i32; 3])> = Vec::new();
+        for wall in &walls.list {
+            let at = pose.transform_point(wall.at);
+            let deep = surface.at(at.x, at.z) - at.y;
+            let mut outside = weight * deep.max(0.0);
+            if deep > -0.5 {
+                let out = pose.rotation * wall.out;
+                let speed = moving.velocity + moving.spin.cross(at - moving.center);
+                outside += ram(speed.dot(out).max(0.0));
+            }
+            let i = wall.inside as usize;
+            let shared = air[walls.air[i] as usize];
+            let shared = if shared.is_finite() { shared } else { 0.0 };
+            let inside = if self.water[i] > 0.0 {
+                shared.max(weight * (self.level[i].max(self.press[i]) - at.y))
+            } else {
+                shared
+            };
+            let strain = (outside - inside).abs() / wall.holds;
+            worst = worst.max(strain);
+            if strain > 1.0 {
+                weak.push((strain, wall.cell));
+            }
+        }
+        weak.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        weak.dedup_by_key(|w| w.1);
+        weak.truncate(GIVE_IN);
+        (worst, weak.into_iter().map(|w| w.1).collect())
+    }
+}
+
 impl Effect {
     pub const NOTHING: Self = Self {
         force: Vector::ZERO,
@@ -497,6 +586,7 @@ impl Wet {
             level: vec![0.0; n],
             press: vec![f64::NEG_INFINITY; n],
             order: Vec::new(),
+            walls: None,
         }
     }
 

@@ -4,6 +4,7 @@ use crate::air::Air;
 use crate::blocks::{
     self, BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass,
 };
+use crate::crash::{Damage, Moved, Touch, Toughness, Twist};
 use crate::floating::{Afloat, Effect, Fittings, Floating, Moving};
 use crate::flying::{Flying, Found, Orders};
 use crate::heat::SkinHeat;
@@ -13,6 +14,7 @@ use crate::steering::{self, Aim, Steering};
 use crate::sweep::Feelers;
 use crate::water::{STILL_WATER, Water};
 use crate::{SECTION_BLOCKS, SECTION_SIZE, SECTION_WORDS};
+use rapier3d_f64::geometry::PairContacts;
 use rapier3d_f64::parry::bounding_volume::Aabb;
 use rapier3d_f64::prelude::*;
 use std::cell::Cell;
@@ -84,6 +86,12 @@ pub struct ShipState {
     /// How much of its weight something held up when that was last [measured](World::measure_weights), and with it that
     /// of all aboard: 1 at rest and in steady flight, 0 in free fall, more while it brakes its fall. 1 without gravity.
     pub weight: f64,
+    /// The hardest jolt aboard since before that, in m/s: how much faster or slower the ship got within a moment.
+    pub jolt: f64,
+    /// How much its weakest joint or wall had to stand, as a share of what it can, but for knocks.
+    pub strain: f64,
+    /// How many blocks and joints broke that weren't [taken](World::take_ship_damage) yet.
+    pub damaged: usize,
 }
 
 /// A force on a ship, in its own frame: `force` newtons at `point`, both turning with the ship.
@@ -140,6 +148,7 @@ struct Ship {
     /// How it moved in the last step in the water: velocity and spin.
     moved: [f64; 6],
     scales: Scales,
+    tough: Toughness,
 }
 
 /// What a ship weighs: its speed when that was last measured, and what its fall alone has added to it since, and in how
@@ -206,6 +215,7 @@ impl Ship {
         water: &Water,
         ground: impl Fn(Vector, Vector, f64) -> Option<Found>,
     ) {
+        self.flying.did.clear();
         let air = self.flying.air;
         let through = body.linvel() - air.map_or(Vector::ZERO, |air| vector(air.wind));
         let flow = body.rotation().inverse() * through;
@@ -269,6 +279,13 @@ impl Ship {
         for f in &self.forces {
             force += vector(f.force);
             torque += (vector(f.point) - center).cross(vector(f.force));
+        }
+        if self.flying.tells {
+            let did = self
+                .forces
+                .iter()
+                .map(|f| (vector(f.point), vector(f.force)));
+            self.flying.did.extend(did);
         }
         let spin = rotation.inverse() * body.angvel();
         let floating = &mut self.floating;
@@ -404,6 +421,9 @@ impl Build {
             if block.limit.is_nan() || block.limit <= 0.0 {
                 return Err(PhysicsError::Invalid("a block must stand some heat"));
             }
+            if block.strength.is_nan() || block.strength <= 0.0 {
+                return Err(PhysicsError::Invalid("a block must stand some pull"));
+            }
             if !seen.insert(block.pos) {
                 return Err(PhysicsError::Invalid("two blocks share a position"));
             }
@@ -462,8 +482,100 @@ impl Build {
     }
 }
 
+/// Whether `p`, which is at `local` in `section`, is inside a block.
+fn is_solid(section: &Section, colliders: &ColliderSet, local: Vector, p: Vector) -> bool {
+    let local = local.clamp(Vector::ZERO, Vector::splat(15.0));
+    let index = local.y as usize * 256 + local.z as usize * 16 + local.x as usize;
+    section.full[index / 64] >> (index % 64) & 1 == 1
+        || section
+            .partial
+            .is_some_and(|c| colliders[c].shape().contains_local_point(p))
+}
+
+fn twist(body: &RigidBody) -> Twist {
+    Twist {
+        velocity: body.linvel(),
+        spin: body.angvel(),
+    }
+}
+
+/// Where `body` was pushed off other things in the last step; ships moved as `before` says until then.
+fn touches(
+    physics: &PhysicsWorld,
+    body: &RigidBody,
+    handle: RigidBodyHandle,
+    before: &HashMap<RigidBodyHandle, Twist>,
+) -> Vec<Touch> {
+    let mut found = Vec::new();
+    let turn = body.rotation().inverse();
+    let center = body.center_of_mass();
+    for &collider in body.colliders() {
+        for pair in physics.narrow_phase.contact_pairs_with(collider) {
+            let PairContacts::Rigid(contacts) = &pair.contacts else {
+                continue;
+            };
+            let first = pair.collider1 == collider;
+            let other = if first {
+                pair.collider2
+            } else {
+                pair.collider1
+            };
+            let other = physics.colliders.get(other).and_then(Collider::parent);
+            for manifold in contacts.solver_manifolds() {
+                let normal = manifold.data.normal * if first { -1.0 } else { 1.0 };
+                let mut sum = 0.0;
+                let mut middle = Vector::ZERO;
+                let mut points = Vec::new();
+                for point in &manifold.points {
+                    let impulse = point.data.impulse;
+                    if impulse > 0.0 {
+                        let arm = if first {
+                            point.data.solver_dp1
+                        } else {
+                            point.data.solver_dp2
+                        };
+                        sum += impulse;
+                        middle += arm * impulse;
+                        points.push((
+                            body.position().inverse_transform_point(center + arm),
+                            impulse,
+                        ));
+                    }
+                }
+                if points.is_empty() {
+                    continue;
+                }
+                let place = center + middle / sum;
+                let speed = |handle: RigidBodyHandle, now: bool| {
+                    let other = &physics.bodies[handle];
+                    let twist = match before.get(&handle) {
+                        Some(before) if !now => *before,
+                        _ => twist(other),
+                    };
+                    twist.at(place - other.center_of_mass())
+                };
+                let [met, left] = [false, true]
+                    .map(|now| other.map_or(Vector::ZERO, |h| speed(h, now)).dot(normal));
+                // What moved along with the ship may have been stopped by something else within the step.
+                let closing = [
+                    met.max(left) - speed(handle, false).dot(normal),
+                    left - speed(handle, true).dot(normal),
+                ];
+                found.push(Touch {
+                    normal: turn * normal,
+                    points,
+                    closing,
+                });
+            }
+        }
+    }
+    found
+}
+
 /// Terrain and ships. See the crate documentation.
 pub struct World {
+    /// Whether ships break.
+    breaks: bool,
     physics: PhysicsWorld,
     /// All terrain sections' full blocks, as one voxel shape; `None` while there are none.
     terrain: Option<ColliderHandle>,
@@ -641,6 +753,7 @@ impl World {
             .integration_parameters
             .normalized_max_linear_velocity = MAX_SPEED;
         Self {
+            breaks: true,
             physics,
             terrain: None,
             terrain_voxels: 0,
@@ -858,6 +971,7 @@ impl World {
                 feelers: build.feelers(),
                 moved: [0.0; 6],
                 scales: Scales::new(vector(motion.linvel)),
+                tough: Toughness::new(blocks),
             },
         );
         Ok(())
@@ -878,6 +992,7 @@ impl World {
         let handle = self.insert_body(&build, builder);
         let ship = self.ships.get_mut(&id).expect("found above");
         ship.body = handle;
+        ship.tough = ship.tough.part(blocks, build.mass.mass / ship.mass.mass);
         ship.mass = build.mass;
         ship.dry = build.properties;
         ship.flying.reshape();
@@ -927,6 +1042,7 @@ impl World {
             feelers: build.feelers(),
             moved: [0.0; 6],
             scales: Scales::new(velocity),
+            tough: ship.tough.part(gone, build.mass.mass / ship.mass.mass),
         };
         part.scales.weight = ship.scales.weight;
         part.weigh(&mut self.physics.bodies[handle], &self.physics.colliders);
@@ -1054,7 +1170,20 @@ impl World {
         for ship in self.ships.values_mut() {
             let body = &self.physics.bodies[ship.body];
             ship.scales.measure(body.linvel(), body.gravity_scale());
+            ship.tough.measure();
         }
+    }
+
+    /// Whether ships break when they are knocked, strained or pressed by water. They do from the start.
+    pub fn set_breaking(&mut self, breaks: bool) {
+        self.breaks = breaks;
+    }
+
+    /// What broke of ship `id` since this was last asked. It holds together all the same until it is made anew without
+    /// that ([`Self::rebuild_ship`], [`Self::split_ship`]). If that is soon, each piece then goes on as the knock left it.
+    pub fn take_ship_damage(&mut self, id: u32) -> Result<Option<Damage>, PhysicsError> {
+        let ship = self.ships.get_mut(&id);
+        Ok(ship.ok_or(PhysicsError::UnknownShip(id))?.tough.take())
     }
 
     /// What ship `id` did so far doesn't count for its weight: its speed is now seen from elsewhere.
@@ -1289,15 +1418,25 @@ impl World {
         }
         for _ in 0..steps {
             let mut from = Vec::with_capacity(self.ships.len());
+            let mut before = HashMap::with_capacity(self.ships.len());
             let Self {
                 physics,
                 sections,
                 ships,
                 water,
+                breaks,
                 ..
             } = self;
             for ship in ships.values_mut() {
                 let body = &mut physics.bodies[ship.body];
+                let center = vector(ship.mass.center);
+                if let Some(back) = ship.tough.go_on(twist(body), *body.rotation(), center) {
+                    body.set_linvel(body.linvel() + back.velocity, true);
+                    body.set_angvel(body.angvel() + back.spin, true);
+                    ship.scales.velocity += back.velocity;
+                }
+                before.insert(ship.body, twist(body));
+                ship.flying.tells = *breaks && ship.tough.breaks();
                 let colliders = &physics.colliders;
                 let ground = |from, way, far| look(sections, colliders, from, way, far);
                 ship.drive(body, colliders, water, ground);
@@ -1307,8 +1446,61 @@ impl World {
             }
             self.physics.step();
             self.stop_at_terrain(&from);
+            self.knock_ships(&before);
         }
         Ok(())
+    }
+
+    /// Finds what the last step did to each ship, which moved as `before` says until then.
+    fn knock_ships(&mut self, before: &HashMap<RigidBodyHandle, Twist>) {
+        let Self {
+            physics,
+            sections,
+            ships,
+            breaks,
+            ..
+        } = self;
+        for ship in ships.values_mut() {
+            let body = &physics.bodies[ship.body];
+            let after = twist(body);
+            if !*breaks || body.is_sleeping() || !body.is_enabled() {
+                ship.tough.rest(after);
+                continue;
+            }
+            if ship.tough.is_wrecked() {
+                continue;
+            }
+            let pose = *body.position();
+            let solid = |place: Vector| {
+                let p = pose.transform_point(place);
+                let pos = section_at(p);
+                sections.get(&pos).is_some_and(|section| {
+                    is_solid(section, &physics.colliders, p - section_origin(pos), p)
+                })
+            };
+            ship.tough.loads.clone_from(&ship.flying.did);
+            let gravity = body.gravity_scale();
+            let moved = Moved {
+                mass: &ship.mass,
+                rotation: pose.rotation,
+                before: before[&ship.body],
+                after,
+                fallen: (ship.pull - Vector::Y * gravity) * STEP_SECONDS,
+                tanks: ship.flying.tanks(),
+            };
+            let touches = touches(physics, body, ship.body, before);
+            ship.tough.check(&moved, &touches, solid);
+            if ship.tough.breaks() && !ship.tough.is_wrecked() {
+                let moving = Moving {
+                    center: body.center_of_mass(),
+                    velocity: after.velocity,
+                    spin: after.spin,
+                };
+                let lumps = ship.tough.lumps();
+                let (strain, weak) = ship.floating.press(lumps, &pose, &moving, gravity);
+                ship.tough.pressed(strain, weak);
+            }
+        }
     }
 
     /// Puts ships that passed into terrain in the last step, from the poses `from`, back to where they met it.
@@ -1316,6 +1508,7 @@ impl World {
         if self.terrain.is_none() && self.sections.is_empty() {
             return;
         }
+        let colliders = &self.physics.colliders;
         for (ship, from) in self.ships.values().zip(from) {
             let body = &self.physics.bodies[ship.body];
             if body.is_sleeping() {
@@ -1333,9 +1526,9 @@ impl World {
                     if last.get().0 != pos {
                         last.set((pos, self.sections.get(&pos)));
                     }
-                    last.get()
-                        .1
-                        .is_some_and(|section| self.is_solid(section, p - section_origin(pos), p))
+                    last.get().1.is_some_and(|section| {
+                        is_solid(section, colliders, p - section_origin(pos), p)
+                    })
                 },
             );
             if let Some(pose) = met {
@@ -1356,16 +1549,6 @@ impl World {
                 })
             })
         })
-    }
-
-    /// Whether `p`, which is at `local` in `section`, is inside a block.
-    fn is_solid(&self, section: &Section, local: Vector, p: Vector) -> bool {
-        let local = local.clamp(Vector::ZERO, Vector::splat(15.0));
-        let index = local.y as usize * 256 + local.z as usize * 16 + local.x as usize;
-        section.full[index / 64] >> (index % 64) & 1 == 1
-            || section
-                .partial
-                .is_some_and(|c| self.physics.colliders[c].shape().contains_local_point(p))
     }
 
     /// The number of ships.
@@ -1400,6 +1583,9 @@ impl World {
             },
             sleeping: body.is_sleeping(),
             weight: ship.scales.weight,
+            jolt: ship.tough.jolt(),
+            strain: ship.tough.strain(),
+            damaged: ship.tough.damaged(),
         }
     }
 

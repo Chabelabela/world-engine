@@ -15,7 +15,7 @@ public final class ShipBlocks {
     /** {@code WE_PHYSICS_SHAPE_FULL}. */
     private static final int FULL = -1;
     /** {@code WE_PHYSICS_MATTER_LEN}. */
-    private static final int MATTER = 2;
+    private static final int MATTER = 3;
 
     private int[] blocks = new int[4 * 16];
     private double[] matter = new double[MATTER * 16];
@@ -23,7 +23,7 @@ public final class ShipBlocks {
     private int count;
     private int boxCount;
 
-    /** A full cube of {@code mass} at ({@code x}, {@code y}, {@code z}) that no air burns. */
+    /** A full cube of {@code mass} at ({@code x}, {@code y}, {@code z}) that no air burns and nothing breaks. */
     public ShipBlocks full(int x, int y, int z, double mass) {
         return full(x, y, z, Matter.of(mass));
     }
@@ -75,6 +75,7 @@ public final class ShipBlocks {
         blocks[4 * count + 3] = shape;
         matter[MATTER * count] = of.mass();
         matter[MATTER * count + 1] = of.limit();
+        matter[MATTER * count + 2] = of.strength();
         count++;
         return this;
     }
@@ -92,7 +93,7 @@ public final class ShipBlocks {
         return Arrays.copyOf(blocks, 4 * count);
     }
 
-    /** Two doubles per block: its mass, and how hot its skin may get. */
+    /** Three doubles per block: its mass, how hot its skin may get, and its strength. */
     double[] matterArray() {
         return Arrays.copyOf(matter, MATTER * count);
     }

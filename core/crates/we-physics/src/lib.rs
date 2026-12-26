@@ -24,6 +24,7 @@
 
 mod air;
 mod blocks;
+mod crash;
 mod floating;
 mod flying;
 mod heat;
@@ -32,7 +33,9 @@ mod level;
 mod parts;
 mod six;
 mod steering;
+mod strength;
 mod sweep;
+mod walls;
 mod water;
 mod world;
 
@@ -40,6 +43,7 @@ pub use air::{Air, SEA_PRESSURE};
 pub use blocks::{
     BlockShape, Cuboid, MAX_BLOCK_BOXES, MAX_SHIP_BLOCKS, ShipBlock, ShipMass, mass_of,
 };
+pub use crash::Damage;
 pub use floating::{
     Afloat, Ballast, Fittings, PROPELLER_SPEED, Propeller, Pump, Rudder, WATER_DENSITY,
 };

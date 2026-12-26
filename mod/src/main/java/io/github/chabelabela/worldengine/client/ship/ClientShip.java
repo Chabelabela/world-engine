@@ -327,6 +327,11 @@ final class ClientShip implements RideShip, AutoCloseable {
 
     // ------------------------------------------------------------------------------------------------ flight
 
+    /** How much is asked of its weakest joint, in percent of what that can take; 0 while that is little. */
+    int strain() {
+        return controls == null ? 0 : controls.strain();
+    }
+
     void setControls(ShipPayloads.Controls controls) {
         this.controls = controls;
     }

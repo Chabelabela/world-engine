@@ -113,6 +113,7 @@ final class FlightPanel {
             propellant(lines, ship);
             stages(lines, ship);
             skin(lines, ship);
+            strain(lines, ship);
             lines.add(assist(ship));
             return lines;
         }
@@ -149,6 +150,7 @@ final class FlightPanel {
         propellant(lines, ship);
         stages(lines, ship);
         skin(lines, ship);
+        strain(lines, ship);
         if (water != null && water.aboard() >= 0.05) {
             lines.add(new Line("aboard", number("%.1f t", water.aboard()), BAD));
         }
@@ -221,6 +223,14 @@ final class FlightPanel {
         if (air != null && 10 * air.hottest() >= HOT) {
             lines.add(new Line("skin", number("%,.0f K", 10 * air.hottest()), air.strain() >= 100 ? BURNS
                     : air.strain() >= 80 ? WARM : VALUE));
+        }
+    }
+
+    /** How close its weakest joint is to tearing, once that is worth knowing. */
+    private static void strain(List<Line> lines, ClientShip ship) {
+        int strain = ship.strain();
+        if (strain > 0) {
+            lines.add(new Line("strain", number("%.0f %%", strain), strain >= 100 ? BURNS : strain >= 80 ? WARM : VALUE));
         }
     }
 

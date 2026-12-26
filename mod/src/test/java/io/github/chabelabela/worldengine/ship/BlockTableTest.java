@@ -69,5 +69,10 @@ class BlockTableTest {
         assertEquals(3000, h.of("worldengine:heat_shield", tag -> false));
         assertEquals(620, h.of("minecraft:oak_planks", "minecraft:planks"::equals));
         assertEquals(1500, h.of("minecraft:iron_block", "minecraft:mineable/pickaxe"::equals));
+        BlockTable s = shipped("block_strength.json", BlockMatter.STRENGTH);
+        assertEquals(8, s.of("worldengine:airframe", tag -> false));
+        assertEquals(3, s.of("minecraft:oak_planks", "minecraft:planks"::equals));
+        assertEquals(40, s.of("minecraft:iron_block", "minecraft:mineable/pickaxe"::equals));
+        assertEquals(5, s.of("somewhere:else", tag -> false));
     }
 }

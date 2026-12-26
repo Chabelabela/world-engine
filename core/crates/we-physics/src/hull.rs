@@ -102,8 +102,8 @@ pub(crate) struct Hull {
     /// The sides of blocks that the patches are made of.
     pub faces: Vec<Face>,
     /// The box the cells fill, in the ship's frame.
-    min: [i32; 3],
-    size: [usize; 3],
+    pub(crate) min: [i32; 3],
+    pub(crate) size: [usize; 3],
     /// Each cell's space, or [`OUTSIDE`], [`SOLID`] or [`DIVIDED`].
     cells: Vec<u32>,
     /// What there is of air in the cells that a block fills in part.
@@ -937,10 +937,8 @@ mod tests {
                         _ => continue,
                     };
                     blocks.push(ShipBlock {
-                        limit: f64::INFINITY,
-                        pos: [x as i32, y as i32, z as i32],
-                        mass: 100.0,
                         shape,
+                        ..ShipBlock::full([x as i32, y as i32, z as i32], 100.0)
                     });
                 }
             }

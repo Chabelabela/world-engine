@@ -232,7 +232,8 @@ public class ShipGameTests {
         int z = SectionPos.blockToSectionCoord(at.z() - 350);
         ServerChunkCache chunks = helper.getLevel().getChunkSource();
         helper.assertTrue(chunks.getChunkNow(x, z) == null, "nothing else loads the ground there");
-        ShipMotion fast = new ShipMotion(at.x(), at.y(), at.z(), at.qx(), at.qy(), at.qz(), at.qw(), 0, 0, -100, 0, 0,
+        // High up, where it hits nothing.
+        ShipMotion fast = new ShipMotion(at.x(), at.y() + 60, at.z(), at.qx(), at.qy(), at.qz(), at.qw(), 0, 0, -100, 0, 0,
                 0);
         helper.startSequence()
                 .thenWaitUntil(() -> {
