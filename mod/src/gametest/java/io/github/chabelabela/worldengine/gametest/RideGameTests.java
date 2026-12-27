@@ -538,8 +538,13 @@ public class RideGameTests {
 
     /** What a client sends each tick its player is aboard: where in the ship, then the move. */
     static void send(ServerPlayer player, int ship, Vec3 place, Vec3 world) {
+        send(player, ship, place, Direction.UP, world);
+    }
+
+    /** As {@link #send(ServerPlayer, int, Vec3, Vec3)}, for one who stands along {@code up}. */
+    private static void send(ServerPlayer player, int ship, Vec3 place, Direction up, Vec3 world) {
         HostRiders.told(player, ship == 0 ? ShipPayloads.Aboard.NONE
-                : new ShipPayloads.Aboard(ship, place, Direction.UP, true));
+                : new ShipPayloads.Aboard(ship, place, up, true));
         player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(world, true, false));
         player.connection.handleClientTickEnd(new ServerboundClientTickEndPacket());
         player.connection.tick();
@@ -573,6 +578,41 @@ public class RideGameTests {
                 helper.assertTrue(player.getInventory() != null && !player.isRemoved(), "still in the game");
             } finally {
                 helper.getLevel().getServer().getPlayerList().remove(player);
+            }
+        }
+        helper.succeed();
+    }
+
+    /** Their client turns them about their middle and out of the wall: no way leads there that the server could check. */
+    @GameTest
+    public void aPlayerTurnsOverAsTheirClientSays(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            int id = deck.ship.id();
+            ServerPlayer player = player(helper, deck.at(2.2, 0, 2));
+            try {
+                Vec3 place = new Vec3(2.2, 0, 2);
+                send(player, id, place, player.position());
+                deck.motion(roll(60), 0, 0, 0, 0);
+                deck.host.tick();
+                deck.near(deck.place(player), place, 1.0E-6, "they are by the wall");
+                Vec3 over = new Vec3(1.2, 0.9, 2);
+                send(player, id, over, Direction.EAST, player.position());
+                deck.near(deck.place(player), over, 1.0E-6, "they turned over");
+                Vec3 on = over.subtract(0.1, 0, 0);
+                send(player, id, on, Direction.EAST, player.position());
+                deck.near(deck.place(player), on, 1.0E-6, "and go on from there");
+                helper.assertTrue(Riding.of(player).up() == Direction.EAST, "along " + Riding.of(player).up());
+                // Behind the wall there is room, too, but nobody gets there by saying that they turn over.
+                deck.motion(roll(0), 0, 0, 0, 0);
+                deck.host.tick();
+                send(player, id, place, player.position());
+                deck.near(deck.place(player), place, 1.0E-6, "they stand by the wall again");
+                deck.motion(roll(60), 0, 0, 0, 0);
+                deck.host.tick();
+                send(player, id, new Vec3(4.4, 0.9, 2), Direction.EAST, player.position());
+                helper.assertTrue(deck.place(player).x < 3, "not through the wall: " + deck.place(player));
+            } finally {
+                FlightGameTests.leave(player);
             }
         }
         helper.succeed();

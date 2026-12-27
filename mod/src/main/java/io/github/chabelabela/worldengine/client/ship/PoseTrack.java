@@ -46,6 +46,7 @@ public final class PoseTrack {
     private Vec3 step = Vec3.ZERO;
     private Quaterniond spin = new Quaterniond();
     private long lastTick = UNKNOWN;
+    private int paces;
 
     /** A pose from the server; older ticks than one already taken are ignored. */
     public void add(Pose pose) {
@@ -72,7 +73,11 @@ public final class PoseTrack {
             queued.poll();
         }
         Pose next = behind.isEmpty() ? queued.poll() : behind.poll();
+        paces = glides > 0 ? 1 : 0;
         if (next != null) {
+            if (glides == 0) {
+                paces = taken.tick == UNKNOWN || next.tick == UNKNOWN ? 1 : (int) Math.min(next.tick - taken.tick, 100);
+            }
             learn(taken, next);
             taken = next;
         }
@@ -170,6 +175,11 @@ public final class PoseTrack {
         Vec3 at = jump.move(new Vec3(pose.x, pose.y, pose.z));
         double[] q = jump.turn(pose.qx, pose.qy, pose.qz, pose.qw);
         return new Pose(pose.tick, at.x, at.y, at.z, q[0], q[1], q[2], q[3]);
+    }
+
+    /** The server's ticks between the last place and this tick's; 0 if this tick had no new one. */
+    int paces() {
+        return paces;
     }
 
     public boolean hasPose() {

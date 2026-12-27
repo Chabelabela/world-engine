@@ -461,9 +461,13 @@ public final class HostRiders {
             put(player, at);
             riding = Riding.of(player);
         }
+        if (payload.up() != riding.up && ShipRides.canTurnOver(player, ship, payload.place(), payload.up())) {
+            // No way leads there that could be checked. If they can't, the move from where they are will tell them so.
+            ShipRides.tell(player, ship, payload.place(), payload.up(), payload.standing());
+            put(player, ship.frame().toWorld(payload.place()));
+        }
         riding.landing = 0;
         riding.asked = payload.place();
-        riding.up = payload.up();
         riding.standing = payload.standing();
         riding.seat = null;
         if (seat != null && player.isAlive() && Plots.at(player.level(), seat) == ship

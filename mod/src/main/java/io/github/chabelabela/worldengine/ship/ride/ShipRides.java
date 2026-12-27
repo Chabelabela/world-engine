@@ -501,6 +501,18 @@ public final class ShipRides {
     }
 
     /**
+     * Whether {@code entity}, whose place in {@code ship} is told, can have turned over to stand along {@code up} at
+     * {@code place}: about its feet or its middle, and then out of the blocks it would have been in.
+     */
+    static boolean canTurnOver(Entity entity, RideShip ship, Vec3 place, Direction up) {
+        Riding riding = Riding.of(entity);
+        Vec3 over = riding.told.add(turnedOver(entity, riding.up, up));
+        double far = ShipCollider.MAX_FREEING + 0.5; // it may have been moving, too
+        return (place.closerThan(riding.told, far) || place.closerThan(over, far)) && ship.frame().axis(up).y > 0
+                && fitsAt(entity, ship, place, up);
+    }
+
+    /**
      * Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep.
      * False if it is still inside them.
      */
