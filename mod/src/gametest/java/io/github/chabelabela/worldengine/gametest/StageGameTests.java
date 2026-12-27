@@ -540,6 +540,15 @@ public class StageGameTests {
                             + parted + ", " + edits + " of " + told.stream().map(one -> one.type().id().getPath()
                                     + (one instanceof ShipPayloads.Edits e ? e.id() + ":" + e.positions().length : ""))
                                     .toList());
+                    // The next word of where it is may take a while: until then the client shows it there, with its
+                    // player.
+                    ShipPayloads.Poses poses = (ShipPayloads.Poses) told.subList(start, parted).stream()
+                            .filter(ShipPayloads.Poses.class::isInstance).findFirst().orElseThrow();
+                    helper.assertTrue(poses.ids().length == 1 && poses.ids()[0] == raft.id(), "and where it is");
+                    ShipRecord there = orbit ? raft : deck.ship;
+                    double away = new Vec3(poses.positions()[0], poses.positions()[1], poses.positions()[2])
+                            .distanceTo(new Vec3(there.motion().x(), there.motion().y(), there.motion().z()));
+                    helper.assertTrue(away < 1, "at its own plot in orbit, else where the whole was: " + away);
                     ShipPayloads.Parted word = (ShipPayloads.Parted) told.get(parted);
                     helper.assertTrue(word.ship() == deck.ship.id() && word.piece() == raft.id()
                             && Arrays.stream(word.riders()).boxed().collect(Collectors.toSet()).equals(

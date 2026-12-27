@@ -323,7 +323,9 @@ public final class ShipSync {
             return;
         }
         Watched other = new Watched(piece, read(piece));
-        other.sent = w.sent; // they are shown it where they see the ship, and told next where it is
+        if (piece.orbit() == null) {
+            other.sent = w.sent; // they are shown it where they see the ship, and told next where it is
+        } // else it is at its own plot, and so are its riders
         other.fromOutside = true;
         w.fromOutside = true;
         other.viewers.addAll(w.viewers);
