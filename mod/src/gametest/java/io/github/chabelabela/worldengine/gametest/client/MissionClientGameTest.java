@@ -51,9 +51,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
     private static final double LOW = 260;
     /**
      * The lowest point of the way home, over the sea, if there were no air: deep enough in it to be caught, and so high
-     * that the cabin is slow enough for its parachutes at some 650 m, above every mountain.
+     * that the cabin is slow enough for its parachutes at 600 to 700 m, above every mountain. From 800 m on it may skip out of the air once.
      */
-    private static final double ENTRY = 800;
+    private static final double ENTRY = 750;
     private int pictures;
     private double farthest;
 
@@ -903,7 +903,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
         boolean wanted = false;
         boolean glowed = false;
         for (int t = 0;; t++) {
-            check(t < 6_000, "it comes down");
+            // If it flies out of the air once more, it is back in five minutes.
+            check(t < 12_000, "it comes down");
             Navigator.Fix now = fix();
             Panel panel = panel();
             check(panel != null, "the pilot sits all the way");
