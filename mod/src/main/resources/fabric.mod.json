@@ -3,7 +3,16 @@
   "id": "worldengine",
   "version": "${version}",
   "name": "World Engine",
-  "description": "A physically simulated universe for Minecraft.",
+  "description": "A physically simulated universe: planets you can walk all the way around, ships built from blocks that fly real orbits, and a moon to land on.",
+  "authors": [
+    "Chabelabela"
+  ],
+  "contact": {
+    "homepage": "https://github.com/Chabelabela/world-engine/blob/main/docs/PLAYING.md",
+    "sources": "https://github.com/Chabelabela/world-engine",
+    "issues": "https://github.com/Chabelabela/world-engine/issues"
+  },
+  "icon": "assets/worldengine/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [

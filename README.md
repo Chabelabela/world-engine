@@ -8,6 +8,7 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 
 | Document | What it is |
 |---|---|
+| [docs/PLAYING.md](docs/PLAYING.md) | **Start here to play:** how to install it, and how to fly to the moon and back |
 | [docs/VISION.md](docs/VISION.md) | The original concept |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | The master plan: architecture, the spatial model, milestones M0–M10, risks, open decisions |
 | [docs/superpowers/plans/2026-11-20-m0-foundations.md](docs/superpowers/plans/2026-11-20-m0-foundations.md) | Step-by-step implementation plan for milestone 0 (Rust core + Fabric mod + CI), done |
