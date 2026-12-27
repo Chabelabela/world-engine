@@ -27,4 +27,3 @@ opt-level = 1
 
 [profile.release]
 # Keep the default panic = "unwind": we-ffi's guard relies on catching panics.
-debug = "line-tables-only"
