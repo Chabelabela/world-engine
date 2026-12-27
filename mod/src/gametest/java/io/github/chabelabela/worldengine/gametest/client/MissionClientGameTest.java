@@ -938,8 +938,10 @@ public class MissionClientGameTest extends RocketClientGameTest {
         outside("parachutes", 40, -10);
         // For long enough that it isn't a server which has stopped for a moment.
         for (int t = 0, still = 0; still < 160; t++) {
-            check(t < 3_000, "it gets down: " + panel());
-            still = panel().velocity().length() < 0.6 ? still + 1 : 0;
+            Panel panel = panel();
+            check(panel != null, "the pilot still sits after coming down");
+            check(t < 3_000, "it gets down: " + panel);
+            still = panel.velocity().length() < 0.6 ? still + 1 : 0;
             context.waitTick();
         }
         say("home");

@@ -183,9 +183,57 @@ fn a_ship_that_changes_or_comes_apart_stays_as_hot() {
         other.hottest < before.hottest - 200.0,
         "only its side was hot: {other:?}"
     );
-    // The lowest layer is gone: what it covered is in the same fire now.
+    // The lowest layer is knocked off: what it covered was cool, and warms up in its turn.
     let (_, rest): (Vec<_>, Vec<_>) = low.into_iter().partition(|b| b.pos[1] == 0);
     world.rebuild_ship(1, &rest).unwrap();
     world.step(1).unwrap();
+    let bare = heat(&world).hottest;
+    assert!(bare < before.hottest - 200.0, "{bare} K at once");
+    wait(&mut world, 200);
     assert!((heat(&world).hottest - before.hottest).abs() < 30.0);
+}
+
+#[test]
+fn what_burnt_skin_covered_is_in_the_same_fire() {
+    let blocks = tower(WOOD, WOOD);
+    let mut world = falling(&blocks, 280.0, THIN);
+    let mut burnt = Vec::new();
+    while burnt.is_empty() {
+        wait(&mut world, 1);
+        burnt = world.take_ship_burnt(1, 1_000).unwrap();
+    }
+    let before = heat(&world);
+    let rest: Vec<_> = blocks
+        .into_iter()
+        .filter(|b| !burnt.contains(&b.pos))
+        .collect();
+    world.rebuild_ship(1, &rest).unwrap();
+    world.step(1).unwrap();
+    assert!((heat(&world).hottest - before.hottest).abs() < 5.0);
+}
+
+#[test]
+fn a_hot_ship_that_loses_its_shield_on_landing_does_not_burn_down() {
+    let blocks = tower(SHIELD, WOOD);
+    let mut world = falling(&blocks, 280.0, THIN);
+    wait(&mut world, 400);
+    let hot = heat(&world);
+    assert!(hot.hottest > 2.0 * WOOD - 200.0, "{hot:?}");
+    assert!(world.take_ship_burnt(1, 1_000).unwrap().is_empty());
+    // It stands on the ground, and some of its shield is gone.
+    world
+        .set_ship_motion(1, &ShipMotion::at([0.0, 5_000.0, 0.0]))
+        .unwrap();
+    let rest: Vec<_> = blocks
+        .into_iter()
+        .filter(|b| b.pos[1] > 0 || b.pos[0] > 1)
+        .collect();
+    world.rebuild_ship(1, &rest).unwrap();
+    wait(&mut world, 1);
+    let stands = heat(&world);
+    assert!(stands.hottest > WOOD, "it is hot still: {stands:?}");
+    assert!(stands.strain < 1.0, "but nothing burns: {stands:?}");
+    wait(&mut world, 60);
+    let burnt = world.take_ship_burnt(1, 1_000).unwrap();
+    assert!(burnt.is_empty(), "{burnt:?}");
 }

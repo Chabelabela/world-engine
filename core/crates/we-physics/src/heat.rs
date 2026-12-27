@@ -1,4 +1,5 @@
-//! What the air a ship stops does to its skin (M5d): it gets hot, glows, and what can't stand that burns away.
+//! What the air a ship stops does to its skin (M5d): it gets hot, glows, and what can't stand that burns away, as long
+//! as the air is that hot.
 //!
 //! Each patch of the ship's [`Skin`](crate::hull::Skin) has one temperature. The air that flows past it gives it heat,
 //! the more the denser it is and the more squarely the patch meets it, and it loses heat by glowing. Orbits around
@@ -8,7 +9,7 @@
 use crate::air::Air;
 use crate::hull::{Hull, Skin};
 use rapier3d_f64::prelude::Vector;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// How many times over the speed of a ship counts when it heats air. Low orbits are 28 times as fast around Earth.
@@ -49,10 +50,19 @@ pub fn stopped(air: &Air, speed: f64) -> f64 {
 pub struct SkinHeat {
     /// The hottest patch, in kelvin.
     pub hottest: f64,
-    /// How close the worst patch is to its limit: 1 where skin begins to burn away.
+    /// How close the worst patch is to its limit: 1 where skin begins to burn away. That takes air as hot as that, too.
     pub strain: f64,
     /// How warm the air is that the ship stops, in kelvin; 0 where there is none.
     pub air: f64,
+}
+
+/// The skin of a ship before it was rebuilt.
+#[derive(Clone)]
+struct Before {
+    hull: Arc<Hull>,
+    warm: Vec<f64>,
+    /// Which blocks had burnt through.
+    burnt: HashSet<[i32; 3]>,
 }
 
 /// The skin of a ship while it is any warmer or colder than usual.
@@ -61,8 +71,7 @@ pub(crate) struct Heat {
     /// What `warm` is about, patch by patch. A ship that was rebuilt has none until its new hull is asked for.
     hull: Option<Arc<Hull>>,
     warm: Vec<f64>,
-    /// The hull before that, and how warm it was.
-    old: Option<(Arc<Hull>, Vec<f64>)>,
+    old: Option<Before>,
     /// How far blocks have worn through, 0 to 1.
     worn: HashMap<[i32; 3], f64>,
     burnt: Vec<[i32; 3]>,
@@ -88,7 +97,12 @@ impl Heat {
     /// The ship is made of other blocks now.
     pub fn reshape(&mut self) {
         if let Some(hull) = self.hull.take() {
-            self.old = Some((hull, std::mem::take(&mut self.warm)));
+            let gone = self.worn.iter().filter(|(_, worn)| **worn >= 1.0);
+            self.old = Some(Before {
+                hull,
+                warm: std::mem::take(&mut self.warm),
+                burnt: gone.map(|(cell, _)| *cell).collect(),
+            });
         }
         // What is still there, or there again, wears anew.
         self.worn.retain(|_, worn| *worn < 1.0);
@@ -114,7 +128,7 @@ impl Heat {
         if self.hull.is_none() {
             let hull = hull();
             self.warm = match self.old.take() {
-                Some((old, warm)) => carried(&hull, &old, &warm),
+                Some(before) => carried(&hull, &before),
                 None => vec![MILD; hull.skins.len()],
             };
             let faces = &hull.faces;
@@ -151,11 +165,11 @@ impl Heat {
             let gain = takes * (stopped - *warm) + other * (at - *warm) - glow * *warm + sky;
             *warm += gain / (SKIN / dt + takes + other + 4.0 * glow);
             now.hottest = now.hottest.max(*warm);
-            now.strain = now.strain.max(*warm / skin.limit);
+            now.strain = now.strain.max(warm.min(stopped) / skin.limit);
             settled &= *warm < mild.max(MILD) + COLD;
         }
         if now.strain > 1.0 {
-            self.wear(&hull, dt);
+            self.wear(&hull, stopped, dt);
         }
         if settled {
             *self = Self {
@@ -167,11 +181,12 @@ impl Heat {
         }
     }
 
-    /// Wears away what is hotter than it stands.
-    fn wear(&mut self, hull: &Hull, dt: f64) {
+    /// Wears away what is hotter than it stands, if the ship stops air that is, too: `stopped`, in kelvin. A ship that
+    /// has landed is still hot, but it doesn't burn on.
+    fn wear(&mut self, hull: &Hull, stopped: f64, dt: f64) {
         for face in &hull.faces {
             let skin = &hull.skins[face.skin as usize];
-            let warm = self.warm[face.skin as usize];
+            let warm = self.warm[face.skin as usize].min(stopped);
             if warm <= skin.limit || warm <= face.limit || !face.front {
                 continue;
             }
@@ -214,8 +229,14 @@ fn uneven(cell: [i32; 3]) -> f64 {
     1.0 + UNEVEN * ((h >> 40) as f64 / (1u64 << 23) as f64 - 1.0)
 }
 
-/// How warm each patch of `hull` is, which was the hull `old` until now: what lay under burnt skin is as warm as that.
-fn carried(hull: &Hull, old: &Hull, warm: &[f64]) -> Vec<f64> {
+/// How warm each patch of `hull` is, which was another one `before`. What lay under burnt skin is as warm as that, and
+/// what was laid bare in any other way is cool.
+fn carried(hull: &Hull, before: &Before) -> Vec<f64> {
+    let Before {
+        hull: old,
+        warm,
+        burnt,
+    } = before;
     let had: HashMap<(u8, [i32; 3]), f64> = old
         .faces
         .iter()
@@ -229,7 +250,8 @@ fn carried(hull: &Hull, old: &Hull, warm: &[f64]) -> Vec<f64> {
         let side = hull.skins[f.skin as usize].side;
         let mut out = f.cell;
         out[side as usize / 2] += if side % 2 == 1 { 1 } else { -1 };
-        let at = had.get(&(side, f.cell)).or_else(|| had.get(&(side, out)));
+        let under = || had.get(&(side, out)).filter(|_| burnt.contains(&out));
+        let at = had.get(&(side, f.cell)).or_else(under);
         let sum = &mut sums[f.skin as usize];
         sum.0 += at.copied().unwrap_or(MILD);
         sum.1 += 1;
