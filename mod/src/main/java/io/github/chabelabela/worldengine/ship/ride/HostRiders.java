@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship.ride;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.chabelabela.worldengine.content.ControlSeatBlock;
+import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.mixin.ServerLevelAccessor;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.Shipyard;
@@ -25,11 +26,13 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -140,6 +143,27 @@ public final class HostRiders {
             }
         }
         keep(aboard);
+        for (ServerPlayer player : List.copyOf(level.players())) {
+            if (player.getX() >= Shipyard.ORIGIN_X) {
+                bringHome(player);
+            }
+        }
+    }
+
+    /**
+     * {@code player} is in the yard. If their ship in orbit is gone, there is nothing there but the void to fall into:
+     * they go to where they would wake up after a death, alive and with all they have.
+     */
+    private void bringHome(ServerPlayer player) {
+        if (!player.isAlive() || player.isSpectator() || Plots.at(level, player.getX(), player.getZ()) != null
+                || Shipyard.plotAt(player.getBlockX(), player.getBlockZ()) < 0 || !UniverseTime.isUniverse(level)) {
+            return;
+        }
+        ShipRides.takeOff(player);
+        player.setDeltaMovement(Vec3.ZERO);
+        player.resetFallDistance();
+        player.teleport(player.findRespawnPositionAndUseSpawnBlock(false, TeleportTransition.DO_NOTHING));
+        player.sendSystemMessage(Component.translatable("ship.worldengine.gone"));
     }
 
     /** From now on the level keeps those who are {@code aboard}, and who rides them, and no others. */

@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.gametest.RideGameTests.Deck;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
+import io.github.chabelabela.worldengine.level.UniverseTime;
 import io.github.chabelabela.worldengine.nativebridge.Body;
 import io.github.chabelabela.worldengine.nativebridge.NativeCore;
 import io.github.chabelabela.worldengine.nativebridge.NativeOrbits;
@@ -31,6 +32,7 @@ import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
 import io.github.chabelabela.worldengine.ship.sync.ShipPayloads;
 import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -46,6 +48,9 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
@@ -148,6 +153,42 @@ public class OrbitGameTests {
 
     private static Vec3 lookAboard(Deck deck, float pitch, float yaw) {
         return deck.ship.frame().turnToShip(Vec3.directionFromRotation(pitch, yaw));
+    }
+
+    /** A ship in orbit is gone while others are there: at its plot there is nothing left but the void to fall into. */
+    @GameTest
+    public void whoseShipIsGoneInOrbitGoesHome(GameTestHelper helper) throws Exception {
+        Day day = new Day();
+        try (AutoCloseable universe = UniverseTime.forTest(helper.getLevel()); Deck deck = deck(helper, day, true)) {
+            deck.host.putInOrbit(deck.ship.id(), 0, new ShipMotion(Planets.HOME.radius() + 5_000, 0, 0, 0, 0, 0, 1,
+                    0, 0, -250, 0, 0, 0));
+            tick(deck, day, 3);
+            Vec3 place = new Vec3(-2, 0, 2);
+            ServerPlayer aboard = RideGameTests.player(helper, deck.at(place.x, place.y, place.z));
+            ServerPlayer beside = RideGameTests.player(helper, deck.at(1, 3, 0));
+            ServerPlayer watches = RideGameTests.player(helper, deck.at(0, 5, 0));
+            try {
+                watches.setGameMode(GameType.SPECTATOR);
+                RideGameTests.send(aboard, deck.ship.id(), place, aboard.position());
+                aboard.getInventory().add(new ItemStack(Items.DIAMOND));
+                tick(deck, day, 3);
+                helper.assertTrue(Riding.ship(aboard) == deck.ship.id() && beside.getX() > Shipyard.ORIGIN_X,
+                        "one aboard, one beside it");
+                deck.host.remove(deck.ship.id());
+                tick(deck, day, 1);
+                for (ServerPlayer player : List.of(aboard, beside)) {
+                    helper.assertTrue(player.getX() < Shipyard.ORIGIN_X && player.isAlive(), "home, alive: "
+                            + player.position());
+                    helper.assertTrue(Riding.ship(player) == 0 && player.getDeltaMovement().length() < 0.1,
+                            "standing there: " + player.getDeltaMovement());
+                }
+                helper.assertTrue(aboard.getInventory().contains(new ItemStack(Items.DIAMOND)), "with their things");
+                helper.assertTrue(watches.getX() > Shipyard.ORIGIN_X, "who only watches can look after themselves");
+            } finally {
+                List.of(aboard, beside, watches).forEach(FlightGameTests::leave);
+            }
+        }
+        helper.succeed();
     }
 
     @GameTest
