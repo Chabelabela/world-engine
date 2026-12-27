@@ -54,6 +54,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
      * that the cabin is slow enough for its parachutes at 600 to 700 m, above every mountain. From 800 m on it may skip out of the air once.
      */
     private static final double ENTRY = 750;
+    /** The middle of what the open door leaves of its doorway, which it stands in on one side. */
+    private static final double DOORWAY = 0.6;
     private int pictures;
     private double farthest;
 
@@ -758,7 +760,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
             });
             stuck = on && stands && moves < 0.02 ? stuck + 1 : 0;
             hold(InputConstants.KEY_W, on);
-            hold(InputConstants.KEY_SPACE, stuck > 6);
+            // Not up in the ship: from its door, a leap on the moon ends on its roof.
+            hold(InputConstants.KEY_SPACE, stuck > 6 && now.y < -4);
             context.waitTick();
         }
         letGo();
@@ -808,8 +811,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
 
     /** Through the open door, and off its sill. Returns where in the ship the ground is. */
     Vec3 getOut() {
-        walkTo(new Vec3(1.6, 1, 0.5), 200, place -> place.x < 2.6 && Math.abs(place.z - 0.5) < 0.15, "to the door");
-        walkTo(new Vec3(4.5, 1, 0.5), 300, place -> place.x > 3.6, "out of the door");
+        walkTo(new Vec3(1.6, 1, DOORWAY), 200, place -> place.x < 2.6 && Math.abs(place.z - DOORWAY) < 0.08,
+                "to the door");
+        walkTo(new Vec3(4.5, 1, DOORWAY), 300, place -> place.x > 3.6, "out of the door");
         for (int t = 0; !context.computeOnClient(minecraft -> minecraft.player.onGround()); t++) {
             check(t < 400, "down to the ground: " + at());
             context.waitTick();
@@ -826,30 +830,30 @@ public class MissionClientGameTest extends RocketClientGameTest {
             check(tries < 5, "up the ladder: " + at());
         }
         // On the moon that carries on upwards for a while. Straight on, or the lintel turns one aside and off the sill.
-        walkTo(new Vec3(1.5, 1, 0.5), 200, place -> place.x < 2.7 && place.y < 1.1, "onto the sill");
+        walkTo(new Vec3(1.5, 1, DOORWAY), 200, place -> place.x < 2.7 && place.y < 1.1, "onto the sill");
     }
 
     /** Up the ladder; false if they missed it, as one drifts on while one leaps. */
     private boolean climb() {
-        walkTo(new Vec3(8, 0, 0.5), 600, place -> Math.abs(place.x - 8) < 0.5 && Math.abs(place.z - 0.5) < 0.15,
+        walkTo(new Vec3(8, 0, DOORWAY), 600, place -> Math.abs(place.x - 8) < 0.5 && Math.abs(place.z - DOORWAY) < 0.15,
                 "in front of the ladder, between the legs");
         // The ladder ends above the ground: a leap, and on up. Not from right under it, or its end is in the way.
-        walkTo(new Vec3(3.4, 0, 0.5), 200, place -> place.x < 4.1 && Math.abs(place.z - 0.5) < 0.15,
+        walkTo(new Vec3(3.4, 0, DOORWAY), 200, place -> place.x < 4.1 && Math.abs(place.z - DOORWAY) < 0.15,
                 "to the ladder");
         for (int t = 0; at().y < 1; t++) {
             Vec3 now = at();
             check(t < 900, "up the ladder: " + now);
-            if (now.y < -4 && (now.x < 2.5 || Math.abs(now.z - 0.5) > 0.9) || now.y < -7 && t % 200 == 199) {
+            if (now.y < -4 && (now.x < 2.5 || Math.abs(now.z - DOORWAY) > 0.9) || now.y < -7 && t % 200 == 199) {
                 WorldEngineMod.LOGGER.info("Mission: past the ladder, at {}", now);
                 letGo();
                 return false;
             }
             context.runOnClient(minecraft -> {
-                Vec3 way = frame(minecraft).turnToWorld(new Vec3(-1, 0, (0.5 - at(minecraft).z) * 0.5));
+                Vec3 way = frame(minecraft).turnToWorld(new Vec3(-1, 0, (DOORWAY - at(minecraft).z) * 0.5));
                 minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
             });
             hold(InputConstants.KEY_W, now.y > -7);
-            hold(InputConstants.KEY_SPACE, now.y < -5 && Math.abs(now.z - 0.5) < 0.2);
+            hold(InputConstants.KEY_SPACE, now.y < -5 && Math.abs(now.z - DOORWAY) < 0.2);
             context.waitTick();
         }
         return true;
