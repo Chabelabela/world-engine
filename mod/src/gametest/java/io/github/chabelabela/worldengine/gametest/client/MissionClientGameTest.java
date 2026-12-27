@@ -578,7 +578,56 @@ public class MissionClientGameTest extends RocketClientGameTest {
         return highest - lowest;
     }
 
+    /**
+     * The nearest place to where the ship is that is even enough for its legs, or the most even one there is within
+     * reach, as a pilot would look for one.
+     */
+    private Vec3 evenGround() {
+        return context.computeOnClient(minecraft -> {
+            Vec3 middle = frame(minecraft).toWorld(new Vec3(0.5, 0, 0.5));
+            int far = 40;
+            int legs = 6;
+            int size = 2 * (far + legs) + 1;
+            int x0 = Mth.floor(middle.x) - far - legs;
+            int z0 = Mth.floor(middle.z) - far - legs;
+            int[] heights = new int[size * size];
+            for (int i = 0; i < heights.length; i++) {
+                heights[i] = minecraft.level.getHeight(Heightmap.Types.MOTION_BLOCKING, x0 + i % size, z0 + i / size);
+            }
+            double best = Double.MAX_VALUE;
+            Vec3 there = middle;
+            for (int z = legs; z < size - legs; z++) {
+                for (int x = legs; x < size - legs; x++) {
+                    int low = Integer.MAX_VALUE;
+                    int high = Integer.MIN_VALUE;
+                    for (int i = 0; i < (2 * legs + 1) * (2 * legs + 1); i++) {
+                        int h = heights[(z - legs + i / (2 * legs + 1)) * size + x - legs + i % (2 * legs + 1)];
+                        low = Math.min(low, h);
+                        high = Math.max(high, h);
+                    }
+                    Vec3 at = new Vec3(x0 + x + 0.5, middle.y, z0 + z + 0.5);
+                    double costs = at.distanceTo(middle) + 1_000 * Math.max(0, high - low - 1);
+                    if (costs < best) {
+                        best = costs;
+                        there = at;
+                    }
+                }
+            }
+            return there;
+        });
+    }
+
+    /** From above the ship's middle to {@code spot} in the level, along the ground, in space. */
+    private Vector3d wayTo(Vec3 spot, Navigator.Fix fix) {
+        Vec3 way = context.computeOnClient(minecraft -> {
+            Vec3 off = spot.subtract(frame(minecraft).toWorld(new Vec3(0.5, 0, 0.5)));
+            return frame(minecraft).turnToShip(new Vec3(off.x, 0, off.z));
+        });
+        return fix.turn().transform(new Vector3d(way.x, way.y, way.z));
+    }
+
     private void land() {
+        Vec3 spot = null;
         for (int t = 0;; t++) {
             check(t < 6_000, "it comes down");
             Navigator.Fix fix = fix();
@@ -596,6 +645,19 @@ public class MissionClientGameTest extends RocketClientGameTest {
             double brake = 0.4 * (strongest - g);
             double fall = Math.clamp(Math.sqrt(2 * brake * Math.max(high - 5, 0)), 1.2, 25);
             Vector3d aside = new Vector3d(over).fma(sinks, up);
+            double drift = aside.length();
+            if (spot == null && high < 130 && drift < 3) {
+                spot = evenGround();
+                say("landing: even ground is %.0f m away", wayTo(spot, fix).length());
+            }
+            if (spot != null) {
+                Vector3d way = wayTo(spot, fix);
+                double off = way.length();
+                if (off > 2 && high < 25) {
+                    fall = 0;
+                }
+                aside.sub(way.mul(Math.min(0.2, (high < 12 ? 0.5 : 5) / Math.max(off, 0.1))));
+            }
             Vector3d wanted = new Vector3d(up).mul(g + 0.8 * (sinks - fall)).fma(-0.6, aside);
             if (wanted.dot(up) < 0.6 * g) {
                 wanted.fma(0.6 * g - wanted.dot(up), up); // never upside down
@@ -611,7 +673,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
             double off = steer(fix, wanted);
             throttle(off > 0.6 ? 0.1 : Math.min(1, wanted.length() / strongest));
             if (t % 200 == 100) {
-                say("landing: %.0f m high, %.1f m/s along, %.1f down", high, aside.length(), sinks);
+                say("landing: %.0f m high, %.1f m/s along, %.1f down", high, drift, sinks);
             }
             if (t == 100 || t == 400) {
                 outside("landing-" + t, 40, 10);
@@ -627,8 +689,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
         say("landed");
         check(fix().body() == MOON, "it stands on the moon: " + panel());
         double upright = context.computeOnClient(minecraft -> frame(minecraft).turnToWorld(new Vec3(0, 1, 0)).y);
-        check(upright > 0.95, "it stands upright: " + upright);
         picture("on-the-moon");
+        check(upright > 0.95, "it stands upright: " + upright);
     }
 
     // ------------------------------------------------------------------------------------------------ outside

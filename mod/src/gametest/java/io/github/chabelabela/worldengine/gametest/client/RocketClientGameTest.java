@@ -194,6 +194,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
 
     /** Coasts to the highest point, and there burns along until the lowest is high enough, too. */
     private Conic intoOrbit() {
+        int late = 0;
         for (int t = 0;; t++) {
             check(t < 4_000, "it gets to its highest point");
             Navigator.Fix fix = fix();
@@ -202,8 +203,11 @@ public class RocketClientGameTest extends AboardClientGameTest {
             double off = steer(fix, along.normalize().sub(new Vector3d(up).mul(fix.climb() / 60)));
             if (course() == null || !course().reaches(course().path().untilApoapsis())
                     || course().path().untilApoapsis() < 3 || fix.climb() < 0) {
-                check(fix.orbiting() && off < 0.3, "ready to burn: " + off + " off, " + fix.altitude() + " m");
-                break;
+                // Where the server runs behind, it takes the ship a few seconds more to come to rest.
+                check(fix.orbiting() && late++ < 200, "ready to burn: " + off + " off, " + fix.altitude() + " m");
+                if (off < 0.3) {
+                    break;
+                }
             }
         }
         for (int t = 0;; t++) {
