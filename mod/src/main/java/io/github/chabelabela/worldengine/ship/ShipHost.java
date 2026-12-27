@@ -225,8 +225,8 @@ public final class ShipHost implements AutoCloseable {
         this.sync = new ShipSync(level, ships, viewers, shipTicket);
         this.riders = new HostRiders(level);
         this.flight = new ShipFlight(level, physics);
-        this.burns = new ShipBurns(level);
-        this.wrecks = new ShipWrecks(level);
+        this.burns = new ShipBurns(level, sync);
+        this.wrecks = new ShipWrecks(level, sync);
         this.seams = seams;
         this.time = day == null ? null : new SpaceTime(day, ships);
         if (time != null) {

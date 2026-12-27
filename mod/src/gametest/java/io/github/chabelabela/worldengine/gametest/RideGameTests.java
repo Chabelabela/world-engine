@@ -772,4 +772,59 @@ public class RideGameTests {
         helper.succeed();
     }
 
+    /** A ship is faster than land is generated, and the server doesn't wait for that because someone is aboard. */
+    @GameTest
+    public void nobodyAboardWaitsForLand(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            Pig pig = deck.pig(deck.at(0.5, 0, 0.5));
+            ServerPlayer player = FlightGameTests.aboard(deck, 1.5, 0, 0.5);
+            deck.tick(5, pig);
+            ShipMotion m = deck.ship.motion();
+            deck.host.setMotion(deck.ship.id(), new ShipMotion(m.x() + 3_000, m.y(), m.z() + 3_000, m.qx(), m.qy(),
+                    m.qz(), m.qw(), 300, 0, 0, 0, 0, 0));
+            deck.tick(1);
+            Vec3 there = player.position();
+            helper.assertTrue(there.distanceTo(deck.at(1.5, 0, 0.5)) < 0.1 && deck.place(pig).y > -0.1,
+                    "they are aboard still: " + deck.place(player) + ", " + deck.place(pig));
+            ChunkPos chunk = ChunkPos.containing(player.blockPosition());
+            helper.assertTrue(deck.level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null, "no land yet");
+            player.doTick();
+            send(player, deck.ship.id(), new Vec3(1.7, 0, 0.5), there);
+            deck.level.tickNonPassenger(pig);
+            helper.assertTrue(deck.level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null,
+                    "nor did anyone wait for it");
+            deck.tick(1);
+            helper.assertTrue(Riding.ship(player) == deck.ship.id() && Riding.ship(pig) == deck.ship.id()
+                    && deck.place(player).distanceTo(new Vec3(1.7, 0, 0.5)) < 0.1 && player.getHealth() == 20,
+                    "they walk about: " + deck.place(player));
+            helper.assertTrue(!deck.level.getBlockState(BlockPos.containing(there)).is(Blocks.VOID_AIR)
+                    && deck.level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) != null, "others get it as ever");
+            pig.discard();
+            FlightGameTests.leave(player);
+        }
+        helper.succeed();
+    }
+
+    /** No one is near a stage that was let go, so its blocks aren't loaded: they are, before it loses any. */
+    @GameTest(maxTicks = 40_000) // a test server's ticks take next to no time, but loading does
+    public void aShipNoOneSeesIsLoadedBeforeItBurns(GameTestHelper helper) {
+        Deck deck = new Deck(helper);
+        BlockPos anchor = deck.ship.anchor();
+        int[] asked = {0};
+        helper.onEachTick(() -> {
+            boolean there = deck.level.getChunkSource().getChunkNow(anchor.getX() >> 4, anchor.getZ() >> 4) != null;
+            if (asked[0] == 0 && !there) {
+                asked[0]++;
+                helper.assertTrue(!deck.host.sync().isPlotReady(deck.ship), "it isn't ready");
+                helper.assertTrue(deck.level.getChunkSource().getChunkNow(anchor.getX() >> 4, anchor.getZ() >> 4)
+                        == null, "and no one waits for it");
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(asked[0] > 0, "its blocks are put away");
+            helper.assertTrue(deck.host.sync().isPlotReady(deck.ship), "they come back");
+            helper.assertTrue(deck.level.getBlockState(anchor).is(WorldEngineBlocks.shipCore()), "all of them");
+            deck.close();
+        });
+    }
 }

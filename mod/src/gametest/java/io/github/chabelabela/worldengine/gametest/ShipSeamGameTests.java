@@ -203,7 +203,7 @@ public class ShipSeamGameTests {
         for (double offset : new double[] {1_500, N - 1_500}) {
             double z = HOME.faceOriginZ(PlanetFace.NORTH) + offset;
             SeamJump jump = SeamJump.across(PlanetTerrain.bands().at(Mth.floor(edge - 10), Mth.floor(z)));
-            for (double speed : new double[] {200, 12}) {
+            for (double speed : new double[] {200, 20, 3}) {
                 Vec3 v = new Vec3(-speed, 0, speed);
                 double x = edge - SeamBands.TELEPORT_DEPTH + speed / 20 * 2.5;
                 Vec3 far = jump.move(new Vec3(edge - SeamBands.TELEPORT_DEPTH, Y, z));
@@ -223,7 +223,7 @@ public class ShipSeamGameTests {
                         helper.assertTrue(now.normalize().distanceTo(jump.turn(v).normalize()) < 1e-6,
                                 "straight on over the blocks, " + what);
                         double is = really(middle(deck), now);
-                        if (speed > 60) {
+                        if (speed > 3) {
                             helper.assertTrue(Math.abs(is / was - 1) < 0.01, was + " m/s, then " + is + ", " + what);
                             helper.assertTrue(Math.abs(now.length() / v.length() - 1) > 0.2, "which differs, " + what);
                         } else {

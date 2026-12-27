@@ -6,6 +6,7 @@ import io.github.chabelabela.worldengine.nativebridge.ShipStress;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.sync.ShipSync;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -57,13 +58,15 @@ final class ShipWrecks {
     }
 
     private final ServerLevel level;
+    private final ShipSync sync;
     /** From the physics thread. */
     private final Queue<Broken> broken = new ConcurrentLinkedQueue<>();
     private final Queue<Jolt> jolts = new ConcurrentLinkedQueue<>();
     private boolean breaking = true;
 
-    ShipWrecks(ServerLevel level) {
+    ShipWrecks(ServerLevel level, ShipSync sync) {
         this.level = level;
+        this.sync = sync;
     }
 
     /** Tells the physics world if ships don't break any more, or again. */
@@ -93,11 +96,19 @@ final class ShipWrecks {
         return (float) Math.max(0, speed * speed / (2 * FALLS) - HARMLESS);
     }
 
-    /** Takes away what was crushed, as whoever breaks a block does, and then tells {@code broke} what tore of which ship. */
+    /**
+     * Takes away what was crushed, as whoever breaks a block does, and then tells {@code broke} what tore of which ship.
+     * If no one is near a ship, its blocks have to be loaded first.
+     */
     void blocks(Ships ships, BiConsumer<ShipRecord, ShipJoints.Torn> broke) {
+        List<Broken> later = new ArrayList<>();
         for (Broken some = broken.poll(); some != null; some = broken.poll()) {
             ShipRecord ship = ships.get(some.ship);
             if (ship == null || !breaking) {
+                continue;
+            }
+            if (!sync.isPlotReady(ship)) {
+                later.add(some);
                 continue;
             }
             int[] things = some.things;
@@ -135,6 +146,7 @@ final class ShipWrecks {
                 bang(first, crushed, count);
             }
         }
+        broken.addAll(later);
     }
 
     private void dust(BlockState state, Vec3 at, double wide, int count) {

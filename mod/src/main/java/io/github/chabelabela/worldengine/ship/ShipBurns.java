@@ -4,7 +4,11 @@ import io.github.chabelabela.worldengine.nativebridge.ShipAir;
 import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.sync.ShipSync;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.core.BlockPos;
@@ -17,6 +21,7 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -46,19 +51,29 @@ final class ShipBurns {
     }
 
     private final ServerLevel level;
+    private final ShipSync sync;
     /** From the physics thread. */
     private final Queue<Burnt> burnt = new ConcurrentLinkedQueue<>();
 
-    ShipBurns(ServerLevel level) {
+    ShipBurns(ServerLevel level, ShipSync sync) {
         this.level = level;
+        this.sync = sync;
     }
 
-    /** Takes away what has burnt through, as whoever breaks a block does: the ship finds out by itself. */
+    /**
+     * Takes away what has burnt through, as whoever breaks a block does: the ship finds out by itself. No one may be near
+     * it, as with a stage that was let go, so that its blocks have to be loaded first.
+     */
     void blocks(Ships ships, PhysicsThread physics, long tick) {
         boolean damage = level.getGameRules().get(ShipRules.DAMAGE);
+        List<Burnt> later = new ArrayList<>();
         for (Burnt some = burnt.poll(); some != null; some = burnt.poll()) {
             ShipRecord ship = ships.get(some.ship);
             if (ship == null || !damage) {
+                continue;
+            }
+            if (!sync.isPlotReady(ship)) {
+                later.add(some);
                 continue;
             }
             for (int i = 0; i + 2 < some.cells.length; i += 3) {
@@ -79,6 +94,7 @@ final class ShipBurns {
                 }
             }
         }
+        burnt.addAll(later);
         for (ShipRecord ship : ships.all()) {
             int every = 1 + ship.blockCount() / LARGE;
             if (ship.skin().burnt() > 0 && (tick + ship.id()) % every == 0) {
@@ -113,7 +129,17 @@ final class ShipBurns {
         ShipAir air = ship.air();
         Vec3 way = new Vec3(air.vx(), air.vy(), air.vz()).normalize();
         Vec3 at = ship.toPlot(ship.frame().toShip(entity.getBoundingBox().getCenter()));
-        return level.clip(new ClipContext(at, at.add(way.scale(SHIELDS)), ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, CollisionContext.empty())).getType() == HitResult.Type.MISS;
+        Vec3 end = at.add(way.scale(SHIELDS));
+        // Its plot isn't loaded much further than the ship reaches.
+        AABB box = ship.box().move(ship.anchor());
+        if (!box.contains(end)) {
+            Optional<Vec3> edge = box.clip(end, at);
+            if (edge.isEmpty()) {
+                return true;
+            }
+            end = edge.get();
+        }
+        return level.clip(new ClipContext(at, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                CollisionContext.empty())).getType() == HitResult.Type.MISS;
     }
 }

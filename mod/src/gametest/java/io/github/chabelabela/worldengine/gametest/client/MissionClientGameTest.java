@@ -936,7 +936,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
         }
         say("on its parachutes, was %.0f K, %.2f of what its skin stands at most", hottest, strain);
         outside("parachutes", 40, -10);
-        for (int t = 0, still = 0; still < 40; t++) {
+        // For long enough that it isn't a server which has stopped for a moment.
+        for (int t = 0, still = 0; still < 160; t++) {
             check(t < 3_000, "it gets down: " + panel());
             still = panel().velocity().length() < 0.6 ? still + 1 : 0;
             context.waitTick();

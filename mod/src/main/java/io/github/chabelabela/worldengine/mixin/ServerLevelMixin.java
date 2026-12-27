@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.level.FarTiles;
 import io.github.chabelabela.worldengine.level.Outside;
 import io.github.chabelabela.worldengine.level.SeamMirror;
 import io.github.chabelabela.worldengine.ship.ShipHost;
+import io.github.chabelabela.worldengine.ship.ride.AheadOfLand;
 import io.github.chabelabela.worldengine.ship.ride.Plots;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
@@ -27,7 +28,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Every block change vanilla sends to clients passes through {@code ServerLevel.sendBlockUpdated}; edits in an
  * overlap band or the face strip it copies are mirrored to the other side from here (M1e-2), and ship hosts hear which
  * terrain changed (M2b). What happens in ships' plots happens where the ships are (M2d, {@link Plots}). Whoever is far
- * away sees what is built, and no snow falls above the clouds (M4).
+ * away sees what is built, and no snow falls above the clouds (M4). The server doesn't wait for the land around those
+ * aboard ships (M5h).
  */
 @Mixin(ServerLevel.class)
 abstract class ServerLevelMixin {
@@ -50,6 +52,11 @@ abstract class ServerLevelMixin {
     private boolean worldengine$noSnowAboveTheClouds(boolean raining, BlockPos pos) {
         ServerLevel self = (ServerLevel) (Object) this;
         return raining && Outside.isBelowTheClouds(self, self.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, pos));
+    }
+
+    @WrapMethod(method = "tickNonPassenger")
+    private void worldengine$aheadOfLand(Entity entity, Operation<Void> original) {
+        AheadOfLand.during(entity, () -> original.call(entity));
     }
 
     @Inject(method = "addEntity", at = @At("HEAD"))

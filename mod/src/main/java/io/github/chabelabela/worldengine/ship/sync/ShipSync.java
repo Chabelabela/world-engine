@@ -526,7 +526,7 @@ public final class ShipSync {
                         : distance(ShipGeometry.box(ship.min(), ship.max()), frame.toShip(there));
                 boolean sees = w != null && w.viewers.contains(v.id());
                 if (!sees && d <= sight) {
-                    if (w == null && d > AT_ONCE && !plotLoaded(ship)) {
+                    if (w == null && d > AT_ONCE && !plotLoaded(ship, 0)) {
                         keepPlotLoaded(ship);
                         trackNext = true;
                         continue;
@@ -957,13 +957,25 @@ public final class ShipSync {
         return new ShipPayloads.Poses(lastSent ? ticks - 1 : ticks, ids, positions, rotations);
     }
 
-    /** Whether {@code ship}'s blocks can be read without waiting for their chunks. */
-    private boolean plotLoaded(ShipRecord ship) {
+    /**
+     * Whether {@code ship}'s blocks can be changed without the server waiting for their chunks, or for those next to them,
+     * which hear of it. If not, they are loaded.
+     */
+    public boolean isPlotReady(ShipRecord ship) {
+        if (plotLoaded(ship, 2)) {
+            return true;
+        }
+        keepPlotLoaded(ship);
+        return false;
+    }
+
+    /** Whether {@code ship}'s blocks and those {@code around} it can be read without waiting for their chunks. */
+    private boolean plotLoaded(ShipRecord ship, int around) {
         BlockPos anchor = ship.anchor();
         int[] min = ship.min();
         int[] max = ship.max();
-        for (int cx = (anchor.getX() + min[0]) >> 4; cx <= (anchor.getX() + max[0]) >> 4; cx++) {
-            for (int cz = (anchor.getZ() + min[2]) >> 4; cz <= (anchor.getZ() + max[2]) >> 4; cz++) {
+        for (int cx = (anchor.getX() + min[0] - around) >> 4; cx <= (anchor.getX() + max[0] + around) >> 4; cx++) {
+            for (int cz = (anchor.getZ() + min[2] - around) >> 4; cz <= (anchor.getZ() + max[2] + around) >> 4; cz++) {
                 if (level.getChunkSource().getChunkNow(cx, cz) == null) {
                     return ticket == null; // nothing would load it
                 }

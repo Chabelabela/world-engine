@@ -21,11 +21,11 @@ import net.minecraft.util.Mth;
  */
 final class SeamSpeed {
     /**
-     * In m/s. Things slower than the first go on over the blocks as before, as what lies there does, and those faster
-     * than the second keep all of their real speed: as {@code Planet::fall} in the core has it for the planet's spin.
+     * In m/s. Ships slower than the first go on over the blocks as before, as what lies there does; those faster than the
+     * second keep all of their real speed. Round the moon they orbit at 60, and slower high up.
      */
-    private static final double CALM = 20;
-    private static final double FAST = 60;
+    private static final double CALM = 5;
+    private static final double FAST = 20;
 
     private SeamSpeed() {
     }
