@@ -647,17 +647,21 @@ public class MissionClientGameTest extends RocketClientGameTest {
             double fall = Math.clamp(Math.sqrt(2 * brake * Math.max(high - 5, 0)), 1.2, 25);
             Vector3d aside = new Vector3d(over).fma(sinks, up);
             double drift = aside.length();
-            if (spot == null && high < 130 && drift < 3) {
+            if (spot == null && high < 130 && high > 30 && drift < 3) {
                 spot = evenGround();
                 say("landing: even ground is %.0f m away", wayTo(spot, fix).length());
             }
             if (spot != null) {
                 Vector3d way = wayTo(spot, fix);
-                double off = way.length();
-                if (off > 2 && high < 25) {
-                    fall = 0;
+                double far = way.length();
+                if (high < 12) {
+                    spot = null; // from here on straight down
+                } else {
+                    aside.sub(way.mul(Math.min(0.2, 5 / Math.max(far, 0.1))));
+                    if (high < 20 && (far > 2 || drift > 0.4)) {
+                        fall = 0;
+                    }
                 }
-                aside.sub(way.mul(Math.min(0.2, (high < 12 ? 0.5 : 5) / Math.max(off, 0.1))));
             }
             Vector3d wanted = new Vector3d(up).mul(g + 0.8 * (sinks - fall)).fma(-0.6, aside);
             if (wanted.dot(up) < 0.6 * g) {
@@ -665,10 +669,10 @@ public class MissionClientGameTest extends RocketClientGameTest {
             }
             // Leaning only as far as it can still carry itself, and hardly at all once it is low.
             double level = new Vector3d(wanted).fma(-wanted.dot(up), up).length();
-            double most = high < 12 ? 0.25 * g : Math.sqrt(Math.max(0.1, strongest * strongest - Math.pow(wanted.dot(up),
-                    2)));
+            double rising = wanted.dot(up);
+            double most = high < 12 ? 0.1 * rising : Math.sqrt(Math.max(0.1, strongest * strongest - rising * rising));
             if (level > most) {
-                Vector3d rises = new Vector3d(up).mul(wanted.dot(up));
+                Vector3d rises = new Vector3d(up).mul(rising);
                 wanted = new Vector3d(wanted).sub(rises).mul(most / level).add(rises);
             }
             double off = steer(fix, wanted);
@@ -681,6 +685,11 @@ public class MissionClientGameTest extends RocketClientGameTest {
             }
         }
         press(InputConstants.KEY_X);
+        // The wheels would hold it as it leans.
+        for (int t = 0; t < 60; t++) {
+            Navigator.Fix fix = fix();
+            steer(fix, up(fix));
+        }
         letGo();
         for (int t = 0, still = 0; still < 40; t++) {
             check(t < 600, "it stands still: " + panel());
