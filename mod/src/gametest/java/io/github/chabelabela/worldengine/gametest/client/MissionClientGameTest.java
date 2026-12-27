@@ -312,6 +312,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 lit = true;
             }
             if (lit) {
+                check(panel.left() < start + 5, what + ": it gets less, not more: " + panel.left() + " of " + start);
                 // The last bit gently, or one tick is worth more than what is left.
                 double each = panel.push() / panel.mass() / 20;
                 throttle(Math.clamp(panel.left() / each / 12, 0.08, 1));

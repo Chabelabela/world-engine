@@ -15,8 +15,6 @@ import org.joml.Vector3d;
  */
 public final class PlannedBurn {
     public static final int COLOUR = 0xFFFF7AC6;
-    /** Done to so many m/s, it is done. */
-    private static final double DONE = 0.3;
     /** With less than this to do, in m/s, its direction is what it was: it turns quickly towards the end. */
     private static final double LITTLE = 1.5;
     /** The server is told of a new direction once it is so much off, in radians, and not more often than so many ticks. */
@@ -86,18 +84,8 @@ public final class PlannedBurn {
             return;
         }
         NativeOrbits orbits = WorldEngineMod.core().orbits();
-        Vector3d change = burn.change();
-        double all = change.length();
         Vector3d left = burn.left(orbits, fix.state(), fix.clock());
         double much = left.length();
-        boolean begun = much < 0.9 * all;
-        if (begun && (left.dot(change) <= 0 || much < Math.min(DONE, all / 10))) {
-            clear();
-            minecraft.gui.hud.setOverlayMessage(Component.translatable("hud.worldengine.burn.done"), false);
-            return;
-        }
-        Vector3d way = all == 0 ? null : much > LITTLE || state == null || state.way == null ? left.normalize()
-                : state.way;
         double push = 0;
         double flow = 0;
         for (ShipParts.Thruster thruster : aboard.parts.lit()) {
@@ -106,7 +94,15 @@ public final class PlannedBurn {
         }
         double seconds = Burn.seconds(much, aboard.mass(), push, flow);
         double until = burn.at() - fix.clock().ships();
-        state = new State(way, much, seconds, seconds < Double.POSITIVE_INFINITY ? until - seconds / 2 : until);
+        double begins = seconds < Double.POSITIVE_INFINITY ? until - seconds / 2 : until;
+        if (burn.done(left, begins)) {
+            clear();
+            minecraft.gui.hud.setOverlayMessage(Component.translatable("hud.worldengine.burn.done"), false);
+            return;
+        }
+        Vector3d way = burn.change().length() == 0 ? null : much > LITTLE || state == null || state.way == null
+                ? left.normalize() : state.way;
+        state = new State(way, much, seconds, begins);
         since++;
         if (aboard.heldTo() == Heading.FIXED && fix.flying() && way != null && since >= TELL_TICKS
                 && (told == null || told.angle(way) > TURNED)) {

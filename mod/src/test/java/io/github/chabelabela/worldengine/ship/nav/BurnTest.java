@@ -1,6 +1,7 @@
 package io.github.chabelabela.worldengine.ship.nav;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -110,6 +111,27 @@ class BurnTest {
         assertNear(new Vector3d(-40, 30, 0), burn.change(), 1e-6);
         Course tilted = burn.with(0, 30, 0).after(orbits, NOW);
         assertTrue(tilted.path().ny() < 0.999 && tilted.path().ny() > 0.98, "its plane tilts: " + tilted.path());
+    }
+
+    @Test
+    void whenItIsDone() {
+        Burn burn = Burn.on(orbits, Course.of(orbits, 0, round(), NOW), 60).with(20, 0, 0);
+        Vector3d change = burn.change();
+        assertFalse(burn.done(change, 50), "not begun yet");
+        assertFalse(burn.done(change, 0), "it is time");
+        assertFalse(burn.done(new Vector3d(change).mul(0.5), 0), "half of it");
+        assertTrue(burn.done(new Vector3d(change).mul(0.01), 0), "all but the last bit");
+        assertTrue(burn.done(new Vector3d(change).mul(-0.1), 0), "a bit more");
+        assertFalse(burn.done(new Vector3d(change).mul(-2), 50), "the ship did something else before");
+
+        // One tick of a strong engine is more than all of a small one.
+        Burn small = burn.with(0.2, 0, 0);
+        change = small.change();
+        assertFalse(small.done(change, 0));
+        assertTrue(small.done(new Vector3d(change).mul(-0.5), -0.1), "one tick too much");
+        assertTrue(small.done(new Vector3d(change).mul(-3), -0.1), "far too much");
+        assertFalse(small.done(new Vector3d(change).mul(-3), 20), "long before it is time");
+        assertFalse(burn.with(0, 0, 0).done(new Vector3d(), -1), "nothing is planned yet");
     }
 
     @Test

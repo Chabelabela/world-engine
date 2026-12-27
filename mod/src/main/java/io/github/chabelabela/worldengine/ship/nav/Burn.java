@@ -12,6 +12,9 @@ import org.joml.Vector3d;
  * its orbit and {@code outwards}, each of them the way of the {@link Heading} of that name.
  */
 public record Burn(int body, double at, SpaceState there, double along, double normal, double outwards) {
+    /** Done to so many m/s, it is done. */
+    private static final double DONE = 0.3;
+
     /** One that changes nothing yet, {@code after} seconds along {@code course}. */
     public static Burn on(NativeOrbits orbits, Course course, double after) {
         return new Burn(course.body(), course.clock().ships() + after, orbits.propagate(course.body(), course.from(),
@@ -53,6 +56,22 @@ public record Burn(int body, double at, SpaceState there, double along, double n
     public Vector3d left(NativeOrbits orbits, SpaceState state, SpaceClock now) {
         SpaceState then = orbits.propagate(body, state, at - now.ships());
         return change().add(there.vx() - then.vx(), there.vy() - then.vy(), there.vz() - then.vz());
+    }
+
+    /**
+     * Whether it is over, with {@code left} of it to do as {@link #left} tells, when it should begin in {@code begins}
+     * seconds.
+     */
+    public boolean done(Vector3d left, double begins) {
+        Vector3d change = change();
+        double all = change.length();
+        if (all == 0) {
+            return false;
+        }
+        double much = left.length();
+        // With a small one, a single tick can take the ship from the beginning to far past the end.
+        boolean begun = much < 0.9 * all || begins <= 0;
+        return begun && (left.dot(change) <= 0 || much < Math.min(DONE, all / 10));
     }
 
     /** The seconds that engines which push with {@code push} N and burn {@code flow} kg/s take for {@code speed} m/s. */
