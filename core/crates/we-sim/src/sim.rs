@@ -25,8 +25,9 @@ pub const MAX_WARP: f64 = 1_000.0;
 /// Below this altitude in metres a ship is on its way back to the ground, and time should run normally. Where there is
 /// air, that begins at its top.
 pub const LOW: f64 = 1_500.0;
-/// Slower than this, in m/s, a ship has no direction that it moves in.
-const DRIFTING: f64 = 0.5;
+/// Slower than this, in m/s, a ship has no direction that it moves in, and keeps the attitude it has. Whatever bobs in
+/// the sea or slides down a slope is slower, and would only ever tumble after itself.
+const DRIFTING: f64 = 3.0;
 
 /// Where a ship's centre of mass is and how it moves about `body`, along axes that don't turn. Metres and m/s.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,13 +169,13 @@ fn point(
     fixed: impl Fn(DVec3) -> DVec3,
 ) -> Option<DVec3> {
     let along = || (velocity.length() > DRIFTING).then(|| velocity.normalize());
-    let normal = || up.cross(velocity).try_normalize();
-    let outwards = || Some(velocity.cross(up.cross(velocity)).normalize_or(up));
+    let normal = || along().and_then(|v| up.cross(v).try_normalize());
+    let outwards = || along().map(|v| v.cross(up.cross(v)).normalize_or(up));
     match heading {
         Heading::Prograde => along(),
         Heading::Retrograde => along().map(|v| -v),
-        Heading::Normal => along().and_then(|_| normal()),
-        Heading::Antinormal => along().and_then(|_| normal()).map(|v| -v),
+        Heading::Normal => normal(),
+        Heading::Antinormal => normal().map(|v| -v),
         Heading::Outwards => outwards(),
         Heading::Inwards => outwards().map(|v| -v),
         Heading::Up => Some(up),

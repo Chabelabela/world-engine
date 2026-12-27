@@ -918,3 +918,54 @@ fn cost() {
         );
     }
 }
+
+#[test]
+fn a_ship_that_drifts_at_sea_does_not_turn_after_that() {
+    let blocks: Vec<_> = cube(3)
+        .into_iter()
+        .map(|b| ShipBlock::full(b.pos, 400.0))
+        .collect();
+    for heading in [
+        Heading::Prograde,
+        Heading::Retrograde,
+        Heading::Normal,
+        Heading::Antinormal,
+        Heading::Outwards,
+        Heading::Inwards,
+    ] {
+        let mut sim = Sim::with(airless());
+        let falls = ShipMotion {
+            linvel: [2.0, -1.0, 0.5],
+            ..ShipMotion::at([0.0, 62.0, 0.0])
+        };
+        sim.world_mut().add_ship(ID, &falls, &blocks).unwrap();
+        sim.set_over_planet(ID, true).unwrap();
+        for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+            for y in 1..4 {
+                let water = [STILL_WATER; SECTION_BLOCKS];
+                let pos = SectionPos { x, y, z };
+                let world = sim.world_mut();
+                world.set_section_water(pos, Some(&water)).unwrap();
+            }
+        }
+        // Its pilot chose that on the way down, and has other things to think of now.
+        let steering = Steering {
+            torque: 1.0e6,
+            assist: true,
+            ..Steering::NONE
+        };
+        sim.world_mut().set_ship_steering(ID, &steering).unwrap();
+        let nose = [0.0, 1.0, 0.0];
+        sim.set_heading(ID, Some((nose, heading))).unwrap();
+        let mut tumbled = 0.0;
+        for _ in 0..20 * 30 {
+            let before = motion(&sim).rotation;
+            sim.advance(3, 1.0).unwrap();
+            tumbled += turned(before, motion(&sim).rotation);
+        }
+        assert!(
+            tumbled < 0.3,
+            "{heading:?}: it turned by {tumbled} rad in half a minute"
+        );
+    }
+}

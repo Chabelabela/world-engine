@@ -8,7 +8,7 @@ import org.joml.Vector3d;
 /**
  * The directions a pilot steers by (M5f), along axes that don't turn, of which the planets turn about the second:
  * {@code up}, away from the body the ship is at, and {@code along}, the way it moves, or null if it goes nowhere. The
- * core has the same ones for ships that hold a {@link Heading}.
+ * core has the same ones for ships that hold a {@link Heading}, but those follow the way they move only from 3 m/s on.
  */
 public record Ways(Vector3d up, Vector3d along) {
     /** Slower than this, in m/s, something goes nowhere in particular. */
