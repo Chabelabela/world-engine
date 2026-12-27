@@ -755,7 +755,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
     private void offTheMoon() {
         ascend(ROUND_MOON, 500, 1, "off-the-moon");
         press(InputConstants.KEY_G);
-        context.waitFor(minecraft -> Navigator.fix(1).orbiting(), TIMEOUT);
+        // Up there it goes slowly: some 35 seconds.
+        context.waitFor(minecraft -> Navigator.fix(1).orbiting(), 1_600);
         context.waitTicks(10);
         round(true, null);
         Course course = course();
