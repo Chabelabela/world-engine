@@ -49,8 +49,11 @@ public class MissionClientGameTest extends RocketClientGameTest {
     private static final double ROUND_MOON = 1_700;
     /** How far down it comes in one piece on the engine: from here it looks for even ground. */
     private static final double LOW = 260;
-    /** The lowest point of the way home, over the sea: deep enough in the air to be caught, high enough not to be crushed. */
-    private static final double ENTRY = 500;
+    /**
+     * The lowest point of the way home, over the sea, if there were no air: deep enough in it to be caught, and so high
+     * that the cabin is slow enough for its parachutes at some 650 m, above every mountain.
+     */
+    private static final double ENTRY = 800;
     private int pictures;
     private double farthest;
 
