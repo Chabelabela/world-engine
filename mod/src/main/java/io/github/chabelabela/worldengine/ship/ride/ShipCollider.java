@@ -152,6 +152,14 @@ public final class ShipCollider {
      * {@code up} if that is not much longer; zero if it is free, null if nothing within {@link #MAX_FREEING} frees it.
      */
     public static Vec3 free(AABB box, Direction up, Blocks blocks) {
+        return free(box, up, blocks, null);
+    }
+
+    /**
+     * {@link #free(AABB, Direction, Blocks)}, but only to where a straight line leads from {@code from}, where whoever is
+     * freed was: a wall or a floor is no thicker than the way out of it. Null: from wherever it was.
+     */
+    public static Vec3 free(AABB box, Direction up, Blocks blocks, Vec3 from) {
         if (fits(box, blocks)) {
             return Vec3.ZERO;
         }
@@ -182,11 +190,25 @@ public final class ShipCollider {
                 push = further;
             }
             double cost = direction == up ? push * 0.5 : push;
-            if (free && push <= MAX_FREEING && cost < least) {
+            Vec3 way = only(new Vec3(1, 1, 1), axis).scale(positive ? push : -push);
+            if (free && push <= MAX_FREEING && cost < least
+                    && (from == null || leads(from, box.getCenter().add(way), blocks))) {
                 least = cost;
-                best = only(new Vec3(1, 1, 1), axis).scale(positive ? push : -push);
+                best = way;
             }
         }
         return best;
+    }
+
+    /** Whether nothing is between {@code from} and {@code to}. What {@code from} is inside itself doesn't count. */
+    static boolean leads(Vec3 from, Vec3 to, Blocks blocks) {
+        for (VoxelShape shape : blocks.in(new AABB(from, to))) {
+            for (AABB b : shape.toAabbs()) {
+                if (!b.contains(from) && (b.contains(to) || b.clip(from, to).isPresent())) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 }

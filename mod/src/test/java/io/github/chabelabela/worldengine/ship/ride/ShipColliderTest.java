@@ -104,6 +104,13 @@ class ShipColliderTest {
         Vec3 out = ShipCollider.free(ShipCollider.box(new Vec3(0, 0.1, 0), Direction.EAST, WIDTH, HEIGHT),
                 Direction.EAST, corner);
         ShipFrameTest.assertClose(new Vec3(0, 0.2, 0), out, 1e-9);
+        // The nearest way out of a thin floor may lead through it, but not for who comes from above.
+        ShipCollider.Blocks plate = blocks(new AABB(-5, -0.5, -5, 5, 0, 5));
+        AABB sunk = ShipCollider.box(new Vec3(0, -0.4, 0), Direction.EAST, WIDTH, HEIGHT);
+        assertTrue(ShipCollider.free(sunk, Direction.EAST, plate).y < 0);
+        assertTrue(ShipCollider.free(sunk, Direction.EAST, plate, new Vec3(0, 1, 0)).y > 0);
+        assertNull(ShipCollider.free(sunk, Direction.EAST, blocks(new AABB(-5, -0.5, -5, 5, 0, 5),
+                new AABB(-5, 0.3, -5, 5, 5, 5)), new Vec3(0, 0.15, 0)), "no room above it");
         // Walled in on every side.
         assertNull(ShipCollider.free(ShipCollider.box(new Vec3(0, 0, 0), Direction.UP, WIDTH, HEIGHT), Direction.UP,
                 blocks(new AABB(-5, -5, -5, 5, 5, 5))));

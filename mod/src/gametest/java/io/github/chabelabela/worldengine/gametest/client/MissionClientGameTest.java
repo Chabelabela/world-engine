@@ -808,7 +808,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
 
     /** Through the open door, and off its sill. Returns where in the ship the ground is. */
     Vec3 getOut() {
-        walkTo(new Vec3(4.5, 1, 0.5), 100, place -> place.x > 3.6, "out of the door");
+        walkTo(new Vec3(1.6, 1, 0.5), 200, place -> place.x < 2.6 && Math.abs(place.z - 0.5) < 0.15, "to the door");
+        walkTo(new Vec3(4.5, 1, 0.5), 300, place -> place.x > 3.6, "out of the door");
         for (int t = 0; !context.computeOnClient(minecraft -> minecraft.player.onGround()); t++) {
             check(t < 400, "down to the ground: " + at());
             context.waitTick();
@@ -832,13 +833,13 @@ public class MissionClientGameTest extends RocketClientGameTest {
     private boolean climb() {
         walkTo(new Vec3(8, 0, 0.5), 600, place -> Math.abs(place.x - 8) < 0.5 && Math.abs(place.z - 0.5) < 0.15,
                 "in front of the ladder, between the legs");
-        // The ladder ends above the ground: a leap, and on up.
+        // The ladder ends above the ground: a leap, and on up. Not from right under it, or its end is in the way.
         walkTo(new Vec3(3.4, 0, 0.5), 200, place -> place.x < 4.1 && Math.abs(place.z - 0.5) < 0.15,
                 "to the ladder");
         for (int t = 0; at().y < 1; t++) {
             Vec3 now = at();
             check(t < 900, "up the ladder: " + now);
-            if (now.y < -4 && (now.x < 2.5 || Math.abs(now.z - 0.5) > 0.9)) {
+            if (now.y < -4 && (now.x < 2.5 || Math.abs(now.z - 0.5) > 0.9) || now.y < -7 && t % 200 == 199) {
                 WorldEngineMod.LOGGER.info("Mission: past the ladder, at {}", now);
                 letGo();
                 return false;
@@ -847,7 +848,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 Vec3 way = frame(minecraft).turnToWorld(new Vec3(-1, 0, (0.5 - at(minecraft).z) * 0.5));
                 minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
             });
-            hold(InputConstants.KEY_W, true);
+            hold(InputConstants.KEY_W, now.y > -7);
             hold(InputConstants.KEY_SPACE, now.y < -5 && Math.abs(now.z - 0.5) < 0.2);
             context.waitTick();
         }
@@ -926,7 +927,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 say("parachutes wanted");
                 wanted = true;
             }
-            if (wanted && panel.open() > 0 && panel.velocity().length() < 12 && now.altitude() < 200) {
+            // Near the ground, or down on a mountain already.
+            if (wanted && panel.open() > 0 && (panel.velocity().length() < 12 && now.altitude() < 200
+                    || panel.velocity().length() < 0.6)) {
                 break;
             }
             context.waitTick();
@@ -950,6 +953,6 @@ public class MissionClientGameTest extends RocketClientGameTest {
         context.waitTicks(10);
         picture("door-open");
         double y = context.computeOnClient(minecraft -> minecraft.player.getY());
-        check(y > LevelShape.SEA_LEVEL - 20 && y < LevelShape.SEA_LEVEL + 300, "at home: " + y);
+        check(y > LevelShape.SEA_LEVEL - 20 && y < LevelShape.SEA_LEVEL + 600, "at home: " + y);
     }
 }

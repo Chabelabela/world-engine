@@ -440,6 +440,37 @@ public class RideGameTests {
         helper.succeed();
     }
 
+    /** With walls all around there is no room to lie down in any way: it stays as it stood until there is. */
+    @GameTest
+    public void whoHasNoRoomToLieDownStaysClearOfTheWalls(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            BlockPos middle = BlockPos.containing(deck.ship.toPlot(new Vec3(0.5, 0.5, 2.5)));
+            for (BlockPos pos : BlockPos.betweenClosed(middle.offset(-1, 0, -1), middle.offset(1, 2, 1))) {
+                if (pos.getX() != middle.getX() || pos.getZ() != middle.getZ()) {
+                    deck.level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+                }
+            }
+            deck.tick(2);
+            ArmorStand stand = new ArmorStand(deck.level, 0, 0, 0);
+            stand.setPos(deck.at(0.5, 0, 2.5));
+            deck.level.addFreshEntity(stand);
+            deck.tick(5, stand);
+            helper.assertTrue(stand.onGround() && Riding.ship(stand) == deck.ship.id(), "it stands on the deck");
+            for (int t = 0; t <= 36; t++) {
+                int degrees = 5 * Math.min(t, 36 - t); // over to one side, and back
+                deck.motion(roll(degrees), 0, 0, 0, 0);
+                deck.tick(1, stand);
+                helper.assertTrue(Riding.ship(stand) == deck.ship.id()
+                        && ShipRides.fits(stand, stand.getBbWidth(), stand.getBbHeight()), "at " + degrees
+                        + " degrees it is clear of the walls: " + deck.place(stand) + " along "
+                        + Riding.of(stand).up());
+            }
+            helper.assertTrue(Riding.of(stand).up() == Direction.UP, "it stands: " + Riding.of(stand).up());
+            deck.near(deck.place(stand), new Vec3(0.5, 0, 2.5), 0.3, "where it stood");
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void aMobInsideTheHullGetsOut(GameTestHelper helper) {
         try (Deck deck = new Deck(helper)) {

@@ -1,9 +1,9 @@
 package io.github.chabelabela.worldengine.ship;
 
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
-import io.github.chabelabela.worldengine.ship.ride.SeamJump;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.function.UnaryOperator;
 
 /**
  * The jumps a ship has made that the physics world may not have heard of yet. Physics runs on its own thread, so what
@@ -11,13 +11,13 @@ import java.util.Deque;
  */
 final class SeamJumps {
     /** A jump the physics world makes after it has done its first {@code after} ticks. */
-    private record Jumped(long after, SeamJump jump) {
+    private record Jumped(long after, UnaryOperator<ShipMotion> jump) {
     }
 
     private final Deque<Jumped> jumps = new ArrayDeque<>();
 
-    /** The physics world was told to {@code jump} after {@code after} ticks. */
-    void add(long after, SeamJump jump) {
+    /** The physics world was told to make {@code jump} of the ship's motion after {@code after} ticks. */
+    void add(long after, UnaryOperator<ShipMotion> jump) {
         jumps.add(new Jumped(after, jump));
     }
 
@@ -28,7 +28,7 @@ final class SeamJumps {
         }
         ShipMotion now = motion;
         for (Jumped jumped : jumps) {
-            now = jumped.jump.move(now);
+            now = jumped.jump.apply(now);
         }
         return now;
     }

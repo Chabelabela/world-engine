@@ -440,9 +440,9 @@ public final class ShipRides {
         ShipFrame to = ship.frame();
         boolean boarded = riding.boarded;
         riding.boarded = false;
-        if (from.samePlace(to)) {
+        if (from.samePlace(to) && to.up(riding.up) == riding.up) {
             if (boarded) {
-                getOut(entity, riding, ship);
+                getOut(entity, riding, ship, turnedInside(entity, riding));
             }
             return;
         }
@@ -454,23 +454,42 @@ public final class ShipRides {
         riding.frame = to;
         turn(entity, riding, from.yawTo(to));
         Direction up = to.up(riding.up);
+        Vec3 middle = middle(entity, riding.frame.toShip(entity.position()), riding.up);
         if (riding.stuck) {
             riding.up = up;
         } else if (up == riding.up.getOpposite()) {
             turnOver(entity, riding, up);
             riding.boarded = false;
-            getOut(entity, riding, ship);
-        } else if (boarded || up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
+            getOut(entity, riding, ship, middle);
+        } else if (up != riding.up) {
             Direction before = riding.up;
             riding.up = up;
-            if (!getOut(entity, riding, ship) && up != before) {
+            if (!getOut(entity, riding, ship, middle)) {
                 // Its feet would stay where they are, but beside a wall there is no room to lie down that way.
+                boolean turning = riding.turnsOver;
                 riding.up = before;
                 turnOver(entity, riding, up);
                 riding.boarded = false;
-                getOut(entity, riding, ship);
+                if (!getOut(entity, riding, ship, middle)) {
+                    // No room that way either: as before, until there is some.
+                    turnOver(entity, riding, before);
+                    riding.boarded = false;
+                    riding.turnsOver = turning;
+                }
             }
+        } else if (boarded || carried.distanceToSqr(way) > EPSILON * EPSILON) {
+            getOut(entity, riding, ship, turnedInside(entity, riding));
         }
+    }
+
+    /** Where {@code entity}'s middle is, if it only just turned over about it in its ship; null if it came otherwise. */
+    private static Vec3 turnedInside(Entity entity, Riding riding) {
+        return riding.turnsOver ? middle(entity, riding.frame.toShip(entity.position()), riding.up) : null;
+    }
+
+    /** The middle of {@code entity} that stands along {@code up} at {@code feet}. */
+    private static Vec3 middle(Entity entity, Vec3 feet, Direction up) {
+        return feet.add(up(up).scale(entity.getBbHeight() / 2));
     }
 
     /** How far, in a ship, one's feet are moved when they turn about their middle to stand along {@code to}. */
@@ -509,20 +528,22 @@ public final class ShipRides {
         Vec3 over = riding.told.add(turnedOver(entity, riding.up, up));
         double far = ShipCollider.MAX_FREEING + 0.5; // it may have been moving, too
         return (place.closerThan(riding.told, far) || place.closerThan(over, far)) && ship.frame().axis(up).y > 0
-                && fitsAt(entity, ship, place, up);
+                && fitsAt(entity, ship, place, up) && ShipCollider.leads(middle(entity, riding.told, riding.up),
+                middle(entity, place, up), PlotBlocks.of(ship, entity, ship.toPlot(place).y));
     }
 
     /**
-     * Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep.
-     * False if it is still inside them.
+     * Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep, and
+     * unless that leads through others from {@code middle}, where its middle was (null: wherever that was). False if it
+     * is still inside them.
      */
-    private static boolean getOut(Entity entity, Riding riding, RideShip ship) {
+    private static boolean getOut(Entity entity, Riding riding, RideShip ship, Vec3 middle) {
         Vec3 feet = riding.frame.toShip(entity.position());
         if (fitsAt(entity, ship, feet, riding.up)) {
             return true;
         }
         Vec3 out = ShipCollider.free(ShipCollider.box(feet, riding.up, entity.getBbWidth(), entity.getBbHeight()),
-                riding.up, PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
+                riding.up, PlotBlocks.of(ship, entity, ship.toPlot(feet).y), middle);
         if (out != null) {
             entity.setPos(riding.frame.toWorld(feet.add(out)));
         }

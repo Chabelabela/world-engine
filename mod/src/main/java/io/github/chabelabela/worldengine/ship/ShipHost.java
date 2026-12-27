@@ -63,6 +63,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -1344,17 +1345,18 @@ public final class ShipHost implements AutoCloseable {
         Vec3 at = middle(ship);
         int bx = Mth.floor(at.x);
         int bz = Mth.floor(at.z);
-        SeamBand band = seams.at(bx, bz);
-        if (band == null && Planets.at(bx, bz) == null) {
-            band = passed(lastGood.get(id), at);
-        }
+        SeamBand here = seams.at(bx, bz);
+        SeamBand band = here == null && Planets.at(bx, bz) == null ? passed(lastGood.get(id), at) : here;
         if (band != null && band.depth(at.x, at.z) >= SeamBands.TELEPORT_DEPTH) {
             SeamJump jump = SeamJump.across(band);
             sync.jump(ship, jump); // first, so that all vanilla sends of whom it takes along is of the other side
             riders.jump(ship, jump, player -> sync.sees(player.getUUID(), id));
+            UnaryOperator<ShipMotion> across = m -> SeamSpeed.across(WorldEngineMod.core().orbits(), band, m);
+            ShipMotion there = across.apply(ship.motion());
             ship.jump(jump);
-            jumps.computeIfAbsent(id, i -> new SeamJumps()).add(physics.queuedTicks(), jump);
-            physics.submit(world -> world.setShipMotion(id, jump.move(motionOf(world, id))));
+            ship.setMotion(there);
+            jumps.computeIfAbsent(id, i -> new SeamJumps()).add(physics.queuedTicks(), across);
+            physics.submit(world -> world.setShipMotion(id, across.apply(motionOf(world, id))));
             lastGood.put(id, jump.move(at));
             ships.setDirty();
         } else if (band != null || Planets.at(bx, bz) != null) {

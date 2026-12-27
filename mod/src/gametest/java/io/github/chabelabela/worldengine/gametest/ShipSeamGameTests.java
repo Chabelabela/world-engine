@@ -1,7 +1,12 @@
 package io.github.chabelabela.worldengine.gametest;
 
+import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
+import io.github.chabelabela.worldengine.nativebridge.OverGround;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
+import io.github.chabelabela.worldengine.nativebridge.SpaceClock;
+import io.github.chabelabela.worldengine.nativebridge.SpaceState;
+import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.PlanetFace;
 import io.github.chabelabela.worldengine.planet.PlanetLayout;
 import io.github.chabelabela.worldengine.planet.Planets;
@@ -129,7 +134,12 @@ public class ShipSeamGameTests {
                     if (crossed < 0 && middle(deck).distanceTo(at) > 1_000) {
                         crossed = t;
                         expected = jump.move(expected);
+                        // The same way over the blocks, and as fast as before on the real planet.
+                        double was = really(at, v);
                         v = jump.turn(v);
+                        double by = was / really(expected, v);
+                        helper.assertTrue(by > 1.05 && by < 1.1, "the grid is another there: " + by);
+                        v = new Vec3(v.x * by, v.y, v.z * by);
                         helper.assertTrue(Math.abs(Mth.wrapDegrees(player.getYRot() - yaw - 270)) < 1e-3,
                                 "the player's look turns: " + yaw + " to " + player.getYRot());
                         double turned = Mth.wrapDegrees(pig.getYRot() - pigYaw - 270);
@@ -137,8 +147,9 @@ public class ShipSeamGameTests {
                     }
                     at = middle(deck);
                     deck.near(at, expected, 1e-6, "the ship flies on, tick " + t);
-                    ShipMotion m = deck.ship.motion();
-                    deck.near(new Vec3(m.vx(), m.vy(), m.vz()), v, 1e-6, "as fast");
+                    // The grid differs a little between the ship's middle and where it is taken to be.
+                    deck.near(motion(deck), v, crossed == t ? 0.1 : 1e-6, "as fast");
+                    v = motion(deck);
                     deck.near(deck.place(player), place, 1e-6, "the player keeps their place, tick " + t);
                     deck.near(deck.place(pig), standing, 0.01, "the mob keeps its place, tick " + t);
                     helper.assertTrue(pig.onGround() && Riding.ship(pig) == id && Riding.ship(player) == id,
@@ -168,6 +179,67 @@ public class ShipSeamGameTests {
             }
         }
         helper.succeed();
+    }
+
+    /** How fast something at {@code at} that moves by {@code v} over the blocks really is along the ground. */
+    private static double really(Vec3 at, Vec3 v) {
+        int x = Mth.floor(at.x);
+        int z = Mth.floor(at.z);
+        SeamBand band = PlanetTerrain.bands().at(x, z);
+        PlanetFace face = band != null ? band.face() : Planets.at(x, z).cell().face();
+        SpaceState there = WorldEngineMod.core().orbits().toSpace(0, new OverGround(face.id(),
+                at.x - HOME.faceOriginX(face), at.y - LevelShape.SEA_LEVEL, at.z - HOME.faceOriginZ(face), v.x, 0, v.z),
+                new SpaceClock(0, 0, 0)).state();
+        return new Vec3(there.vx(), there.vy(), there.vz()).length();
+    }
+
+    /**
+     * Off the middle of an edge, the grid's lines bend at the seam. A fast ship that crosses at a slant keeps its real
+     * speed, or its orbit would be another; a slow one its speed over the blocks.
+     */
+    @GameTest
+    public void aShipIsAsFastBeyondASeam(GameTestHelper helper) {
+        double edge = HOME.faceOriginX(PlanetFace.NORTH);
+        for (double offset : new double[] {1_500, N - 1_500}) {
+            double z = HOME.faceOriginZ(PlanetFace.NORTH) + offset;
+            SeamJump jump = SeamJump.across(PlanetTerrain.bands().at(Mth.floor(edge - 10), Mth.floor(z)));
+            for (double speed : new double[] {200, 12}) {
+                Vec3 v = new Vec3(-speed, 0, speed);
+                double x = edge - SeamBands.TELEPORT_DEPTH + speed / 20 * 2.5;
+                Vec3 far = jump.move(new Vec3(edge - SeamBands.TELEPORT_DEPTH, Y, z));
+                try (Ground ground = Ground.at(helper.getLevel(), x, z, far.x, far.z);
+                        RideGameTests.Deck deck = new RideGameTests.Deck(helper, true, false)) {
+                    put(deck, x, z, RideGameTests.roll(0), v, 0);
+                    deck.tick(1);
+                    double was = really(middle(deck), motion(deck));
+                    deck.near(motion(deck), v, 1e-6, "it flies");
+                    for (int t = 0; middle(deck).distanceTo(new Vec3(x, Y, z)) < 1_000; t++) {
+                        helper.assertTrue(t < 10, "it crosses");
+                        deck.tick(1);
+                    }
+                    for (int t = 0; t < 3; t++) {
+                        Vec3 now = motion(deck);
+                        String what = offset + ", " + speed + " m/s, tick " + t + ": " + now;
+                        helper.assertTrue(now.normalize().distanceTo(jump.turn(v).normalize()) < 1e-6,
+                                "straight on over the blocks, " + what);
+                        double is = really(middle(deck), now);
+                        if (speed > 60) {
+                            helper.assertTrue(Math.abs(is / was - 1) < 0.01, was + " m/s, then " + is + ", " + what);
+                            helper.assertTrue(Math.abs(now.length() / v.length() - 1) > 0.2, "which differs, " + what);
+                        } else {
+                            helper.assertTrue(Math.abs(now.length() - v.length()) < 1e-6, "as over the blocks, " + what);
+                        }
+                        deck.tick(1);
+                    }
+                }
+            }
+        }
+        helper.succeed();
+    }
+
+    private static Vec3 motion(RideGameTests.Deck deck) {
+        ShipMotion m = deck.ship.motion();
+        return new Vec3(m.vx(), m.vy(), m.vz());
     }
 
     /** What the client says of its player's look before it has heard of the jump is from before it. */
