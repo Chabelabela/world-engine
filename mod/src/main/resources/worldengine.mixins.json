@@ -20,6 +20,7 @@
     "PlayerListMixin",
     "PlayerMixin",
     "ServerGamePacketListenerImplMixin",
+    "ServerChunkCacheAccessor",
     "ServerLevelAccessor",
     "ServerLevelMixin",
     "ServerPlayerGameModeMixin",

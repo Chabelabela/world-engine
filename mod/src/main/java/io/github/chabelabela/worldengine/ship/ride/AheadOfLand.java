@@ -1,9 +1,11 @@
 package io.github.chabelabela.worldengine.ship.ride;
 
+import io.github.chabelabela.worldengine.mixin.ServerChunkCacheAccessor;
 import io.github.chabelabela.worldengine.ship.Shipyard;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -18,9 +20,9 @@ import net.minecraft.world.level.lighting.LevelLightEngine;
 
 /**
  * Lets those aboard a fast ship be where there is no land yet (M5h). Vanilla looks at what is around an entity in each of
- * its ticks and moves, and has the whole server wait for that chunk; but a ship comes home at 350 m/s, which is faster
- * than land is generated. So for whoever is aboard one, land that isn't there is empty. Their ship's plot is not: it
- * holds the floor.
+ * its ticks and moves, and once a second at what structures a player is in, and has the whole server wait for that
+ * chunk; but a ship comes home at 350 m/s, which is faster than land is generated. So for whoever is aboard one, land
+ * that isn't there is empty. Their ship's plot is not: it holds the floor.
  */
 public final class AheadOfLand {
     private static final int SHIPYARD = SectionPos.blockToSectionCoord(Shipyard.ORIGIN_X);
@@ -53,25 +55,46 @@ public final class AheadOfLand {
     }
 
     /**
-     * Where to get chunk ({@code x}, {@code z}) from: from {@code usual}, unless the server would now wait for it for someone
-     * aboard a ship.
+     * Where to get chunk ({@code x}, {@code z}) from: from {@code usual}, unless the server would now wait for land for
+     * someone aboard a ship.
      */
-    public static ChunkSource source(ChunkSource usual, int x, int z, ChunkStatus status, boolean load) {
+    public static ChunkSource source(ChunkSource usual, int x, int z, ChunkStatus status) {
         return aboard && usual instanceof ServerChunkCache chunks && chunks.getLevel() instanceof ServerLevel level
-                && level.getServer().isSameThread() && x < SHIPYARD && (status == ChunkStatus.FULL || !load)
-                && chunks.getChunkNow(x, z) == null ? new Nowhere(level) : usual;
+                && level.getServer().isSameThread() && !isThere(chunks, x, z, status)
+                ? new NotThere(level, x < SHIPYARD ? null : usual) : usual;
     }
 
-    /** Has no chunks, and doesn't make anyone wait for that. */
-    private static final class Nowhere extends ChunkSource {
-        private final ServerLevel level;
+    /** Whether chunk ({@code x}, {@code z}) is generated as far as {@code status}, so that nobody has to wait for that. */
+    public static boolean isThere(ServerChunkCache chunks, int x, int z, ChunkStatus status) {
+        if (chunks.getChunkNow(x, z) != null) {
+            return true;
+        }
+        ChunkHolder holder = status == ChunkStatus.FULL ? null
+                : ((ServerChunkCacheAccessor) chunks).worldengine$holder(ChunkPos.pack(x, z));
+        return holder != null && holder.getChunkIfPresent(status) != null;
+    }
 
-        Nowhere(ServerLevel level) {
+    /** Has no land, and doesn't make anyone wait for it. A ship's plot it does get, from {@code plots}. */
+    private static final class NotThere extends ChunkSource {
+        private final ServerLevel level;
+        private final ChunkSource plots;
+
+        NotThere(ServerLevel level, ChunkSource plots) {
             this.level = level;
+            this.plots = plots;
         }
 
         @Override
         public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean load) {
+            if (plots != null) {
+                // While it waits, the server gets on with other chunks, and those need their neighbours as they are.
+                aboard = false;
+                try {
+                    return plots.getChunk(x, z, status, load);
+                } finally {
+                    aboard = true;
+                }
+            }
             if (!load) {
                 return null;
             }

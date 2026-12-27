@@ -47,7 +47,7 @@ abstract class LevelMixin implements LevelAccessor {
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/world/level/Level;getChunkSource()Lnet/minecraft/world/level/chunk/ChunkSource;"))
     private ChunkSource worldengine$aheadOfLand(ChunkSource usual, int x, int z, ChunkStatus status, boolean load) {
-        return AheadOfLand.isAboard() ? AheadOfLand.source(usual, x, z, status, load) : usual;
+        return AheadOfLand.isAboard() ? AheadOfLand.source(usual, x, z, status) : usual;
     }
 
     /** Hoppers, chests and beacons look for things around them in their plot. */

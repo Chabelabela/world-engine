@@ -6,6 +6,8 @@ import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
+import io.github.chabelabela.worldengine.ship.Shipyard;
+import io.github.chabelabela.worldengine.ship.ride.AheadOfLand;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -45,6 +48,8 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -793,6 +798,27 @@ public class RideGameTests {
             deck.level.tickNonPassenger(pig);
             helper.assertTrue(deck.level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null,
                     "nor did anyone wait for it");
+            // Once a second vanilla looks for structures around players, for which it needs less than the whole land.
+            AheadOfLand.during(player, () -> helper.assertTrue(deck.level.structureManager()
+                    .getAllStructuresAt(player.blockPosition()).isEmpty(), "no structures"));
+            helper.assertTrue(!AheadOfLand.isThere(deck.level.getChunkSource(), chunk.x(), chunk.z(),
+                    ChunkStatus.STRUCTURE_REFERENCES), "nor for where structures are");
+            ChunkAccess part = deck.level.getChunk(chunk.x() + 40, chunk.z(), ChunkStatus.STRUCTURE_STARTS);
+            AheadOfLand.during(player, () -> helper.assertTrue(deck.level.getChunk(chunk.x() + 40, chunk.z(),
+                    ChunkStatus.STRUCTURE_STARTS) == part, "what is there of the land counts"));
+            // Their ship's plot they do wait for. What the server does meanwhile is not about them.
+            ChunkPos plot = new ChunkPos((Shipyard.ORIGIN_X >> 4) + 90_000, 7);
+            List<Boolean> asAboard = new ArrayList<>();
+            ServerChunkEvents.CHUNK_LOAD.register((level, loaded, isNew) -> {
+                if (loaded.getPos().equals(plot)) {
+                    asAboard.add(AheadOfLand.isAboard());
+                }
+            });
+            AheadOfLand.during(player, () -> {
+                helper.assertTrue(deck.level.getChunk(plot.x(), plot.z()).getPos().equals(plot), "the plot is there");
+                helper.assertTrue(AheadOfLand.isAboard(), "and they are aboard still");
+            });
+            helper.assertTrue(asAboard.equals(List.of(false)), "others load it: " + asAboard);
             deck.tick(1);
             helper.assertTrue(Riding.ship(player) == deck.ship.id() && Riding.ship(pig) == deck.ship.id()
                     && deck.place(player).distanceTo(new Vec3(1.7, 0, 0.5)) < 0.1 && player.getHealth() == 20,
