@@ -78,6 +78,16 @@ public final class Weight {
         return distance * onGround(entity);
     }
 
+    /**
+     * How {@code entity}, which has just climbed off the top of a ladder with {@code movement}, goes on ({@code
+     * LivingEntityMixin}). At home its weight stops it within a tick or two. With less it would fly on, up against what
+     * is above, instead of stepping off: so no more of its way up is left to it than its weight stops at once.
+     */
+    public static Vec3 overTheTop(Entity entity, Vec3 movement) {
+        double weight = of(entity, USUAL);
+        return weight >= USUAL ? movement : new Vec3(movement.x, Math.min(movement.y, weight), movement.z);
+    }
+
     /** What pulls {@code entity} any other way than down, in blocks per tick². */
     public static Vec3 aside(Entity entity, double usual) {
         RideShip ship = with(entity);

@@ -39,6 +39,18 @@ abstract class LivingEntityMixin {
         }
     }
 
+    @Shadow
+    public abstract boolean onClimbable();
+
+    /** Off the top of a ladder one goes on up for a moment, which weak weight doesn't end (M5g). */
+    @WrapMethod(method = "handleRelativeFrictionAndCalculateMovement")
+    private Vec3 worldengine$overTheTop(Vec3 input, float friction, Operation<Vec3> original) {
+        boolean climbs = onClimbable();
+        Vec3 movement = original.call(input, friction);
+        return climbs && movement.y > 0 && !onClimbable()
+                ? Weight.overTheTop((LivingEntity) (Object) this, movement) : movement;
+    }
+
     /** What it lacks to breathe this tick. */
     @Unique
     private Breath.Lack worldengine$lack = Breath.Lack.NONE;

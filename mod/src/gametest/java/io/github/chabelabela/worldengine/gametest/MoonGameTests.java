@@ -41,6 +41,7 @@ import net.minecraft.world.item.equipment.ArmorType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -123,6 +124,45 @@ public class MoonGameTests {
             helper.assertTrue(left == pig.getMaxHealth() - 1, "as five at home: " + left);
         } finally {
             pig.discard();
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A ladder up to a door, as on the rocket that comes with the mod. The way up mustn't carry whoever climbs over its
+     * top against the lintel, back down onto the ladder, and so on.
+     */
+    @GameTest
+    public void aLadderLeadsInAtADoor(GameTestHelper helper) throws Exception {
+        ServerLevel level = helper.getLevel();
+        BlockPos sill = place(level, 9);
+        for (BlockPos pos : BlockPos.betweenClosed(sill.offset(-3, -8, -1), sill.offset(0, 4, 1))) {
+            boolean in = pos.getZ() == sill.getZ() && (pos.getY() == sill.getY() + 1 || pos.getY() == sill.getY() + 2);
+            level.setBlock(pos, (in ? Blocks.AIR : Blocks.IRON_BLOCK).defaultBlockState(), Block.UPDATE_CLIENTS);
+        }
+        for (int y = -8; y <= 0; y++) {
+            level.setBlock(sill.offset(1, y, 0), Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING,
+                    Direction.EAST), Block.UPDATE_CLIENTS);
+        }
+        ServerPlayer player = RideGameTests.player(helper, Vec3.atCenterOf(sill));
+        try (AutoCloseable universe = UniverseTime.forTest(level)) {
+            for (int i = 0; i < 20; i++) {
+                player.setPos(sill.getX() + 1.5, sill.getY() - 3 + i / 100.0, sill.getZ() + 0.5);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.setYRot(90);
+                player.setSpeed(0.1F);
+                double top = 0;
+                int t = 0;
+                for (; player.getX() > sill.getX() + 0.5; t++) {
+                    helper.assertTrue(t < 60, "in at the door, from " + i + ": at " + player.position().subtract(
+                            Vec3.atLowerCornerOf(sill)));
+                    player.travel(new Vec3(0, 0, 1));
+                    top = Math.max(top, player.getY() - sill.getY() - 1);
+                }
+                helper.assertTrue(top < 0.2, "no higher than the lintel lets one, from " + i + ": " + top);
+            }
+        } finally {
+            FlightGameTests.leave(player);
         }
         helper.succeed();
     }
