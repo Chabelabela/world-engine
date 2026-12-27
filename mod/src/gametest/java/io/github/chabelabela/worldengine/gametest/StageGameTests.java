@@ -564,6 +564,7 @@ public class StageGameTests {
                     HostRiders.followed(player);
                     for (int t = 0; t < 30; t++) {
                         RideGameTests.send(player, raft.id(), place, player.position());
+                        deck.host.settle(); // physics on a thread of its own may be late on a busy machine
                         OrbitGameTests.tick(deck, day, 1, stays, goes);
                     }
                     helper.assertTrue(Riding.ship(stays) == deck.ship.id() && Riding.ship(goes) == raft.id()

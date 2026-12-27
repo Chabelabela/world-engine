@@ -91,7 +91,7 @@ You are in orbit. Nothing needs to be done to stay there.
 ### Home
 
 1. Take off, and lean to the east at once. There is no air: 1,700 m are enough for the apoapsis. Make it an orbit as before. **G** takes in the legs.
-2. **Plan a burn** of about **24 m/s**, and move it until the course, once it has left the moon, has a periapsis at home of about **500 m**. That is in the air, and brakes you.
+2. **Plan a burn** of about **24 m/s**, and move it until the course, once it has left the moon, has a periapsis at home of about **800 m**. That is in the air, and brakes you. Much lower, and a mountain may come before you are slow enough for the parachutes; above 900 m, you may fly out of the air again.
 3. On the way, look again and correct it, by less than 1 m/s.
 4. Before the air begins, at about 3,400 m, choose retrograde with **B**, then press **V**. Only the cabin is left, and its heat shield goes first.
 5. It gets hot outside: 2,000 K. The shield stands it. The ladder doesn't.

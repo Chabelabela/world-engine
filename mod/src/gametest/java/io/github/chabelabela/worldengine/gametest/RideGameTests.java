@@ -410,6 +410,36 @@ public class RideGameTests {
         helper.succeed();
     }
 
+    /** Its feet stay where they are, and it lies down: beside a wall there is no room for that. */
+    @GameTest
+    public void whoStandsByAWallIsNotInItOnceTheShipTipsOver(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            for (double x : new double[] {2.7, 2.2, 1.5}) {
+                deck.motion(roll(0), 0, 0, 0, 0);
+                deck.tick(1);
+                ArmorStand stand = new ArmorStand(deck.level, 0, 0, 0);
+                stand.setPos(deck.at(x, 0, 2));
+                deck.level.addFreshEntity(stand);
+                deck.tick(5, stand);
+                helper.assertTrue(stand.onGround() && Riding.ship(stand) == deck.ship.id(), "it stands on the deck");
+                for (int degrees = 0; degrees <= 85; degrees += 5) {
+                    deck.motion(roll(degrees), 0, 0, 0, 0);
+                    deck.tick(1, stand);
+                    helper.assertTrue(Riding.ship(stand) == deck.ship.id()
+                            && ShipRides.fits(stand, stand.getBbWidth(), stand.getBbHeight()), "from " + x + ", at "
+                            + degrees + " degrees, it is clear of the ship: " + deck.place(stand) + " along "
+                            + Riding.of(stand).up());
+                    if (Riding.of(stand).up() == Direction.EAST) {
+                        break; // from here on it falls along the deck
+                    }
+                }
+                helper.assertTrue(Riding.of(stand).up() == Direction.EAST, "the wall is above it now");
+                stand.discard();
+            }
+        }
+        helper.succeed();
+    }
+
     @GameTest
     public void aMobInsideTheHullGetsOut(GameTestHelper helper) {
         try (Deck deck = new Deck(helper)) {

@@ -316,14 +316,14 @@ public class MissionClientGameTest extends RocketClientGameTest {
             }
             if (lit) {
                 check(panel.left() < start + 5, what + ": it gets less, not more: " + panel.left() + " of " + start);
-                // The last bit gently, or one tick is worth more than what is left.
+                // The last bit gently: one tick may be worth more than what is left, and over a slow line the panel
+                // shows what was left some ticks ago.
                 double each = panel.push() / panel.mass() / 20;
-                throttle(Math.clamp(panel.left() / each / 12, 0.08, 1));
+                throttle(Math.clamp(panel.left() / each / 30, 0.05, 1));
             }
             context.waitTick();
         }
-        press(InputConstants.KEY_X);
-        letGo();
+        cut();
         context.waitTicks(4);
         say("%s: burnt %.1f m/s", what, start);
     }
@@ -376,15 +376,22 @@ public class MissionClientGameTest extends RocketClientGameTest {
         return after.next(orbits()).path().periapsis();
     }
 
-    /** Looks for the least burn, a minute from now, after which the ship comes as near as {@code low} to {@code into}. */
+    /** Corrects the course until the ship comes as near as {@code low} to {@code into}, as well as that goes. */
     private void correct(int into, double low, String what) {
+        for (int i = 0; i < 3 && correctOnce(into, low, what); i++) {
+            context.waitTicks(5);
+        }
+    }
+
+    /** Looks for the least burn, a minute from now, that does it, and flies it; false if there is nothing to correct. */
+    private boolean correctOnce(int into, double low, String what) {
         Navigator.Fix fix = fix();
         double at = fix.clock().ships() + 60;
         Burn best = null;
         double least = Math.abs(nearest(fix, burn(fix, at, 0, 0), into) - low);
         say("%s: %.0f m off", what, least);
         if (least < 60) {
-            return;
+            return false;
         }
         least = Double.POSITIVE_INFINITY;
         for (int i = -60; i <= 60; i++) {
@@ -398,10 +405,11 @@ public class MissionClientGameTest extends RocketClientGameTest {
             }
         }
         if (best == null || best.change().length() < 0.15) {
-            return;
+            return false;
         }
         plan(best, null);
         fly(what);
+        return true;
     }
 
     /** Burns where the ship is highest, or lowest, so that it goes round at that height. */
@@ -437,8 +445,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 outside(name + "-" + t, 40, 5);
             }
         }
-        press(InputConstants.KEY_X);
-        letGo();
+        cut();
         say("%s: engines off, %.2f of what its skin stands at most", name, strain);
     }
 
@@ -500,6 +507,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
         Burn burn = towardsAPlain(seed, true);
         plan(burn == null ? towardsAPlain(seed, false) : burn, "down");
         fly("down");
+        correct(MOON, radius(MOON) + LOW, "on the way down");
         press(InputConstants.KEY_G);
         coast(fix().clock().ships() + Math.max(0, course().path().untilPeriapsis() - 120));
         choose(-90, 0); // backwards
@@ -651,6 +659,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
             double fall = Math.clamp(Math.sqrt(2 * brake * Math.max(high - 5, 0)), 1.2, 25);
             Vector3d aside = new Vector3d(over).fma(sinks, up);
             double drift = aside.length();
+            if (drift > 3) { // first it stops, then it sinks
+                fall = Math.min(fall, Math.max(high - 15, 1) / (drift / (0.7 * strongest) + 2));
+            }
             if (spot == null && high < 130 && high > 30 && drift < 3) {
                 spot = evenGround();
                 say("landing: even ground is %.0f m away", wayTo(spot, fix).length());
@@ -688,11 +699,12 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 outside("landing-" + t, 40, 10);
             }
         }
-        press(InputConstants.KEY_X);
+        cut();
         // The wheels would hold it as it leans.
         for (int t = 0, straight = 0; t < 300 && straight < 20; t++) {
             Navigator.Fix fix = fix();
             straight = steer(fix, up(fix)) < 0.1 ? straight + 1 : 0;
+            check(t < 10 || panel().throttle() == 0, "its engine is off: " + panel());
         }
         letGo();
         for (int t = 0, still = 0; still < 40; t++) {
@@ -803,23 +815,37 @@ public class MissionClientGameTest extends RocketClientGameTest {
 
     /** From anywhere around the ship back up to its sill. */
     void getIn() {
+        for (int tries = 1; !climb(); tries++) {
+            check(tries < 5, "up the ladder: " + at());
+        }
+        // On the moon that carries on upwards for a while. Straight on, or the lintel turns one aside and off the sill.
+        walkTo(new Vec3(1.5, 1, 0.5), 200, place -> place.x < 2.7 && place.y < 1.1, "onto the sill");
+    }
+
+    /** Up the ladder; false if they missed it, as one drifts on while one leaps. */
+    private boolean climb() {
         walkTo(new Vec3(8, 0, 0.5), 600, place -> Math.abs(place.x - 8) < 0.5 && Math.abs(place.z - 0.5) < 0.15,
                 "in front of the ladder, between the legs");
         // The ladder ends above the ground: a leap, and on up.
         walkTo(new Vec3(3.4, 0, 0.5), 200, place -> place.x < 4.1 && Math.abs(place.z - 0.5) < 0.15,
                 "to the ladder");
         for (int t = 0; at().y < 1; t++) {
-            check(t < 900, "up the ladder: " + at());
+            Vec3 now = at();
+            check(t < 900, "up the ladder: " + now);
+            if (now.y < -4 && (now.x < 2.5 || Math.abs(now.z - 0.5) > 0.9)) {
+                WorldEngineMod.LOGGER.info("Mission: past the ladder, at {}", now);
+                letGo();
+                return false;
+            }
             context.runOnClient(minecraft -> {
                 Vec3 way = frame(minecraft).turnToWorld(new Vec3(-1, 0, (0.5 - at(minecraft).z) * 0.5));
                 minecraft.player.setYRot((float) Math.toDegrees(Math.atan2(-way.x, way.z)));
             });
             hold(InputConstants.KEY_W, true);
-            hold(InputConstants.KEY_SPACE, at().y < -5 && Math.abs(at().z - 0.5) < 0.2);
+            hold(InputConstants.KEY_SPACE, now.y < -5 && Math.abs(now.z - 0.5) < 0.2);
             context.waitTick();
         }
-        // On the moon that carries on upwards for a while. Straight on, or the lintel turns one aside and off the sill.
-        walkTo(new Vec3(1.5, 1, 0.5), 200, place -> place.x < 2.7 && place.y < 1.1, "onto the sill");
+        return true;
     }
 
     private Vec3 at(net.minecraft.client.Minecraft minecraft) {

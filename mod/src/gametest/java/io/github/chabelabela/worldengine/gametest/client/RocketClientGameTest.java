@@ -149,6 +149,14 @@ public class RocketClientGameTest extends AboardClientGameTest {
         hold(InputConstants.KEY_LCONTROL, wanted < now - 0.03);
     }
 
+    /** Turns the engine off, and lets go of all keys: first of those for the throttle, or it goes up again. */
+    void cut() {
+        hold(InputConstants.KEY_SPACE, false);
+        hold(InputConstants.KEY_LCONTROL, false);
+        press(InputConstants.KEY_X);
+        letGo();
+    }
+
     void letGo() {
         for (int key : List.copyOf(held)) {
             hold(key, false);
@@ -186,8 +194,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
                 context.takeScreenshot("worldengine-rocket-2-up-" + t);
             }
         }
-        press(InputConstants.KEY_X);
-        letGo();
+        cut();
         WorldEngineMod.LOGGER.info("Rocket: engines off at {} m, {}", top, fix().state().speed());
         context.takeScreenshot("worldengine-rocket-3-engines-off");
     }
@@ -221,8 +228,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
             Vector3d along = fix.velocity().sub(new Vector3d(up).mul(fix.climb()));
             steer(fix, along.normalize().sub(new Vector3d(up).mul(fix.climb() / 60)));
         }
-        press(InputConstants.KEY_X);
-        letGo();
+        cut();
         context.waitTicks(20);
         context.takeScreenshot("worldengine-rocket-4-in-orbit");
         Course course = course();
@@ -393,8 +399,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
                         down);
             }
         }
-        press(InputConstants.KEY_X);
-        letGo();
+        cut();
         context.waitTicks(100);
         context.takeScreenshot("worldengine-rocket-10-landed");
         context.runOnClient(minecraft -> minecraft.options.setCameraType(CameraType.THIRD_PERSON_BACK));

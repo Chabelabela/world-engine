@@ -461,8 +461,15 @@ public final class ShipRides {
             riding.boarded = false;
             getOut(entity, riding, ship);
         } else if (boarded || up != riding.up || carried.distanceToSqr(way) > EPSILON * EPSILON) {
+            Direction before = riding.up;
             riding.up = up;
-            getOut(entity, riding, ship);
+            if (!getOut(entity, riding, ship) && up != before) {
+                // Its feet would stay where they are, but beside a wall there is no room to lie down that way.
+                riding.up = before;
+                turnOver(entity, riding, up);
+                riding.boarded = false;
+                getOut(entity, riding, ship);
+            }
         }
     }
 
@@ -493,17 +500,21 @@ public final class ShipRides {
         riding.turnsOver = true;
     }
 
-    /** Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep. */
-    private static void getOut(Entity entity, Riding riding, RideShip ship) {
+    /**
+     * Moves {@code entity}, aboard {@code ship}, out of the ship's blocks it is inside, if any and if not too deep.
+     * False if it is still inside them.
+     */
+    private static boolean getOut(Entity entity, Riding riding, RideShip ship) {
         Vec3 feet = riding.frame.toShip(entity.position());
         if (fitsAt(entity, ship, feet, riding.up)) {
-            return;
+            return true;
         }
         Vec3 out = ShipCollider.free(ShipCollider.box(feet, riding.up, entity.getBbWidth(), entity.getBbHeight()),
                 riding.up, PlotBlocks.of(ship, entity, ship.toPlot(feet).y));
         if (out != null) {
             entity.setPos(riding.frame.toWorld(feet.add(out)));
         }
+        return out != null;
     }
 
     /** As much of {@code way} as the world's blocks let {@code entity} go. */
