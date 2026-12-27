@@ -106,6 +106,7 @@ public class AscentClientGameTest extends AboardClientGameTest {
                 command("setblock %d %d %d worldengine:artificial_gravity", pad.getX() + 1, pad.getY() + 1, pad.getZ());
                 command("setblock %d %d %d minecraft:redstone_block", pad.getX() + 2, pad.getY() + 1, pad.getZ());
             });
+            suitUp();
             command("time set 4000");
             command("kill @e[type=!player]");
             context.runOnClient(minecraft -> {

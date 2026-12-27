@@ -106,7 +106,7 @@ loom {
     }
 }
 
-// Client GameTests take long, so CI runs them in two halves at once: -PclientTests=Air,Far runs only AirClientGameTest and
+// Client GameTests take long, so CI runs them in parts at once: -PclientTests=Air,Far runs only AirClientGameTest and
 // FarClientGameTest, -PclientTestsExcept=Air,Far all others.
 tasks.named('processGametestResources') {
     def only = providers.gradleProperty('clientTests').map { it.split(',') as List }.orElse([])

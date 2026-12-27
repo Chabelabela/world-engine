@@ -40,6 +40,7 @@ public class MapClientGameTest extends AboardClientGameTest {
                 command("setblock %d %d %d worldengine:reaction_wheel", OVER_X - 1, 258, OVER_Z);
                 command("setblock %d %d %d worldengine:endless_tank", OVER_X, 257, OVER_Z);
             });
+            suitUp();
             context.waitFor(minecraft -> GlobeRenderer.knows(HOME) && GlobeRenderer.knows(MOON), TIMEOUT);
             onFoot();
             // Rising a little, so that it is a while in falling.

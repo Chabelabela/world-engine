@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.client.ship.Navigator;
 import io.github.chabelabela.worldengine.client.ship.OrbitReadout;
+import io.github.chabelabela.worldengine.client.ship.Panel;
 import io.github.chabelabela.worldengine.client.space.GlobeRenderer;
 import io.github.chabelabela.worldengine.client.space.MapScreen;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
@@ -61,6 +62,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
             context.runOnClient(minecraft -> minecraft.options.renderDistance().set(8));
             rocket();
             command("gamemode survival @a");
+            suitUp();
             context.waitFor(minecraft -> GlobeRenderer.knows(0) && GlobeRenderer.knows(1), TIMEOUT);
             sit();
             context.takeScreenshot("worldengine-rocket-1-pad");
@@ -76,7 +78,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
         }
     }
 
-    private static void check(boolean right, String what) {
+    static void check(boolean right, String what) {
         if (!right) {
             throw new AssertionError(what);
         }
@@ -99,20 +101,20 @@ public class RocketClientGameTest extends AboardClientGameTest {
 
     // ------------------------------------------------------------------------------------------------ hands
 
-    private Navigator.Fix fix() {
+    Navigator.Fix fix() {
         return context.computeOnClient(minecraft -> Navigator.fix(1));
     }
 
-    private Course course() {
+    Course course() {
         return context.computeOnClient(minecraft -> Navigator.course());
     }
 
-    private void press(int key) {
+    void press(int key) {
         context.getInput().pressKey(key);
     }
 
     /** Holds {@code key} or lets it go. */
-    private void hold(int key, boolean down) {
+    void hold(int key, boolean down) {
         if (down && held.add(key)) {
             context.getInput().holdKey(key);
         } else if (!down && held.remove(key)) {
@@ -121,7 +123,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
     }
 
     /** For a tick, turns the ship so that its engines push {@code way}, in space; returns how far off it is, in radians. */
-    private double steer(Navigator.Fix fix, Vector3d way) {
+    double steer(Navigator.Fix fix, Vector3d way) {
         Vector3d there = fix.turn().transformInverse(way.normalize(new Vector3d()));
         double off = Math.acos(Math.clamp(there.y, -1, 1));
         double side = Math.max(1.0e-9, Math.hypot(there.x, there.z));
@@ -141,13 +143,13 @@ public class RocketClientGameTest extends AboardClientGameTest {
     }
 
     /** Moves the throttle towards {@code wanted}, 0 to 1. */
-    private void throttle(double wanted) {
-        double now = server.computeOnServer(s -> (double) ship(s).throttle());
+    void throttle(double wanted) {
+        double now = context.computeOnClient(minecraft -> Panel.read().throttle());
         hold(InputConstants.KEY_SPACE, wanted > now + 0.03);
         hold(InputConstants.KEY_LCONTROL, wanted < now - 0.03);
     }
 
-    private void letGo() {
+    void letGo() {
         for (int key : List.copyOf(held)) {
             hold(key, false);
         }
@@ -155,11 +157,11 @@ public class RocketClientGameTest extends AboardClientGameTest {
     }
 
     /** East at a place: the way the planet turns. */
-    private static Vector3d east(Vector3d up) {
+    static Vector3d east(Vector3d up) {
         return new Vector3d(0, 1, 0).cross(up).normalize();
     }
 
-    private static Vector3d up(Navigator.Fix fix) {
+    static Vector3d up(Navigator.Fix fix) {
         return fix.place().normalize();
     }
 
@@ -326,7 +328,7 @@ public class RocketClientGameTest extends AboardClientGameTest {
     }
 
     /** How the ship moves over the ground, which turns with the planet. */
-    private static Vector3d overGround(Navigator.Fix fix) {
+    static Vector3d overGround(Navigator.Fix fix) {
         return fix.velocity().sub(new Vector3d(0, 2 * Math.PI / fix.about().day() * fix.clock().pace(), 0)
                 .cross(fix.place()));
     }

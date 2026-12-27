@@ -93,6 +93,14 @@ abstract class AboardClientGameTest implements FabricClientGameTest {
         near(place("once assembled"), new Vec3(0.5, 2, 0.5), 0.01, "the player still stands there");
     }
 
+    /** What it takes to live where there is no air, and so to stand still there: whoever chokes flinches. */
+    void suitUp() {
+        command("item replace entity @a armor.head with worldengine:space_helmet");
+        command("item replace entity @a armor.chest with worldengine:space_suit");
+        command("item replace entity @a armor.legs with worldengine:space_trousers");
+        command("item replace entity @a armor.feet with worldengine:space_boots");
+    }
+
     /**
      * A five-wide rocket with ballast, a thruster under each corner, on a pad near where the player is, who stands on it
      * when it becomes a ship. Its control seat faces north and is at (0, 3, 0) of the ship. Returns where its core was.

@@ -64,6 +64,7 @@ public class SpaceClientGameTest extends AboardClientGameTest {
                 command("setblock %d %d %d worldengine:artificial_gravity", OVER_X + 1, 258, OVER_Z);
                 command("setblock %d %d %d minecraft:redstone_block", OVER_X + 2, 258, OVER_Z);
             });
+            suitUp();
             context.waitFor(minecraft -> GlobeRenderer.knows(HOME) && GlobeRenderer.knows(MOON), TIMEOUT);
             put(new Vec3(0.5, 2, -4.3), "-160 25");
             command("time set 11000"); // both the sun and the moon are up then

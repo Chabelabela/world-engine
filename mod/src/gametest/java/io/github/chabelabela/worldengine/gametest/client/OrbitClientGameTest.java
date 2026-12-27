@@ -45,6 +45,7 @@ public class OrbitClientGameTest extends AboardClientGameTest {
                     return animal.getId();
                 });
             });
+            suitUp();
             hold(400);
             put(new Vec3(2.5, 2, -2.5), "150 18");
             waitAboard();

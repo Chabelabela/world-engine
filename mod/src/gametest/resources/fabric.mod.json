@@ -50,6 +50,7 @@
       "io.github.chabelabela.worldengine.gametest.client.CrashClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CockpitClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.MoonClientGameTest",
+      "io.github.chabelabela.worldengine.gametest.client.MissionClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.AirClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.CloudClientGameTest",
       "io.github.chabelabela.worldengine.gametest.client.FarClientGameTest",

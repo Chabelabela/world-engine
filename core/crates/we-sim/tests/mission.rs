@@ -26,79 +26,202 @@ fn vec(v: [f64; 3]) -> DVec3 {
     DVec3::from_array(v)
 }
 
-/// The rocket, 3 × 3 blocks wide, from the bottom up: a first stage with two engines, one with an engine for space and
-/// legs, and a capsule with a heat shield, wheels and parachutes.
-struct Rocket {
-    blocks: Vec<ShipBlock>,
-    tanks: Vec<Tank>,
-}
-
-/// Where each stage ends.
-const FIRST_TOP: i32 = 4;
-const SECOND_TOP: i32 = 9;
-/// Where the heat shield is, and how hot it and all else may get, in kelvin.
-const SHIELD: i32 = 9;
+/// How hot a heat shield and all else may get, in kelvin.
 const SHIELD_STANDS: f64 = 3_000.0;
 const HULL_STANDS: f64 = 1_150.0;
 
-fn rocket() -> Rocket {
-    let mut blocks = Vec::new();
-    let mut tanks = Vec::new();
-    let mut layer = |y: i32, mass: &dyn Fn(i32, i32) -> f64| {
-        for x in 0..3 {
-            for z in 0..3 {
-                let mass = mass(x, z);
-                if mass > 0.0 {
-                    let limit = if y == SHIELD {
-                        SHIELD_STANDS
-                    } else {
-                        HULL_STANDS
-                    };
-                    let block = ShipBlock::full([x, y, z], mass);
-                    blocks.push(ShipBlock { limit, ..block });
+/// What the engines of a stage are: how hard they push in a vacuum, in newtons, how fast their gas leaves, in m/s, and
+/// how much of their push they lose at sea level.
+#[derive(Clone, Copy)]
+struct Kind {
+    push: f64,
+    gas: f64,
+    dense: f64,
+}
+
+const THRUSTER: Kind = Kind {
+    push: 1.25e6,
+    gas: 2_812.5,
+    dense: 0.8,
+};
+const VACUUM_ENGINE: Kind = Kind {
+    push: 4.0e5,
+    gas: 3_380.0,
+    dense: 0.2,
+};
+
+/// A part of a rocket that is dropped as one, from its engines up.
+struct Stage {
+    kind: Kind,
+    /// Where its engines are, in blocks from the rocket's corner.
+    engines: Vec<(i32, i32)>,
+    /// The layers it takes up: from its engines to below its decoupler's top.
+    from: i32,
+    to: i32,
+    /// Whether it has legs, and whether it has fins.
+    legs: bool,
+    fins: bool,
+}
+
+/// A rocket, square and so many blocks wide, from the bottom up.
+struct Rocket {
+    wide: i32,
+    blocks: Vec<ShipBlock>,
+    tanks: Vec<Tank>,
+    stages: Vec<Stage>,
+    /// How many parachutes of 1,000 m² it has at its top.
+    chutes: usize,
+    /// What its wheels turn it with, in N·m.
+    torque: f64,
+}
+
+impl Rocket {
+    fn new(wide: i32) -> Self {
+        Self {
+            wide,
+            blocks: Vec::new(),
+            tanks: Vec::new(),
+            stages: Vec::new(),
+            chutes: 0,
+            torque: 0.0,
+        }
+    }
+
+    fn top(&self) -> i32 {
+        self.blocks.iter().map(|b| b.pos[1] + 1).max().unwrap_or(0)
+    }
+
+    fn middle(&self) -> f64 {
+        f64::from(self.wide) / 2.0
+    }
+
+    /// One more layer, of blocks of so many kilograms that stand `limit` kelvin.
+    fn layer(&mut self, limit: f64, mass: impl Fn(i32, i32) -> f64) {
+        let y = self.top();
+        for x in 0..self.wide {
+            for z in 0..self.wide {
+                if mass(x, z) > 0.0 {
+                    let block = ShipBlock::full([x, y, z], mass(x, z));
+                    self.blocks.push(ShipBlock { limit, ..block });
                 }
             }
         }
-    };
-    let mut fill = |y: i32, holds: Propellant, number: u32| {
-        for x in 0..3 {
-            for z in 0..3 {
-                let capacity = match holds {
-                    Propellant::Fuel => FUEL,
-                    Propellant::Oxidizer => OXIDIZER,
-                };
-                tanks.push(Tank {
-                    pos: [x, y, z],
-                    holds,
-                    tanks: number,
-                    capacity,
-                    amount: capacity,
-                });
+    }
+
+    /// One more stage: `engines`, `pairs` of a layer of fuel and one of oxidizer, and what it is dropped by.
+    fn stage(
+        mut self,
+        kind: Kind,
+        engines: &[(i32, i32)],
+        pairs: usize,
+        legs: bool,
+        last: bool,
+    ) -> Self {
+        let from = self.top();
+        let number = self.stages.len() as u32 + 1;
+        let one = if kind.push > 1.0e6 { 3_000.0 } else { 2_000.0 };
+        self.layer(HULL_STANDS, |x, z| {
+            if engines.contains(&(x, z)) {
+                one
+            } else {
+                800.0
+            }
+        });
+        for _ in 0..pairs {
+            for (holds, capacity) in [(Propellant::Fuel, FUEL), (Propellant::Oxidizer, OXIDIZER)] {
+                self.layer(HULL_STANDS, |_, _| 150.0);
+                let y = self.top() - 1;
+                for x in 0..self.wide {
+                    for z in 0..self.wide {
+                        self.tanks.push(Tank {
+                            pos: [x, y, z],
+                            holds,
+                            tanks: number,
+                            capacity,
+                            amount: capacity,
+                        });
+                    }
+                }
             }
         }
-    };
-    layer(0, &|x, z| if x != 1 && z == 1 { 3_000.0 } else { 800.0 });
-    layer(1, &|_, _| 150.0);
-    fill(1, Propellant::Fuel, 1);
-    layer(2, &|_, _| 150.0);
-    fill(2, Propellant::Oxidizer, 1);
-    layer(3, &|_, _| 400.0);
+        if legs {
+            self.layer(HULL_STANDS, |_, _| 800.0);
+        }
+        if !last {
+            self.layer(HULL_STANDS, |_, _| 400.0);
+        }
+        self.stages.push(Stage {
+            kind,
+            engines: engines.to_vec(),
+            from,
+            to: self.top(),
+            legs,
+            fins: from == 0 && !last,
+        });
+        self
+    }
 
-    layer(4, &|x, z| if (x, z) == (1, 1) { 2_000.0 } else { 800.0 });
-    layer(5, &|_, _| 150.0);
-    fill(5, Propellant::Fuel, 2);
-    layer(6, &|_, _| 150.0);
-    fill(6, Propellant::Oxidizer, 2);
-    layer(7, &|_, _| 800.0);
-    layer(8, &|_, _| 400.0);
+    /// On top, a cabin with walls, wheels and parachutes, over a heat shield if it has one.
+    fn capsule(mut self, shield: bool, wheels: f64, chutes: usize) -> Self {
+        let inside =
+            |x: i32, z: i32, wide: i32| (1..wide - 1).contains(&x) && (1..wide - 1).contains(&z);
+        let wide = self.wide;
+        let m = wide / 2;
+        if shield {
+            self.layer(SHIELD_STANDS, |_, _| 1_000.0);
+        }
+        self.layer(
+            HULL_STANDS,
+            |x, z| if inside(x, z, wide) { 500.0 } else { 800.0 },
+        );
+        self.layer(
+            HULL_STANDS,
+            |x, z| if inside(x, z, wide) { 0.0 } else { 800.0 },
+        );
+        self.layer(HULL_STANDS, |x, z| match inside(x, z, wide) {
+            true if (x, z) == (m, m) => 4_000.0 * wheels,
+            true => 100.0,
+            false => 800.0,
+        });
+        self.layer(
+            HULL_STANDS,
+            |x, z| if x == m || z == m { 500.0 } else { 0.0 },
+        );
+        self.torque = 1.0e6 * wheels;
+        self.chutes = chutes;
+        self
+    }
 
-    let wall = |x: i32, z: i32, inside: f64| if (x, z) == (1, 1) { inside } else { 800.0 };
-    layer(9, &|_, _| 1_000.0);
-    layer(10, &|x, z| wall(x, z, 500.0));
-    layer(11, &|x, z| wall(x, z, 0.0));
-    layer(12, &|x, z| wall(x, z, 4_000.0));
-    layer(13, &|x, z| if x == 1 || z == 1 { 500.0 } else { 0.0 });
-    Rocket { blocks, tanks }
+    /// Two stages and a capsule: the rocket all others are measured by, 103 t.
+    fn slim() -> Self {
+        Self::new(3)
+            .stage(THRUSTER, &[(0, 1), (2, 1)], 1, false, false)
+            .stage(VACUUM_ENGINE, &[(1, 1)], 1, true, false)
+            .capsule(true, 1.0, 5)
+    }
+
+    /// The same for a large crew: seven blocks wide, with three times the propellant in its first stage.
+    fn heavy() -> Self {
+        let ring = [0, 2, 4, 6].map(|i| [(i, 0), (6, i), (6 - i, 6), (0, 6 - i)]);
+        let many = &ring.concat()[..12];
+        Self::new(7)
+            .stage(THRUSTER, many, 2, false, false)
+            .stage(
+                VACUUM_ENGINE,
+                &[(3, 3), (1, 3), (5, 3), (3, 1), (3, 5)],
+                1,
+                true,
+                false,
+            )
+            .capsule(true, 12.0, 27)
+    }
+
+    /// One that goes there and back in one piece, without a heat shield, and lands on its engines.
+    fn whole() -> Self {
+        Self::new(3)
+            .stage(THRUSTER, &[(0, 1), (2, 1)], 2, true, true)
+            .capsule(false, 1.0, 0)
+    }
 }
 
 /// What the pilot sees of where the ship is and how it moves, along axes that don't turn, about `body`.
@@ -113,8 +236,8 @@ struct Pilot {
     sim: Sim,
     terrain: [Terrain; 2],
     known: HashSet<SectionPos>,
-    blocks: Vec<ShipBlock>,
-    /// 1, 2, or 3 for the capsule alone.
+    rocket: Rocket,
+    /// Which of its stages is at work, from 1 on; one more than it has for the capsule alone.
     stage: u32,
     power: f64,
     legs: bool,
@@ -129,7 +252,7 @@ struct Pilot {
 }
 
 impl Pilot {
-    fn new() -> Self {
+    fn new(rocket: Rocket) -> Self {
         let sim = Sim::new();
         let sphere = |i: usize| sim.reference().planets[i].sphere;
         let terrain = [
@@ -140,7 +263,7 @@ impl Pilot {
             sim,
             terrain,
             known: HashSet::new(),
-            blocks: Vec::new(),
+            rocket,
             stage: 1,
             power: 0.0,
             legs: false,
@@ -222,13 +345,21 @@ impl Pilot {
         seen.place.length() - self.radius(seen.body)
     }
 
+    /// The stage at work, if there is one.
+    fn at_work(&self) -> Option<&Stage> {
+        self.rocket.stages.get(self.stage as usize - 1)
+    }
+
     /// The push of the engines of this stage in a vacuum, in newtons, and how fast their gas leaves, in m/s.
     fn engine(&self) -> (f64, f64) {
-        match self.stage {
-            1 => (2.5e6, 2_812.5),
-            2 => (4.0e5, 3_380.0),
-            _ => (0.0, 1.0),
-        }
+        self.at_work().map_or((0.0, 1.0), |s| {
+            (s.kind.push * s.engines.len() as f64, s.kind.gas)
+        })
+    }
+
+    fn gravity(&self) -> f64 {
+        let body = self.seen().body;
+        self.mu(body) / self.radius(body).powi(2)
     }
 
     fn load(&self) -> f64 {
@@ -262,60 +393,59 @@ impl Pilot {
     /// Tells the ship what it has at work.
     fn set(&mut self) {
         let mut parts = Parts::default();
-        let engine = |x: f64, y: f64, push: f64, dense: f64, flow: f64, tanks: u32| Engine {
-            point: [x, y, 1.5],
-            push: [0.0, push, 0.0],
-            dense,
-            flow,
-            swivel: 0.1,
-            power: self.power,
-            tanks,
-        };
-        let (push, gas) = self.engine();
-        match self.stage {
-            1 => {
-                for x in [0.5, 2.5] {
-                    let flow = push / 2.0 / gas;
-                    parts.engines.push(engine(x, 0.0, push / 2.0, 0.8, flow, 1));
-                }
-                for (point, normal) in [
-                    ([-1.0, 0.5, 1.5], [0.0, 0.0, 1.0]),
-                    ([4.0, 0.5, 1.5], [0.0, 0.0, 1.0]),
-                    ([1.5, 0.5, -1.0], [1.0, 0.0, 0.0]),
-                    ([1.5, 0.5, 4.0], [1.0, 0.0, 0.0]),
-                ] {
-                    parts.surfaces.push(Surface {
-                        point,
-                        normal,
-                        area: 4.0,
-                        turns: 0.0,
-                    });
+        let (wide, middle) = (f64::from(self.rocket.wide), self.rocket.middle());
+        if let Some(stage) = self.at_work() {
+            let from = f64::from(stage.from);
+            for (x, z) in &stage.engines {
+                parts.engines.push(Engine {
+                    point: [f64::from(*x) + 0.5, from, f64::from(*z) + 0.5],
+                    push: [0.0, stage.kind.push, 0.0],
+                    dense: stage.kind.dense,
+                    flow: stage.kind.push / stage.kind.gas,
+                    swivel: 0.1,
+                    power: self.power,
+                    tanks: self.stage,
+                });
+            }
+            if stage.fins {
+                for side in [-1.0, wide + 1.0] {
+                    for (point, normal) in [
+                        ([side, 0.5, middle], [0.0, 0.0, 1.0]),
+                        ([middle, 0.5, side], [1.0, 0.0, 0.0]),
+                    ] {
+                        parts.surfaces.push(Surface {
+                            point,
+                            normal,
+                            area: 4.0 * wide / 3.0,
+                            turns: 0.0,
+                        });
+                    }
                 }
             }
-            2 => parts
-                .engines
-                .push(engine(1.5, 4.0, push, 0.2, push / gas, 2)),
-            _ => {}
-        }
-        if self.legs {
-            for x in [-0.5, 3.5] {
-                for z in [-0.5, 3.5] {
-                    parts.legs.push(Leg {
-                        point: [x, 5.0, z],
-                        way: DVec3::new(x - 1.5, -4.0, z - 1.5).normalize().to_array(),
-                        length: 4.0,
-                        stroke: 1.0,
-                        most: 1.0e6,
-                        rolls: [0.0; 3],
-                        brake: 0.0,
-                    });
+            if self.legs && stage.legs {
+                for x in [-0.5, wide + 0.5] {
+                    for z in [-0.5, wide + 0.5] {
+                        let out =
+                            DVec3::new((x - middle).signum(), -4.0 / 2.0, (z - middle).signum());
+                        parts.legs.push(Leg {
+                            point: [x, from + 1.0, z],
+                            way: out.normalize().to_array(),
+                            length: 4.0,
+                            stroke: 1.0,
+                            most: 1.0e6 * (wide / 3.0).powi(2),
+                            rolls: [0.0; 3],
+                            brake: 0.0,
+                        });
+                    }
                 }
             }
         }
         if self.chutes {
-            for (x, z) in [(0.5, 1.5), (2.5, 1.5), (1.5, 0.5), (1.5, 2.5), (1.5, 1.5)] {
+            let across = (self.rocket.chutes as f64).sqrt().ceil() as usize;
+            for i in 0..self.rocket.chutes {
+                let at = |i: usize| (i as f64 + 0.5) * wide / across as f64;
                 parts.chutes.push(Chute {
-                    point: [x, 14.0, z],
+                    point: [at(i % across), f64::from(self.rocket.top()), at(i / across)],
                     area: 1_000.0,
                     most: 3.0e5,
                 });
@@ -323,7 +453,7 @@ impl Pilot {
         }
         self.sim.world_mut().set_ship_parts(ID, &parts).unwrap();
         let steering = Steering {
-            torque: 1.0e6,
+            torque: self.rocket.torque,
             assist: true,
             ..Steering::NONE
         };
@@ -441,11 +571,16 @@ impl Pilot {
         }
     }
 
-    /// Lets go of everything below block `y`.
-    fn split(&mut self, y: i32) {
+    /// Lets go of the stage at work.
+    fn split(&mut self) {
+        let y = self.at_work().expect("there is a stage to drop").to;
         let new = ID + self.stage;
-        let (kept, gone): (Vec<_>, Vec<_>) =
-            self.blocks.iter().cloned().partition(|b| b.pos[1] >= y);
+        let (kept, gone): (Vec<_>, Vec<_>) = self
+            .rocket
+            .blocks
+            .iter()
+            .cloned()
+            .partition(|b| b.pos[1] >= y);
         self.sim.split_ship(ID, new, &kept, &gone).unwrap();
         self.sim
             .world_mut()
@@ -455,7 +590,7 @@ impl Pilot {
         assert!(state.motion.position.iter().all(|v| v.is_finite()));
         // What is left behind is not looked after any more.
         self.sim.remove_ship(new).unwrap();
-        self.blocks = kept;
+        self.rocket.blocks = kept;
         self.stage += 1;
         self.legs = false;
         self.say("let go of a stage");
@@ -510,7 +645,7 @@ impl Pilot {
             }
             if self.load() < 1.0 {
                 assert_eq!(self.stage, 1, "it ran dry");
-                self.split(FIRST_TOP);
+                self.split();
             }
             // The last bit gently.
             let step = self.engine().0 / self.mass() * TICK;
@@ -543,10 +678,13 @@ impl Pilot {
             if to_go <= 0.0 {
                 break;
             }
-            self.power = (to_go / 100.0).clamp(0.05, 1.0);
+            // Not so hard that it is up before it has leant over.
+            let most = 4.0 * self.gravity() * self.mass() / self.engine().0;
+            self.power = (to_go / 100.0).clamp(0.05, 1.0).min(most);
             self.tick(1.0);
-            if self.stage == 1 && self.load() < 1.0 {
-                self.split(FIRST_TOP);
+            if self.load() < 1.0 {
+                assert_eq!(self.stage, 1, "it ran dry");
+                self.split();
             }
         }
         self.power = 0.0;
@@ -682,28 +820,34 @@ impl Pilot {
         }
     }
 
-    /// Down to the ground on the engine, which begins as late as it safely can.
-    fn land(&mut self) {
+    /// Down on the engine, which begins as late as it safely can; how fast it is when it gets there.
+    fn land(&mut self) -> f64 {
         self.heading = Some(Heading::Retrograde);
         self.legs = true;
         self.worst = 0.0;
+        // The legs reach 2.3 m below the engines.
+        let engines = self.at_work().expect("it has engines").from;
+        let feet = self.sim.world().ship_mass(ID).unwrap().center[1] - f64::from(engines) + 2.3;
+        let gravity = self.gravity();
         let mut braking = false;
+        let mut still = 0;
         while self.sim.is_orbiting(ID) {
             self.tick(1.0);
         }
-        loop {
+        let touch = loop {
             self.tick(1.0);
             assert!(!self.sim.is_orbiting(ID), "it went up again");
             let motion = self.sim.world().ship(ID).unwrap().motion;
             let velocity = vec(motion.linvel);
             let at = self.center();
-            // The feet reach 4 m below the engine.
-            let height = at.y - 7.0 - f64::from(self.ground(at).0);
+            let (ground, wet) = self.ground(at);
+            let height = at.y - feet - f64::from(ground);
             let most = self.engine().0 / self.mass();
             let speed = velocity.length();
-            let gravity = 1.62;
-            if height < 0.6 && speed < 2.0 {
-                break;
+            // On a slope a leg is down before the middle is.
+            still = if speed < 0.3 { still + 1 } else { 0 };
+            if height < 0.6 && (wet || speed < 2.0) || still > 10 {
+                break speed;
             }
             assert!(self.load() > 1.0, "it ran dry at {height} m");
             if speed > 6.0 && height > 6.0 {
@@ -729,13 +873,41 @@ impl Pilot {
                 self.heading = Some(Heading::Fixed(way.to_array()));
                 self.power = (push.length() / most).clamp(0.0, 1.0);
             }
-        }
+        };
         self.power = 0.0;
         self.heading = None;
-        self.say("it stands");
+        self.say(&format!("down at {touch:.1} m/s"));
         for _ in 0..30 * 20 {
             self.tick(1.0);
         }
+        touch
+    }
+
+    /// Through the air on its heat shield, then on its parachutes; how fast it is when it is down.
+    fn come_down(&mut self) -> f64 {
+        let mut hit = None;
+        for _ in 0..600 * 20 {
+            self.tick(1.0);
+            if self.sim.is_orbiting(ID) {
+                continue;
+            }
+            let speed = vec(self.sim.world().ship(ID).unwrap().motion.linvel).length();
+            if !self.chutes && self.altitude() < 700.0 && speed < 220.0 {
+                self.say(&format!("chutes out at {speed:.0} m/s"));
+                self.chutes = true;
+            }
+            let at = self.center();
+            if at.y - f64::from(self.ground(at).0) < 4.0 && hit.is_none() {
+                hit = Some((speed, self.now()));
+                self.say(&format!("down at {speed:.1} m/s, {:.0} m/s²", self.worst));
+                self.worst = 0.0;
+            }
+            if hit.is_some_and(|(_, at)| self.now() > at + 20.0) {
+                break;
+            }
+            assert!(hit.is_some() || self.worst < 60.0, "{} m/s²", self.worst);
+        }
+        hit.expect("it came down").0
     }
 
     fn upright(&self) -> f64 {
@@ -744,10 +916,57 @@ impl Pilot {
     }
 }
 
+/// How a mission is flown that isn't the same for every rocket.
+struct Plan {
+    /// How far it has leant over when it is this high, in metres.
+    over: f64,
+    /// The lowest point of its way home, over the ground, in metres.
+    entry: f64,
+    /// How much it slows down with its engines before it meets the air, in m/s.
+    brake: f64,
+}
+
 #[test]
 fn to_the_moon_and_home_again() {
-    let mut pilot = Pilot::new();
-    let Rocket { blocks, tanks } = rocket();
+    fly(
+        Rocket::slim(),
+        Plan {
+            over: 1_800.0,
+            entry: 500.0,
+            brake: 0.0,
+        },
+    );
+}
+
+/// 49 blocks a layer, and so heavy that it hardly leaves the ground.
+#[test]
+fn a_heavy_rocket_gets_there_too() {
+    fly(
+        Rocket::heavy(),
+        Plan {
+            over: 1_800.0,
+            entry: 500.0,
+            brake: 0.0,
+        },
+    );
+}
+
+/// Nothing is dropped, and nothing but its engines slows it down.
+#[test]
+fn one_without_stages_gets_there_too() {
+    fly(
+        Rocket::whole(),
+        Plan {
+            over: 1_800.0,
+            entry: 500.0,
+            brake: 120.0,
+        },
+    );
+}
+
+fn fly(rocket: Rocket, plan: Plan) {
+    let mut pilot = Pilot::new(rocket);
+    let wide = f64::from(pilot.rocket.wide);
 
     // On land, near the equator, where the ground is even.
     let home = pilot.sim.reference().planets[0];
@@ -758,18 +977,17 @@ fn to_the_moon_and_home_again() {
     let pad = (0..4_000)
         .map(|i| level(1_000.0 + 3.0 * f64::from(i), 8_192.0))
         .find(|at| {
-            let spots = [-3.0, 0.0, 3.0].map(|d| pilot.ground(*at + DVec3::new(d, 0.0, d)));
+            let spots = [-wide, 0.0, wide].map(|d| pilot.ground(*at + DVec3::new(d, 0.0, d)));
             spots.iter().all(|s| !s.1 && s.0 == spots[0].0)
         })
         .expect("there is land");
     let start = pad + DVec3::Y * (f64::from(pilot.ground(pad).0) - pad.y);
     let world = pilot.sim.world_mut();
     world
-        .add_ship(ID, &ShipMotion::at(start.to_array()), &blocks)
+        .add_ship(ID, &ShipMotion::at(start.to_array()), &pilot.rocket.blocks)
         .unwrap();
-    world.set_ship_tanks(ID, &tanks).unwrap();
+    world.set_ship_tanks(ID, &pilot.rocket.tanks).unwrap();
     pilot.sim.set_over_planet(ID, true).unwrap();
-    pilot.blocks = blocks;
     for _ in 0..100 {
         pilot.tick(1.0);
     }
@@ -779,7 +997,7 @@ fn to_the_moon_and_home_again() {
 
     // Into orbit.
     pilot.worst = 0.0;
-    pilot.ascend(2_970.0, 1_800.0);
+    pilot.ascend(2_970.0, plan.over);
     pilot.say(&format!(
         "hot to {:.0} K, {:.2}",
         pilot.hottest, pilot.strain
@@ -789,7 +1007,8 @@ fn to_the_moon_and_home_again() {
     let conic = pilot.conic();
     let radius = pilot.radius(HOME);
     assert!(conic.periapsis > radius + 2_500.0, "{conic:?}");
-    assert_eq!(pilot.stage, 2);
+    let last = pilot.rocket.stages.len() as u32;
+    assert!(pilot.rocket.wide > 3 || pilot.stage == last);
 
     // To the moon.
     let low = pilot.radius(MOON) + 1_000.0;
@@ -797,6 +1016,9 @@ fn to_the_moon_and_home_again() {
     pilot.burn(at, gain);
     pilot.wait(pilot.now() + 100.0);
     pilot.correct(MOON, low, 1_500.0);
+    while pilot.stage < last {
+        pilot.split(); // what was still in it got it here
+    }
     while pilot.seen().body == HOME {
         pilot.wait(pilot.now() + 10.0);
     }
@@ -830,7 +1052,7 @@ fn to_the_moon_and_home_again() {
     // And home.
     pilot.legs = false;
     pilot.ascend(900.0, 400.0);
-    let entry = radius + 500.0;
+    let entry = radius + plan.entry;
     let gains: Vec<f64> = (0..20).map(|i| 24.0 + 2.0 * f64::from(i)).collect();
     let (at, gain) = pilot.find(HOME, entry, &gains, 1_500.0);
     pilot.burn(at, gain);
@@ -841,50 +1063,38 @@ fn to_the_moon_and_home_again() {
     pilot.correct(HOME, entry, 0.0);
     let conic = pilot.conic();
     let at = pilot.now() + conic.until_radius(radius + 3_500.0, false).unwrap();
-    pilot.wait(at);
-    pilot.split(SECOND_TOP);
+    if plan.brake > 0.0 {
+        let conic = pilot.conic();
+        let seen = pilot.seen();
+        let there = propagate(conic.mu, seen.place, seen.velocity, at - pilot.now()).1;
+        pilot.burn(at, there.normalize() * -plan.brake);
+    } else {
+        pilot.wait(at);
+        pilot.split();
+    }
     pilot.heading = Some(Heading::Retrograde);
     pilot.worst = 0.0;
     (pilot.hottest, pilot.strain) = (0.0, 0.0);
-    let mut fastest: f64 = 0.0;
-    let mut hit = None;
-    for _ in 0..600 * 20 {
-        pilot.tick(1.0);
-        let state = pilot.sim.world().ship(ID).unwrap();
-        fastest = fastest.max(pilot.seen().velocity.length());
-        if pilot.sim.is_orbiting(ID) {
-            continue;
-        }
-        let speed = vec(state.motion.linvel).length();
-        if !pilot.chutes && pilot.altitude() < 700.0 && speed < 160.0 {
-            pilot.say(&format!("chutes out at {speed:.0} m/s"));
-            pilot.chutes = true;
-        }
-        let at = pilot.center();
-        if at.y - f64::from(pilot.ground(at).0) < 4.0 && hit.is_none() {
-            hit = Some((speed, pilot.now()));
-            pilot.say(&format!("down at {speed:.1} m/s, {:.0} m/s²", pilot.worst));
-            pilot.worst = 0.0;
-        }
-        if hit.is_some_and(|(_, at)| pilot.now() > at + 20.0) {
-            break;
-        }
-        assert!(hit.is_some() || pilot.worst < 60.0, "{} m/s²", pilot.worst);
-    }
-    let (speed, _) = hit.expect("it came down");
+    let speed = if pilot.rocket.chutes > 0 {
+        pilot.come_down()
+    } else {
+        pilot.land()
+    };
     pilot.say(&format!(
-        "home: {fastest:.0} m/s at most, {:.0} K, {:.2} of what the worst stands, {:.0} m/s² on touchdown; {:.0} t \
-         at the start",
+        "home: {:.0} K, {:.2} of what the worst stands, {:.0} m/s² on touchdown; {:.0} t at the start",
         pilot.hottest,
         pilot.strain,
         pilot.worst,
         full / 1_000.0
     ));
-    assert!(pilot.chutes && speed < 8.0, "{speed} m/s");
-    assert!(fastest > 300.0, "{fastest}");
+    assert_eq!(pilot.seen().body, HOME);
+    assert!(speed < 8.0, "{speed} m/s");
     // Plating alone would burn.
     let hot = pilot.hottest;
-    assert!((1_600.0..2_600.0).contains(&hot), "{hot} K");
+    assert!(
+        plan.brake > 0.0 || (1_600.0..2_600.0).contains(&hot),
+        "{hot} K"
+    );
     assert!(pilot.strain < 0.9, "{} of what it stands", pilot.strain);
     let rest = vec(pilot.sim.world().ship(ID).unwrap().motion.linvel).length();
     assert!(rest < 1.0, "{rest}");

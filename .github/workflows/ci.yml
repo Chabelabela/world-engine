@@ -32,6 +32,7 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets -- -D warnings
+          python3 licences.py --check
       - name: Test
         if: matrix.test
         run: cargo test --workspace --locked
@@ -97,17 +98,19 @@ jobs:
           path: mod/build/libs/*.jar
 
   client:
-    name: client tests (${{ matrix.half }})
+    name: client tests (${{ matrix.part }})
     needs: [core]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - half: views
+          - part: views
             tests: -PclientTests=Air,Cloud,Far
-          - half: others
-            tests: -PclientTestsExcept=Air,Cloud,Far
+          - part: mission # to the moon and back in one go
+            tests: -PclientTests=Mission
+          - part: others
+            tests: -PclientTestsExcept=Air,Cloud,Far,Mission
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -123,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: client-screenshots-${{ matrix.half }}
+          name: client-screenshots-${{ matrix.part }}
           path: mod/build/run/clientGameTest/screenshots/
           if-no-files-found: warn
 
