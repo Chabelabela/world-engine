@@ -8,7 +8,7 @@ How to install it, and how to fly to the moon and back. For what is planned, see
 
 You need:
 
-- Minecraft Java Edition **26.3** on Windows or Linux, 64 bit. Linux has to be about as new as Ubuntu 22.04 or Debian 12 (glibc 2.35). On a Mac, the game starts but the mod does nothing.
+- Minecraft Java Edition **26.3** on Windows or Linux, 64 bit. Linux needs glibc 2.17 or newer, which all current distributions but those built on musl, such as Alpine, have. On a Mac, the game starts but the mod does nothing.
 - [Fabric Loader](https://fabricmc.net/use/) 0.20.1 or newer, and [Fabric API](https://modrinth.com/mod/fabric-api) for 26.3.
 - `world-engine-<version>.jar`. Put it into the `mods` folder, with Fabric API. A server needs it as well as every player.
 

@@ -426,7 +426,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 
 **Native distribution**
 - 5 targets are built in CI.
-- Linux builds should target an old glibc baseline (`cargo zigbuild` to glibc 2.17) before the first public release.
+- ~~Linux builds should target an old glibc baseline (`cargo zigbuild` to glibc 2.17) before the first public release.~~ Done in M5h: they load on Ubuntu 16.04 and later.
 - Libraries are extracted to a cache folder named by content hash.
 - Confirm Modrinth's and CurseForge's rules on bundled native binaries before publishing. An open-source core makes the review much easier.
 

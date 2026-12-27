@@ -37,7 +37,19 @@ jobs:
         if: matrix.test
         run: cargo test --workspace --locked
       - name: Build native library
+        if: runner.os != 'Linux'
         run: cargo build --release --locked -p we-ffi --target ${{ matrix.target }}
+      # On Linux for glibc 2.17, from 2012, as a library built the usual way loads only where glibc is as new as here.
+      - name: Build native library for older Linux, too
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          export PATH="$RUNNER_TEMP/zig/bin:$PATH"
+          pip install --quiet cargo-zigbuild==0.25.1 ziglang==0.17.1
+          cargo zigbuild --release --locked -p we-ffi --target ${{ matrix.target }}.2.17
+          newest=$(objdump -T target/${{ matrix.target }}/release/${{ matrix.lib }} | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "needs $newest"
+          test "$(printf '%s\nGLIBC_2.17\n' "$newest" | sort -V | tail -1)" = GLIBC_2.17
       - uses: actions/upload-artifact@v6
         with:
           name: native-${{ matrix.key }}

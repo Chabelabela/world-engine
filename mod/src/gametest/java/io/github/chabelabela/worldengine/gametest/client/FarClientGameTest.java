@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Set;
 import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -100,7 +101,13 @@ public class FarClientGameTest implements FabricClientGameTest {
                         + view.yaw + " " + view.pitch);
                 settle(context, view.name);
                 Path seen = context.takeScreenshot("worldengine-far-" + view.name);
-                int holes = holes(marked(context, view.name), view.pitch < 90, view.x < MOON_X / 2);
+                BitSet gaps = holes(marked(context, view.name), view.pitch < 90, view.x < MOON_X / 2);
+                if (!gaps.isEmpty() && view.name.equals("rain")) {
+                    // A thick drop may cut a corner of the sky off. It falls on, and a hole stays where it is.
+                    context.waitTicks(10);
+                    gaps.and(holes(marked(context, view.name + "-again"), true, true));
+                }
+                int holes = gaps.cardinality();
                 WorldEngineMod.LOGGER.info("Far terrain {}: {} pixels of sky in the ground", view.name, holes);
                 if (holes > 0) {
                     throw new AssertionError(view.name + ": the sky shows through the ground, " + holes + " pixels");
@@ -166,7 +173,8 @@ public class FarClientGameTest implements FabricClientGameTest {
                 minecraft.player.xRotO = pitch;
             });
             context.waitTicks(2);
-            int holes = holes(marked(context, where + "-" + (int) yaw), true, !where.startsWith("moon"));
+            int holes = holes(marked(context, where + "-" + (int) yaw), true, !where.startsWith("moon"))
+                    .cardinality();
             if (holes > 0) {
                 throw new AssertionError(where + ", " + yaw + " round, " + pitch + " down: the sky shows through the "
                         + "ground, " + holes + " pixels");
@@ -180,7 +188,7 @@ public class FarClientGameTest implements FabricClientGameTest {
      * a gap in a ridge may be narrower than a pixel, and be seen in some rows only. Where there are {@code trees}, so is
      * what is close under it. Raindrops in front of the sky don't end it.
      */
-    private static int holes(Path picture, boolean above, boolean trees) {
+    private static BitSet holes(Path picture, boolean above, boolean trees) {
         BufferedImage image = read(picture);
         int width = image.getWidth();
         int height = image.getHeight();
@@ -205,7 +213,7 @@ public class FarClientGameTest implements FabricClientGameTest {
                 }
             }
         }
-        int count = 0;
+        BitSet holes = new BitSet(seen.length);
         for (int at = 0; at < seen.length; at++) {
             if (seen[at] || !sky(image, at % width, at / width)) {
                 continue;
@@ -214,9 +222,9 @@ public class FarClientGameTest implements FabricClientGameTest {
             for (int up = 1; trees && up <= TRUNKS && at >= up * width; up++) {
                 ridge |= seen[at - up * width];
             }
-            count += ridge ? 0 : 1;
+            holes.set(at, !ridge);
         }
-        return count;
+        return holes;
     }
 
     /** Whether a pixel of a {@link #marked} picture has much of {@link #MARK} in it, behind something clear. */
