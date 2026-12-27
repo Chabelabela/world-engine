@@ -347,6 +347,8 @@ The sizes below are **rough planning ranges for one experienced developer workin
 
 **Exit:** the Ultimate Test passes three ways: (1) one player in a single continuous session; (2) two players aboard in multiplayer; (3) the automated scenario in CI. Then **release 0.1 as a public alpha**.
 
+**Met on 2026-12-27**, all three ways, by scripted players on software rendering. 0.1 isn't released: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs). [Record of the test](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md).
+
 ### M6 — Living planets · *environmental simulation and evolving life*
 - **Pre-history at world creation** on a coarse grid of about 64–256 blocks per cell: simplified plate tectonics (plates, uplift, volcano placement), hydraulic and thermal erosion, river networks, and a climate model whose output becomes the biome map. Evolution (below) runs fast during this phase. Target: ≤ 2 min per planet on 8 cores, shown as a "planet forming" progress screen at world creation.
 - **Slow live simulation:** weather cells (pressure, temperature and humidity driving rain, storms and snow), seasons from axial tilt, vegetation spread and retreat, and volcanic and glacial events as scheduled discrete events. Also tides driven by the moon.
@@ -487,4 +489,5 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 18. ~~Plan M4 (planetary rendering).~~ Done on 2026-12-25: the [M4 overview](superpowers/plans/2026-12-25-m4-overview.md).
 19. ~~Carry out M4, phase by phase (M4a to M4f).~~ Done on 2026-12-25: the [record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
 20. ~~Plan M5 (spacecraft engineering and the Ultimate Test).~~ Done on 2026-12-25: the [M5 overview](superpowers/plans/2026-12-25-m5-overview.md).
-21. Carry out M5, phase by phase (M5a to M5h).
+21. ~~Carry out M5, phase by phase (M5a to M5h).~~ Done on 2026-12-27: the [record of the Ultimate Test](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md). **M5's code is complete.**
+22. Release 0.1 as a public alpha: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs), first of all a licence.

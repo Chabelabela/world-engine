@@ -45,7 +45,7 @@
 | Server GameTests | all 149 pass |
 | A real client: the first stage dropped at 1,330 m, with the rocket reaching orbit four ticks before it | the pilot doesn't move, and the stage is in sight every tick |
 | A real client: the second stage dropped in orbit, with someone beside it | they go with it, and see the rocket within 0.3 m of where it is |
-| Two players on a dedicated server, one on each part, over a slow network | To be done in M5h |
+| Two players on a dedicated server, one on each part, over a slow network, on the ground and in orbit | both stay exactly where they are, on the ship they stand on, with no tick without one (since a fix in M5h) |
 | Cost: a ship of 32,768 blocks breaks in two | one tick of about 0.1 s, once; 25 ms for one of 4,096 (since M5e, which keeps places for the pieces ready) |
 
 ## Limits

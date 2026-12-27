@@ -20,7 +20,7 @@
 - **Heat.** Air that a ship stops gets hot, and warms the skin that faces it: the denser the air and the more squarely the skin meets it, the more. What the air slides along gets a tenth of that, and what is turned away hardly any. Hot skin glows its heat away again.
 - **Speed counts 8.5 times over** for heat, because orbits around planets this small are slow: 310 m/s here is as hot as 2,600 m/s on Earth.
 - **Every block stands so much heat**: wood 620 K, glass 1,000 K, Airframe 1,100 K, iron 1,500 K, bricks 1,900 K, Heat Shield 3,000 K. A data pack can change that: `data/worldengine/ships/block_heat.json`.
-- **What gets hotter than that wears through**, block by block, and is gone. If a ship falls apart that way, its pieces are ships of their own, as in M5c.
+- **What gets hotter than that wears through**, block by block, and is gone, as long as the air is that hot, too (since M5h). If a ship falls apart that way, its pieces are ships of their own, as in M5c.
 - **Whoever stands out in the wind burns**, too, if the ship is faster than about 160 m/s in thick air. A block in front of them, up to 32 blocks away, keeps it off.
 - **Parachutes wait.** Once wanted, they open as soon as the ship is slower than 250 m/s in air thick enough to fill them. They open only so far at first that they brake with 15 g at most. Since M5e each also pulls with 1.5 MN at most, so a heavy ship needs several.
 - **What one sees and hears:** hot skin glows from dark red to yellow. The air before the ship glows, and trails stream off its edges. Canopies fill, sway, stand clear of each other, and fall once the ship has landed. The camera outside steps back to show them. A roar grows with the heat.
@@ -49,7 +49,7 @@
 | Server GameTests | all 154 pass |
 | A real client: a 40 t capsule from low orbit to the sea | 1,490 K, nothing lost. Parachutes open at 564 m, 25 m/s at 508 m, down at 8.5 m/s, and it floats |
 | The same capsule with wood in place of its shield | burns through |
-| Two players in one ship, home from orbit on a dedicated server | To be done in M5h |
+| Two players in one ship, home from orbit on a dedicated server | done in [M5h](2026-12-27-m5h-the-ultimate-test.md#way-two-two-players-on-a-server) |
 
 ## Limits
 

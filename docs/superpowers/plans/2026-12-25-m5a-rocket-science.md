@@ -69,4 +69,4 @@ The budget is 8 ms per tick.
 - One part's wake doesn't reach another part.
 - A wing doesn't shade a control surface, and the ground doesn't help a wing.
 - Air is felt by the outer hull alone: a hole doesn't let it in.
-- The mission is flown with one rocket so far. A heavy one and one without stages follow in M5h.
+- ~~The mission is flown with one rocket so far.~~ Since M5h a heavy one and one without stages fly it too.
