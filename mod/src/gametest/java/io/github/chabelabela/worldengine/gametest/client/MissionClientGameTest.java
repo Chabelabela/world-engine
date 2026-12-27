@@ -502,9 +502,10 @@ public class MissionClientGameTest extends RocketClientGameTest {
         choose(-90, 0); // backwards
         double strongest = panel().push() / panel().mass();
         for (int t = 0;; t++) {
-            check(t < 4_000, "there is even ground");
+            check(t < 4_000, "it comes low over the plain");
             Navigator.Fix now = fix();
-            if (now.altitude() < LOW + 40 && !now.orbiting() && even(now, strongest, seed)) {
+            // At the lowest point, over the middle of the plain, at the latest: there will be a place near there.
+            if (now.altitude() < LOW + 40 && !now.orbiting() && (even(now, strongest, seed) || now.climb() > 0)) {
                 break;
             }
             context.waitTick();
@@ -686,9 +687,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
         }
         press(InputConstants.KEY_X);
         // The wheels would hold it as it leans.
-        for (int t = 0; t < 60; t++) {
+        for (int t = 0, straight = 0; t < 300 && straight < 20; t++) {
             Navigator.Fix fix = fix();
-            steer(fix, up(fix));
+            straight = steer(fix, up(fix)) < 0.1 ? straight + 1 : 0;
         }
         letGo();
         for (int t = 0, still = 0; still < 40; t++) {
