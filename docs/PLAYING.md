@@ -77,7 +77,8 @@ You are in orbit. Nothing needs to be done to stay there.
 1. The dark plains are the even places. Plan a burn on the other side of the moon from one, by day, that brings the periapsis down to about 250 m: some 5 m/s retrograde.
 2. Press **G** for the legs. Hold **B** and choose retrograde, so that the engine points ahead.
 3. When you come over the plain, below 300 m, brake until you hardly move over the ground. Keep retrograde.
-4. Come down slowly: 15 m/s at 100 m, 5 m/s at 20 m, and 2 m/s at the end. Press **X** as the legs touch.
+4. Come down slowly: 15 m/s at 100 m, 5 m/s at 20 m, and 2 m/s at the end.
+5. At about 20 m, once you no longer move over the ground, choose *Up* with **B**, at the top left. The ship keeps upright on its own now, and you only need the throttle. That helps most on a slow connection. Press **X** as the legs touch, and tap **B** when the ship stands still.
 
 *Speed left* should now say about 400 m/s. The way home takes about 150.
 

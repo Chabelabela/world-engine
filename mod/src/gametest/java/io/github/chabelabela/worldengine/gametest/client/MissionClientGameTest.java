@@ -516,7 +516,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
             check(t < 4_000, "it comes low over the plain");
             Navigator.Fix now = fix();
             // At the lowest point, over the middle of the plain, at the latest: there will be a place near there.
-            if (now.altitude() < LOW + 40 && !now.orbiting() && (even(now, strongest, seed) || now.climb() > 0)) {
+            if (!now.orbiting() && (now.altitude() < LOW + 40 && even(now, strongest, seed) || now.climb() > 0)) {
                 break;
             }
             context.waitTick();
@@ -641,6 +641,7 @@ public class MissionClientGameTest extends RocketClientGameTest {
 
     private void land() {
         Vec3 spot = null;
+        boolean itself = false;
         for (int t = 0;; t++) {
             check(t < 6_000, "it comes down");
             Navigator.Fix fix = fix();
@@ -656,27 +657,36 @@ public class MissionClientGameTest extends RocketClientGameTest {
                 break; // the legs are on the ground, or nearly
             }
             double brake = 0.4 * (strongest - g);
-            double fall = Math.clamp(Math.sqrt(2 * brake * Math.max(high - 5, 0)), 1.2, 25);
+            double fall = Math.clamp(Math.sqrt(2 * brake * Math.max(high - (itself ? 5 : 15), 0)), 1.2, 25);
             Vector3d aside = new Vector3d(over).fma(sinks, up);
             double drift = aside.length();
             if (drift > 3) { // first it stops, then it sinks
                 fall = Math.min(fall, Math.max(high - 15, 1) / (drift / (0.7 * strongest) + 2));
             }
-            if (spot == null && high < 130 && high > 30 && drift < 3) {
+            if (spot == null && !itself && high < 130 && drift < 3) {
                 spot = evenGround();
                 say("landing: even ground is %.0f m away", wayTo(spot, fix).length());
             }
             if (spot != null) {
                 Vector3d way = wayTo(spot, fix);
                 double far = way.length();
-                if (high < 12) {
-                    spot = null; // from here on straight down
-                } else {
-                    aside.sub(way.mul(Math.min(0.2, 5 / Math.max(far, 0.1))));
-                    if (high < 20 && (far > 2 || drift > 0.4)) {
-                        fall = 0;
-                    }
+                aside.sub(way.mul(Math.min(0.2, 5 / Math.max(far, 0.1))));
+                if (high < 20 && high > 5 && (far > 2 || drift > 0.3 || Math.abs(sinks) > 1)) {
+                    fall = 0; // it waits there until it is quiet
+                } else if (high < 20) {
+                    // From here on straight down. The ship keeps upright on its own, which works on a slow line, too.
+                    letGo();
+                    choose(-70, -70); // up
+                    say("landing: quiet, %.0f m high, %.1f m from there, %.1f m/s along", high, far, drift);
+                    spot = null;
+                    itself = true;
+                    continue;
                 }
+            }
+            if (itself) {
+                throttle(Math.clamp((g + 0.8 * (sinks - fall)) / strongest, 0, 1));
+                context.waitTick();
+                continue;
             }
             Vector3d wanted = new Vector3d(up).mul(g + 0.8 * (sinks - fall)).fma(-0.6, aside);
             if (wanted.dot(up) < 0.6 * g) {
@@ -700,13 +710,9 @@ public class MissionClientGameTest extends RocketClientGameTest {
             }
         }
         cut();
-        // The wheels would hold it as it leans.
-        for (int t = 0, straight = 0; t < 300 && straight < 20; t++) {
-            Navigator.Fix fix = fix();
-            straight = steer(fix, up(fix)) < 0.1 ? straight + 1 : 0;
-            check(t < 10 || panel().throttle() == 0, "its engine is off: " + panel());
-        }
-        letGo();
+        context.waitTicks(60);
+        check(panel().throttle() == 0, "its engine is off: " + panel());
+        press(InputConstants.KEY_B); // the wheels would hold it as it leans
         for (int t = 0, still = 0; still < 40; t++) {
             check(t < 600, "it stands still: " + panel());
             still = panel().velocity().length() < 0.1 ? still + 1 : 0;

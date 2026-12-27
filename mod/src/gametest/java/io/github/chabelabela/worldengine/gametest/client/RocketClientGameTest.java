@@ -122,6 +122,11 @@ public class RocketClientGameTest extends AboardClientGameTest {
         }
     }
 
+    /** So many ticks ahead of what it sees the pilot steers; on a slow line it must be more. */
+    double lead() {
+        return LEAD;
+    }
+
     /** For a tick, turns the ship so that its engines push {@code way}, in space; returns how far off it is, in radians. */
     double steer(Navigator.Fix fix, Vector3d way) {
         Vector3d there = fix.turn().transformInverse(way.normalize(new Vector3d()));
@@ -130,8 +135,8 @@ public class RocketClientGameTest extends AboardClientGameTest {
         // Leaning back turns the ship's up towards its south, rolling right towards its east.
         double lean = off * there.z / side;
         double roll = off * there.x / side;
-        double leans = lean + (lean - lastLean) * LEAD;
-        double rolls = roll + (roll - lastRoll) * LEAD;
+        double leans = lean + (lean - lastLean) * lead();
+        double rolls = roll + (roll - lastRoll) * lead();
         lastLean = lean;
         lastRoll = roll;
         hold(InputConstants.KEY_S, leans > AIM);
