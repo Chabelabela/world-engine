@@ -28,6 +28,12 @@ java {
     withSourcesJar()
 }
 
+jar {
+    from('../LICENSE') {
+        rename { "${it}_${project.archives_base_name}" }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Rust core: build it, bundle it as natives/<os>-<arch>/<lib> inside the jar.
 // Must match NativePlatform.java.

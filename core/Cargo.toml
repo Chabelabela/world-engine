@@ -6,6 +6,7 @@ members = ["crates/we-orbit", "crates/we-frames", "crates/we-planet", "crates/we
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.86"
+license = "MIT"
 
 [workspace.dependencies]
 # Pinned exactly: changing either can change generated worlds (bit patterns),

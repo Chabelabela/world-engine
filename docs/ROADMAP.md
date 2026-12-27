@@ -460,7 +460,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 | Decision | Default in this plan | Alternatives |
 |---|---|---|
 | Minecraft version | 26.3 | Move to 26.4 once it is released and Fabric API supports it |
-| Licence | **Open source** (decide before M0's first public push) | Closed or all-rights-reserved makes the native binaries harder to trust |
+| Licence | **MIT**, decided on 2026-12-27 | — |
 | Planet scale | Faces of 16,384 blocks (radius ~10.4 km) | 32,768 for a grander feel and slower orbits; 8,192 for faster play |
 | Play mode first | Creative sandbox until M5, survival progression after 0.1 | Survival from the start (more content, slower to the North Star) |
 | Team | Solo, with a rendering collaborator sought by M2 | Recruit earlier and run M4 alongside M2 and M3 |
@@ -470,7 +470,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 ## 9. Next steps
 
 1. ~~Execute the [M0 plan](superpowers/plans/2026-11-20-m0-foundations.md).~~ Done. CI is green on Linux, Windows and macOS. The manual in-game smoke test is still open.
-2. Settle the open decisions above, especially the licence.
+2. Settle the open decisions above. The licence is [MIT](../LICENSE) since 2026-12-27.
 3. ~~Execute [M1a](superpowers/plans/2026-11-20-m1a-foundations-and-frames.md) and [M1c](superpowers/plans/2026-11-20-m1c-planet-terrain.md).~~ Done.
 4. ~~Execute the [M1d plan](superpowers/plans/2026-11-20-m1d-universe-level.md) (the universe level).~~ Done; the manual in-game checks (plan Task 11) are open.
 5. ~~**Gate:** run the [M1b spike](superpowers/plans/2026-11-20-m1b-handoff-spike.md) on the owner's PC and accept ADR 0001.~~ Done: [ADR 0001](adr/0001-frames-and-handoff.md) accepted on 2026-11-22.
@@ -490,4 +490,4 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 19. ~~Carry out M4, phase by phase (M4a to M4f).~~ Done on 2026-12-25: the [record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
 20. ~~Plan M5 (spacecraft engineering and the Ultimate Test).~~ Done on 2026-12-25: the [M5 overview](superpowers/plans/2026-12-25-m5-overview.md).
 21. ~~Carry out M5, phase by phase (M5a to M5h).~~ Done on 2026-12-27: the [record of the Ultimate Test](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md). **M5's code is complete.**
-22. Release 0.1 as a public alpha: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs), first of all a licence.
+22. Release 0.1 as a public alpha: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs). Not before the owner says so.

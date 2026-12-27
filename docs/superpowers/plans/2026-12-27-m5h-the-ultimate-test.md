@@ -94,7 +94,7 @@ The tests of the cockpit, the capsule's way home, the moon and the stages also p
 
 ## What a public 0.1 still needs
 
-- **A licence.** The project has none, so nobody may use or pass on what is in the repository. The roadmap proposes open source.
+- ~~A licence.~~ It is [MIT](../../../LICENSE) since 2026-12-27.
 - **Somebody with a real graphics card** who plays it for an evening: how it looks, how it feels, how fast it is.
 - **A place to publish it,** and that place's rules on mods that bring native libraries.
 

@@ -12,6 +12,7 @@
     "sources": "https://github.com/Chabelabela/world-engine",
     "issues": "https://github.com/Chabelabela/world-engine/issues"
   },
+  "license": "MIT",
   "icon": "assets/worldengine/icon.png",
   "environment": "*",
   "entrypoints": {

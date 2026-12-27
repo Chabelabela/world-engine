@@ -3,6 +3,7 @@ name = "we-planet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Deterministic planet terrain and climate for World Engine"
 
 [dependencies]

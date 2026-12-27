@@ -3,6 +3,7 @@ name = "we-physics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "Rigid bodies made of blocks for World Engine: ships and the terrain they touch"
 
 [dependencies]

@@ -71,3 +71,7 @@ cd mod  && ./gradlew runClient        # dev client using the freshly built core
 ```
 
 `build/libs/world-engine-<version>.jar` bundles the core for the machine that built it. CI produces a jar for Windows x64 and Linux x64/arm64 on every push (the `world-engine-mod-windows-linux` artifact). It does not work on Macs: there the game starts, but the mod stays inactive. For a jar that also holds the macOS arm64/x64 libraries, start the CI workflow by hand with *macos* ticked. GitHub offers that button once this workflow file is on `main`, and the run needs a free Mac runner.
+
+## Licence
+
+[MIT](LICENSE). The licences of the libraries in the native core are in the jar, under `licenses`.

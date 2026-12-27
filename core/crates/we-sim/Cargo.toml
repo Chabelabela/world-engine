@@ -3,6 +3,7 @@ name = "we-sim"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 description = "The simulated universe of World Engine: planets that move, and ships on them and in orbit"
 
 [dependencies]
