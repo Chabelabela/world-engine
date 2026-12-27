@@ -9,11 +9,13 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import java.util.Arrays;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Which of a ship's blocks hold on to each other: any two that share a face, unless a {@link DecouplerBlock} has let go
- * there. Blocks are given by their place in the ship, {@link ShipCells}-packed.
+ * there. A ladder only holds on to the wall it hangs on, so one can lead past a decoupler. Blocks are given by their
+ * place in the ship, {@link ShipCells}-packed.
  */
 public final class ShipJoints {
     private static final Direction[] WAYS = Direction.values();
@@ -52,12 +54,17 @@ public final class ShipJoints {
 
     /** Whether {@code block} and its {@code neighbour} on the side {@code way} hold on to each other. */
     public static boolean joined(BlockState block, Direction way, BlockState neighbour) {
-        return !letsGo(block, way) && !letsGo(neighbour, way.getOpposite());
+        Direction back = way.getOpposite();
+        return !letsGo(block, way) && !letsGo(neighbour, back) && reaches(block, way) && reaches(neighbour, back);
     }
 
     /** Whether they do so for good, and not by an end of a decoupler that is still to be fired. */
     public static boolean firm(BlockState block, Direction way, BlockState neighbour) {
         return joined(block, way, neighbour) && !holdsOn(block, way) && !holdsOn(neighbour, way);
+    }
+
+    private static boolean reaches(BlockState state, Direction way) {
+        return !(state.getBlock() instanceof LadderBlock) || state.getValue(LadderBlock.FACING) == way.getOpposite();
     }
 
     private static boolean letsGo(BlockState state, Direction way) {

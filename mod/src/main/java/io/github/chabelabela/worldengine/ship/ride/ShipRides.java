@@ -151,8 +151,13 @@ public final class ShipRides {
             }
         }
         if (decides) {
+            // Whoever has hold of a ladder needn't stand on the ship. On the ground, one takes hold by walking into it.
+            RideShip ladder = on == null && (aside || !onWorld) ? ladderOf(entity, riding, ships) : null;
             if (on != null) {
                 stand(entity, on);
+            } else if (ladder != null) {
+                aboard(entity, ladder);
+                Riding.of(entity).standing = false;
             } else if (riding != null && riding.ship != 0) {
                 if (onWorld) {
                     leave(entity);
@@ -174,6 +179,19 @@ public final class ShipRides {
             }
         }
         return moved;
+    }
+
+    /** Which of {@code ships} has a ladder, or anything else to climb, where {@code entity}'s feet are; or null. */
+    private static RideShip ladderOf(Entity entity, Riding riding, List<RideShip> ships) {
+        if (entity instanceof LivingEntity && !(entity instanceof Player player && player.getAbilities().flying)) {
+            for (RideShip ship : ships) {
+                BlockPos at = BlockPos.containing(ship.toPlot(frame(riding, ship).toShip(entity.position())));
+                if (entity.level().getBlockState(at).is(BlockTags.CLIMBABLE)) {
+                    return ship;
+                }
+            }
+        }
+        return null;
     }
 
     /** What a ship made of a movement: the {@code movement}, in the world, and what stopped it. */

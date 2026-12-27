@@ -7,6 +7,7 @@ import io.github.chabelabela.worldengine.gametest.RideGameTests.Deck;
 import io.github.chabelabela.worldengine.nativebridge.ShipMotion;
 import io.github.chabelabela.worldengine.planet.LevelShape;
 import io.github.chabelabela.worldengine.planet.Planets;
+import io.github.chabelabela.worldengine.ship.ShipAssembly;
 import io.github.chabelabela.worldengine.ship.ShipHost;
 import io.github.chabelabela.worldengine.ship.ShipJoints;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
@@ -17,6 +18,7 @@ import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import io.github.chabelabela.worldengine.ship.fly.ShipFlight;
 import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.fly.ShipStages;
+import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.ShipFrame;
@@ -34,14 +36,17 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Ships that come apart (M5c): by their decouplers, and wherever nothing holds them together any more. */
@@ -123,6 +128,67 @@ public class StageGameTests {
         blocks.put(ShipCells.pack(0, 2, 0), decoupler(Direction.UP));
         blocks.put(ShipCells.pack(0, 3, 0), Blocks.GLASS.defaultBlockState());
         return blocks;
+    }
+
+    /** The rocket that comes with the mod, whose way to the moon and back is in the guide. */
+    @GameTest
+    public void theMoonRocketIsReadyToFly(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ShipHost host = ShipHost.forTest(level, RideGameTests.PLOTS.getAndAdd(16), List::of, (x, y, z) -> 0);
+        BlockPos pad = helper.absolutePos(new BlockPos(3, 0, 3)).above(40);
+        try {
+            level.getServer().getCommands().performPrefixedCommand(level.getServer().createCommandSourceStack()
+                    .withLevel(level).withPosition(Vec3.atBottomCenterOf(pad.west(8))).withSuppressedOutput(),
+                    "function worldengine:moon_rocket");
+            BlockPos core = pad.offset(0, 13, -1);
+            helper.assertTrue(level.getBlockState(core).is(WorldEngineBlocks.shipCore()), "it is built");
+            ShipAssembly.Result result = ShipAssembly.assemble(host, core);
+            helper.assertTrue(result.ok(), "assembled: " + result.error());
+            ShipRecord ship = result.ship();
+            for (int t = 0; t < 5; t++) {
+                host.tick();
+            }
+            helper.assertTrue(level.getBlockState(pad).is(Blocks.STONE), "the pad stays");
+            helper.assertTrue(host.ships().all().size() == 1 && ship.parts().stages().left() == 2,
+                    "two stages to drop: " + ship.parts().stages().left());
+            double speed = ship.stages().stream().mapToDouble(StagePlan.Stage::speed).sum();
+            helper.assertTrue(speed > 900, "it has the speed for it: " + ship.stages());
+            for (int y = -7; y <= 0; y++) {
+                helper.assertTrue(level.getBlockState(ship.anchor().offset(3, y, 1)).is(Blocks.LADDER), "rung " + y);
+            }
+        } finally {
+            List.copyOf(host.ships().all()).forEach(one -> host.remove(one.id()));
+            host.close();
+        }
+        helper.succeed();
+    }
+
+    /** A ladder goes up the side past the decoupler. Its rungs hold on to the wall, not to each other. */
+    @GameTest
+    public void aLadderDoesNotHoldStagesTogether(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            rocket(deck, 0);
+            for (int y = -8; y <= -2; y++) {
+                FlightGameTests.set(deck, 1, y, 0, Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING,
+                        Direction.EAST));
+            }
+            deck.tick(3);
+            helper.assertTrue(deck.host.ships().all().size() == 1, "one ship");
+            FlightGameTests.set(deck, 0, -5, 1, Blocks.REDSTONE_BLOCK.defaultBlockState());
+            deck.tick(3);
+            ShipRecord stage = other(deck);
+            for (int y = -8; y <= -2; y++) {
+                ShipRecord has = y > -5 ? deck.ship : stage;
+                // The decoupler goes with either part; its rung goes with it.
+                boolean above = deck.level.getBlockState(deck.ship.anchor().offset(1, y, 0)).is(Blocks.LADDER);
+                boolean wall = !deck.level.getBlockState(deck.ship.anchor().offset(0, y, 0)).isAir();
+                helper.assertTrue(above == wall && (y == -5 || above == (has == deck.ship)), "rung " + y
+                        + " stays on its wall: " + above + ", " + wall);
+            }
+            helper.assertTrue(deck.level.getEntitiesOfClass(ItemEntity.class, new AABB(
+                    deck.ship.anchor()).inflate(20)).isEmpty(), "none falls off");
+        }
+        helper.succeed();
     }
 
     @GameTest

@@ -44,6 +44,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -598,4 +599,76 @@ public class RideGameTests {
         }
         helper.succeed();
     }
+
+    /** Down the side of a ship that hangs in the air, from its wall to the ground, or to {@code lowest}. */
+    private static void ladder(Deck deck, int lowest) {
+        for (int y = lowest; y <= 2; y++) {
+            if (y < 0) {
+                WeightGameTests.put(deck, 3, y, 0, Blocks.OAK_PLANKS.defaultBlockState());
+            }
+            WeightGameTests.put(deck, 4, y, 0, Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING,
+                    Direction.EAST));
+        }
+        BlockPos under = BlockPos.containing(deck.at(4.5, -7.5, 0.5));
+        for (BlockPos pos : BlockPos.betweenClosed(under.offset(-3, 0, -2), under.offset(3, 0, 2))) {
+            deck.level.setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_ALL);
+        }
+        deck.tick(2);
+    }
+
+    /** Whoever walks into a ship's ladder from the ground gets up on it, and is aboard from the first rung on. */
+    @GameTest
+    public void aLadderLeadsAboardFromTheGround(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            ladder(deck, -7);
+            Pig pig = deck.pig(deck.at(5.6, -7, 0.5));
+            int t = 0;
+            for (; deck.place(pig).y < -3 && t < 100; t++) {
+                pig.setDeltaMovement(-0.1, pig.getDeltaMovement().y, 0);
+                deck.tick(1, pig);
+                helper.assertTrue(deck.place(pig).y < -6.99 || Riding.ship(pig) == deck.ship.id(),
+                        "aboard as soon as they climb: " + deck.place(pig));
+            }
+            helper.assertTrue(deck.place(pig).y >= -3, "they climb: " + deck.place(pig));
+            // The ship goes sideways, and they with it.
+            deck.motion(null, 0, 0, 2, 0);
+            for (; deck.place(pig).y < 2.9 && t < 200; t++) {
+                pig.setDeltaMovement(-0.1, pig.getDeltaMovement().y, 0);
+                deck.tick(1, pig);
+                helper.assertTrue(Math.abs(deck.place(pig).z - 0.5) < 0.05, "it takes them along: " + deck.place(pig));
+            }
+            for (int n = 0; n < 20; n++) {
+                pig.setDeltaMovement(-0.05, pig.getDeltaMovement().y, 0);
+                deck.tick(1, pig);
+            }
+            helper.assertTrue(pig.onGround() && Math.abs(deck.place(pig).y - 3) < 0.01, "on top of the wall: "
+                    + deck.place(pig));
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
+    /** One that ends over the ground is caught by jumping up to it, and lets nobody fall past. */
+    @GameTest
+    public void aLadderIsCaughtInTheAir(GameTestHelper helper) {
+        try (Deck deck = new Deck(helper)) {
+            ladder(deck, -5);
+            Pig pig = deck.pig(deck.at(4.7, -7, 0.5));
+            deck.tick(5, pig);
+            helper.assertTrue(Riding.ship(pig) == 0 && pig.onGround(), "on the ground: " + deck.place(pig));
+            pig.setDeltaMovement(0, 0.65, 0);
+            for (int t = 0; Riding.ship(pig) == 0 && t < 20; t++) {
+                deck.tick(1, pig);
+            }
+            helper.assertTrue(Riding.ship(pig) == deck.ship.id(), "caught: " + deck.place(pig));
+            for (int t = 0; t < 30; t++) {
+                pig.setDeltaMovement(-0.1, pig.getDeltaMovement().y, 0);
+                deck.tick(1, pig);
+            }
+            helper.assertTrue(deck.place(pig).y > -3, "and climbed: " + deck.place(pig));
+            pig.discard();
+        }
+        helper.succeed();
+    }
+
 }
