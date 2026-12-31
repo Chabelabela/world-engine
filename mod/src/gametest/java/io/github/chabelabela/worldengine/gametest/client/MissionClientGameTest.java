@@ -542,7 +542,8 @@ public class MissionClientGameTest extends RocketClientGameTest {
         Burn best = null;
         int longest = 0;
         int run = 0;
-        for (double wait = 60; wait < 60 + course().path().period(); wait += step) {
+        double farthest = course().after(); // the map takes no burn that is later than that
+        for (double wait = 60; wait < farthest; wait += step) {
             Burn burn = burn(fix, fix.clock().ships() + wait, 0, 0);
             double far = burn.there().distance();
             double half = Math.PI * Math.sqrt(Math.pow((far + low) / 2, 3) / mu);
