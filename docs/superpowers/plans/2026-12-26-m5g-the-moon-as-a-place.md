@@ -28,7 +28,7 @@
 ## How to try it
 
 1. `/gamemode spectator`, then `/worldengine goto moon`. Fly up, and over to the rim of a crater.
-2. Take the Space Suit from the Combat tab, put it on, `/gamemode survival`, and jump.
+2. Take the Space Suit from the World Engine tab, put it on, `/gamemode survival`, and jump.
 3. Build a hut of any full blocks with a door, and put a Life Support inside. Take off your helmet.
 4. Open the door.
 
@@ -46,7 +46,7 @@
 
 ## Limits
 
-- There are no recipes yet: the suit, Life Support and all ship parts are for creative mode.
+- ~~There are no recipes yet: the suit, Life Support and all ship parts are for creative mode.~~ [They have some](2026-12-27-survival-and-a-new-look.md) since 2026-12-31.
 - Life Support needs no power and no supplies.
 - Minecraft's own drag still slows everything that falls, so nothing falls faster than about 80 m/s, on the moon as at home.
 - Sounds are heard in a vacuum.

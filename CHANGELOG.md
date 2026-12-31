@@ -12,11 +12,11 @@ The first version: build a spacecraft, fly it to the moon and come home, in one 
 - rocket parts: tanks, engines, gas jets, decouplers, legs, wings, heat shields, parachutes, and a cockpit that shows and holds directions
 - air that slows and heats what is fast, vacuum, space suits, and rooms that hold air
 - the planet out to the horizon and from orbit, with clouds and sunsets
+- recipes for all parts, and canisters to fill the tanks with fuel and oxygen
 - a ready-made moon rocket: `/function worldengine:moon_rocket`
 
 **Good to know**
 
-- It is for creative mode: there are no recipes.
 - Worlds may not carry over to later versions. Keep copies.
 - Windows and Linux, 64 bit. On a Mac the game starts, but the mod does nothing.
 - A server needs the mod as well as every player.

@@ -4,12 +4,13 @@ A Minecraft (Java Edition 26.3, Fabric) mod that turns the game into a physicall
 
 **North Star:** build a spacecraft, launch from a procedurally generated planet, reach orbit, fly to its moon, land, and come home, all in one continuous simulation with no loading screens.
 
-**Status:** milestones M0 to M5 are built, and green in CI on Windows and Linux. It works in **creative mode**: there are no recipes yet. What there is:
+**Status:** milestones M0 to M5 are built, and green in CI on Windows and Linux. What there is:
 
 - **A universe** (World Type *World Engine*): a round home planet and its moon, whose ground you can follow all the way around. The sun rises and sets by where you are.
 - **Ships** built from any blocks around a *Ship Core*. You stand, walk and build on them while they fly, alone or together. They float, sink, break, come apart into stages and are saved with the world.
 - **Real orbits**: ships fly from the ground into space and on to the moon, with a map, planned burns and time warp up to 100 times. The crew floats up there.
 - **A planet to look at**: beyond Minecraft's chunks the ground goes on to the horizon and curves away, under one sky with haze, sunsets and clouds, from the ground up to orbit.
+- **Creative or survival**: all parts can be crafted from what the home planet has, and tanks are filled from canisters.
 - **Spacecraft engineering**: tanks, engines, gas jets, decouplers, wings, legs, heat shields and parachutes, air that slows and heats, a cockpit that shows and holds directions, space suits and rooms that hold air.
 
 Scripted real clients check all this, and they draw in software. Nobody has judged yet how M2 to M5 look, feel and run on a real graphics card. What is known not to work is listed under *Limits* in each milestone's last record ([M4](docs/superpowers/plans/2026-12-25-m4f-exit-test.md#limits), [M5](docs/superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#limits)).
@@ -59,6 +60,7 @@ Scripted real clients check all this, and they draw in software. Nobody has judg
 | [docs/superpowers/plans/2026-12-26-m5f-the-cockpit.md](docs/superpowers/plans/2026-12-26-m5f-the-cockpit.md) | Design record of M5f: the ball, the ring of directions to hold, stage figures, and burns planned on the map, done |
 | [docs/superpowers/plans/2026-12-26-m5g-the-moon-as-a-place.md](docs/superpowers/plans/2026-12-26-m5g-the-moon-as-a-place.md) | Design record of M5g: craters, weak gravity, vacuum, the Space Suit, and rooms that hold air, done |
 | [docs/superpowers/plans/2026-12-27-m5h-the-ultimate-test.md](docs/superpowers/plans/2026-12-27-m5h-the-ultimate-test.md) | Design record of M5h: to the moon and back in one go, three ways, performance, other mods, and the known limits of M5, done |
+| [docs/superpowers/plans/2026-12-27-survival-and-a-new-look.md](docs/superpowers/plans/2026-12-27-survival-and-a-new-look.md) | Design record of the recipes, canisters and gauges for survival, and of the new textures and how they are drawn, done |
 
 ## Building
 

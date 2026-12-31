@@ -70,7 +70,7 @@ Older tests that threw ships about without any air now allow for it. Test orbits
 
 ## Limits
 
-- There is no way to refill a tank yet but to break it and put a new one there. Survival recipes come after 0.1.
+- ~~There is no way to refill a tank yet but to break it and put a new one there. Survival recipes come after 0.1.~~ [Both are there](2026-12-27-survival-and-a-new-look.md) since 2026-12-31.
 - The panel's Apoapsis doesn't count what the air still takes on the way up: 10 m of 1,290 m in the test.
 - Legs and wheels only stand on the level's ground. On another ship's deck, a ship rests on its hull.
 - A landing leg folds straight through whatever stands beside it.

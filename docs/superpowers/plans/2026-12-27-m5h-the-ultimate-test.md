@@ -104,7 +104,7 @@ Done for it: a [playing guide](../../PLAYING.md), a [list of changes](../../../C
 
 What M5 as a whole can't do yet. The records of its phases list more for each part.
 
-- **Creative mode only.** There are no recipes. Tanks can't be refilled, only replaced.
+- ~~**Creative mode only.** There are no recipes. Tanks can't be refilled, only replaced.~~ [Both are there](2026-12-27-survival-and-a-new-look.md) since 2026-12-31.
 - **No docking,** and one can't get from one ship to another in orbit.
 - **Whoever lands leaning stays leaning,** while the assist holds the ship steady: turn it upright with W A S D.
 - **The ladder outside the moon rocket's cabin burns off** on the way home. Its rungs are of wood.

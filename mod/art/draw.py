@@ -588,18 +588,23 @@ def engines():
     a.rect(5, 8, 10, 8, STEEL[7])
     a.rect(5, 5, 10, 5, STEEL[2])
     a.rect(5, 6, 10, 6, STEEL[7])
+    # Four blades of brass as one looks at them from the front: bright where they cut the air, with painted tips.
     a = Art("block/propeller_blade")
-    for y in range(16):
-        for x in range(16):
-            t = (x + 2 * y) % 32
-            a.px(x, y, BRASS[4])
-    a.rect(0, 5, 15, 5, BRASS[5])
-    a.rect(0, 6, 15, 6, BRASS[5])
-    a.rect(0, 9, 15, 10, BRASS[3])
-    a.rect(5, 0, 5, 15, BRASS[5])
-    a.rect(10, 0, 10, 15, BRASS[3])
-    a.rect(6, 6, 9, 9, BRASS[4])
-    a.stamp(6, 6, ["abbc", "bccd", "bcdd", "cddd"], a=BRASS[6], b=BRASS[5], c=BRASS[4], d=BRASS[3])
+    a.rect(0, 0, 15, 15, BRASS[4])
+    for along in range(16):
+        out = min(along, 15 - along)
+        for across, step in zip(range(5, 11), (6, 5, 4, 4, 3, 2)):
+            tip = out == 1 or out == 0
+            colour = ORANGE[min(step, 5)] if tip else WHITE[step] if out == 2 else BRASS[step - (out == 5 and step > 2)]
+            back = 15 - across  # the far blades have their bright edge on the other side
+            a.px(along, across if along > 7 else back, colour)
+            a.px(across if along < 8 else back, along, colour)
+    a = Art("block/propeller_hub")
+    a.rect(0, 0, 15, 15, STEEL[4])
+    a.stamp(0, 0, ["abbc", "bfgd", "bghd", "cdde"], a=STEEL[7], b=STEEL[6], c=STEEL[5], d=STEEL[4], e=STEEL[3],
+            f=ORANGE[5], g=ORANGE[4], h=ORANGE[2])
+    for y, k in ((0, 7), (1, 5), (2, 3), (3, 6), (4, 4)):  # its sides, from the tip on
+        a.rect(8, y, 11, y, STEEL[k])
 
     a = Art("block/rudder")
     a.rect(0, 0, 15, 15, HULL[5])

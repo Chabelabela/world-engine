@@ -4,7 +4,8 @@
     "particle": "worldengine:block/propeller_side",
     "side": "worldengine:block/propeller_side",
     "blade": "worldengine:block/propeller_blade",
-    "dark": "worldengine:block/control_seat_frame"
+    "dark": "worldengine:block/control_seat_frame",
+    "hub": "worldengine:block/propeller_hub"
   },
   "elements": [
     {
@@ -20,22 +21,61 @@
       ],
       "faces": {
         "down": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            8,
+            0,
+            12,
+            5
+          ],
+          "rotation": 180
         },
         "up": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            8,
+            0,
+            12,
+            5
+          ]
         },
         "north": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            0,
+            0,
+            4,
+            4
+          ]
         },
         "south": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            0,
+            0,
+            4,
+            4
+          ]
         },
         "west": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            8,
+            0,
+            12,
+            5
+          ],
+          "rotation": 270
         },
         "east": {
-          "texture": "#blade"
+          "texture": "#hub",
+          "uv": [
+            8,
+            0,
+            12,
+            5
+          ],
+          "rotation": 90
         }
       }
     },

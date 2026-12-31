@@ -462,7 +462,7 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 | Minecraft version | 26.3 | Move to 26.4 once it is released and Fabric API supports it |
 | Licence | **MIT**, decided on 2026-12-27 | — |
 | Planet scale | Faces of 16,384 blocks (radius ~10.4 km) | 32,768 for a grander feel and slower orbits; 8,192 for faster play |
-| Play mode first | Creative sandbox until M5, survival progression after 0.1 | Survival from the start (more content, slower to the North Star) |
+| Play mode first | Creative sandbox until M5. Recipes and refuelling since 2026-12-31; more of a progression after 0.1 | Survival from the start (more content, slower to the North Star) |
 | Team | Solo, with a rendering collaborator sought by M2 | Recruit earlier and run M4 alongside M2 and M3 |
 | Identity | Mod id `worldengine`, package `io.github.chabelabela.worldengine` | Your own domain |
 | Fluid dynamics | **Revisit after 0.1.** Until then: targeted models (buoyancy and flooding in M2f, then drag, lift and re-entry heating) and vanilla fluids | A grid-based fluid simulation for water and air in bounded volumes (water sloshing in hulls, pressure loss, rivers that reshape terrain) |
@@ -490,4 +490,6 @@ GPU-driven chunk rendering, virtualized geometry, volumetric clouds, dynamic glo
 19. ~~Carry out M4, phase by phase (M4a to M4f).~~ Done on 2026-12-25: the [record of the exit test](superpowers/plans/2026-12-25-m4f-exit-test.md).
 20. ~~Plan M5 (spacecraft engineering and the Ultimate Test).~~ Done on 2026-12-25: the [M5 overview](superpowers/plans/2026-12-25-m5-overview.md).
 21. ~~Carry out M5, phase by phase (M5a to M5h).~~ Done on 2026-12-27: the [record of the Ultimate Test](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md). **M5's code is complete.**
-22. Release 0.1 as a public alpha: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs). Not before the owner says so.
+22. ~~Recipes for survival, and new textures for everything, before the first test on a real machine.~~ Done on 2026-12-31: the [record](superpowers/plans/2026-12-27-survival-and-a-new-look.md).
+23. The owner tries it on a real machine: how it looks, feels and runs there.
+24. Release 0.1 as a public alpha: [what it still needs](superpowers/plans/2026-12-27-m5h-the-ultimate-test.md#what-a-public-01-still-needs). Not before the owner says so.
