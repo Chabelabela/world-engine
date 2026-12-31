@@ -2,18 +2,56 @@
   "variants": {
     "": [
       {
-        "model": "worldengine:block/dark_regolith"
+        "model": "worldengine:block/dark_regolith",
+        "weight": 4
       },
       {
         "model": "worldengine:block/dark_regolith",
+        "y": 90,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/dark_regolith",
+        "y": 180,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/dark_regolith",
+        "y": 270,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/dark_regolith_pebbles",
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/dark_regolith_pebbles",
+        "y": 90,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/dark_regolith_pebbles",
+        "y": 180,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/dark_regolith_pebbles",
+        "y": 270,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/dark_regolith_crater"
+      },
+      {
+        "model": "worldengine:block/dark_regolith_crater",
         "y": 90
       },
       {
-        "model": "worldengine:block/dark_regolith",
+        "model": "worldengine:block/dark_regolith_crater",
         "y": 180
       },
       {
-        "model": "worldengine:block/dark_regolith",
+        "model": "worldengine:block/dark_regolith_crater",
         "y": 270
       }
     ]

@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "L": "minecraft:lapis_lazuli"
+  },
+  "pattern": [
+    "ILI",
+    "I I",
+    "ILI"
+  ],
+  "result": {
+    "id": "worldengine:oxidizer_tank",
+    "count": 2,
+    "components": {
+      "minecraft:block_state": {
+        "level": "0"
+      }
+    }
+  }
+}

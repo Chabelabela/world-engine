@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "C C",
+    "IRI",
+    "C C"
+  ],
+  "result": {
+    "id": "worldengine:propeller"
+  }
+}

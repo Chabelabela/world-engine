@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "E": "minecraft:gunpowder",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "III",
+    "ERE",
+    "III"
+  ],
+  "result": {
+    "id": "worldengine:decoupler",
+    "count": 4
+  }
+}

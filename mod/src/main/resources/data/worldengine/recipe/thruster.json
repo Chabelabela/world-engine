@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "F": "minecraft:blast_furnace",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "III",
+    "RFR",
+    "C C"
+  ],
+  "result": {
+    "id": "worldengine:thruster"
+  }
+}

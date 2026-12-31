@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "T": "minecraft:string",
+    "W": "#minecraft:wool"
+  },
+  "pattern": [
+    "WWW",
+    "T T",
+    " I "
+  ],
+  "result": {
+    "id": "worldengine:parachute"
+  }
+}

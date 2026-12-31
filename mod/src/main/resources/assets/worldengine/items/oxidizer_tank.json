@@ -1,6 +1,141 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "worldengine:block/oxidizer_tank"
+    "type": "minecraft:select",
+    "property": "minecraft:block_state",
+    "block_state_property": "level",
+    "cases": [
+      {
+        "when": "0",
+        "model": {
+          "type": "minecraft:model",
+          "model": "worldengine:block/oxidizer_tank"
+        }
+      },
+      {
+        "when": "1",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_1"
+            }
+          ]
+        }
+      },
+      {
+        "when": "2",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_2"
+            }
+          ]
+        }
+      },
+      {
+        "when": "3",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_3"
+            }
+          ]
+        }
+      },
+      {
+        "when": "4",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_4"
+            }
+          ]
+        }
+      },
+      {
+        "when": "5",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_5"
+            }
+          ]
+        }
+      },
+      {
+        "when": "6",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_6"
+            }
+          ]
+        }
+      },
+      {
+        "when": "7",
+        "model": {
+          "type": "minecraft:composite",
+          "models": [
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank"
+            },
+            {
+              "type": "minecraft:model",
+              "model": "worldengine:block/oxidizer_tank_gauge_7"
+            }
+          ]
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:composite",
+      "models": [
+        {
+          "type": "minecraft:model",
+          "model": "worldengine:block/oxidizer_tank"
+        },
+        {
+          "type": "minecraft:model",
+          "model": "worldengine:block/oxidizer_tank_gauge_8"
+        }
+      ]
+    }
   }
 }

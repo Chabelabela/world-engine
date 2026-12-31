@@ -7,8 +7,31 @@
       },
       "entries": [
         {
-          "type": "minecraft:item",
-          "name": "worldengine:oxidizer_tank"
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:item",
+              "name": "worldengine:oxidizer_tank",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "worldengine:oxidizer_tank",
+                "state": {
+                  "level": "8"
+                }
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "worldengine:oxidizer_tank",
+              "modifier": {
+                "type": "minecraft:copy_state",
+                "block": "worldengine:oxidizer_tank",
+                "properties": [
+                  "level"
+                ]
+              }
+            }
+          ]
         }
       ],
       "rolls": 1

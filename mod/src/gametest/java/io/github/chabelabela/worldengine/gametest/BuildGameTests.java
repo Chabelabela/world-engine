@@ -70,14 +70,14 @@ public class BuildGameTests {
     }
 
     /** A player aboard at {@code place}, as their client would have told. */
-    private static ServerPlayer aboard(Deck deck, Vec3 place) {
+    static ServerPlayer aboard(Deck deck, Vec3 place) {
         ServerPlayer player = RideGameTests.player(deck.helper, deck.at(place.x, place.y, place.z));
         RideGameTests.send(player, deck.ship.id(), place, player.position());
         deck.helper.assertTrue(Riding.ship(player) == deck.ship.id(), "aboard");
         return player;
     }
 
-    private static void leave(ServerPlayer player) {
+    static void leave(ServerPlayer player) {
         player.level().getServer().getPlayerList().remove(player);
     }
 
@@ -92,7 +92,7 @@ public class BuildGameTests {
     }
 
     /** {@code player} uses {@code stack} on what they see towards {@code target}, as their client would tell. */
-    private static BlockHitResult use(Deck deck, ServerPlayer player, ItemStack stack, Vec3 target) {
+    static BlockHitResult use(Deck deck, ServerPlayer player, ItemStack stack, Vec3 target) {
         player.setItemInHand(InteractionHand.MAIN_HAND, stack);
         BlockHitResult hit = look(deck, player, target);
         player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(InteractionHand.MAIN_HAND,

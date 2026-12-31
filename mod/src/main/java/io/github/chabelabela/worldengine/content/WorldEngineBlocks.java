@@ -5,8 +5,8 @@ import io.github.chabelabela.worldengine.air.LifeSupportEntity;
 import io.github.chabelabela.worldengine.ship.fly.SeatEntity;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.function.Function;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.fabricmc.fabric.api.object.builder.v1.block.entity.FabricBlockEntityTypeBuilder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -15,7 +15,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SlabBlock;
@@ -183,14 +182,23 @@ public final class WorldEngineBlocks {
         return lifeSupportEntity;
     }
 
+    /** What the moon's ground is made of. */
+    public static List<Block> ground() {
+        return List.of(regolith, darkRegolith, moonRock);
+    }
+
+    /** All that ships are built from: everything but {@link #ground()}. */
+    public static List<Block> parts() {
+        return ALL.stream().filter(block -> !ground().contains(block)).toList();
+    }
+
     /** What someone sits on in a Control Seat. */
     public static EntityType<SeatEntity> seat() {
         return seat;
     }
 
     /**
-     * Registers the blocks and their items, and puts the items in the creative Functional Blocks tab, the moon's ground
-     * in Natural Blocks. Call once, from the mod initializer.
+     * Registers the blocks and their items. Call once, from the mod initializer.
      */
     public static void register() {
         shipCore = register("ship_core", ShipCoreBlock::new, metal().sound(SoundType.LODESTONE));
@@ -205,8 +213,9 @@ public final class WorldEngineBlocks {
         artificialGravity = register("artificial_gravity", ArtificialGravityBlock::new,
                 metal().lightLevel(state -> state.getValue(ArtificialGravityBlock.POWERED) ? 7 : 0));
         vacuumEngine = register("vacuum_engine", ThrusterBlock::new, metal().noOcclusion());
-        fuelTank = register("fuel_tank", Block::new, metal());
-        oxidizerTank = register("oxidizer_tank", Block::new, metal());
+        fuelTank = register("fuel_tank", properties -> new TankBlock(properties, false), metal(), TankBlock.TankItem::new);
+        oxidizerTank = register("oxidizer_tank", properties -> new TankBlock(properties, true), metal(),
+                TankBlock.TankItem::new);
         endlessTank = register("endless_tank", Block::new, metal());
         gasJets = register("gas_jets", GasJetsBlock::new, metal().noOcclusion());
         wing = register("wing", WingBlock::new, metal().noOcclusion());
@@ -222,9 +231,6 @@ public final class WorldEngineBlocks {
         parachute = register("parachute", ParachuteBlock::new, metal());
         lifeSupport = register("life_support", LifeSupportBlock::new,
                 metal().lightLevel(state -> state.getValue(LifeSupportBlock.LIT) ? 5 : 0));
-        List<Block> parts = List.copyOf(ALL);
-        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS)
-                .register(output -> parts.forEach(output::accept));
         lifeSupportEntity = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, WorldEngineMod.id("life_support"),
                 FabricBlockEntityTypeBuilder.create(LifeSupportEntity::new, lifeSupport).build());
 
@@ -232,8 +238,6 @@ public final class WorldEngineBlocks {
         darkRegolith = register("dark_regolith", Block::new, dust(MapColor.STONE));
         moonRock = register("moon_rock", Block::new, BlockBehaviour.Properties.of().mapColor(MapColor.STONE)
                 .instrument(NoteBlockInstrument.BASEDRUM).requiresCorrectToolForDrops().strength(1.5F, 6.0F));
-        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.NATURAL_BLOCKS)
-                .register(output -> List.of(regolith, darkRegolith, moonRock).forEach(output::accept));
 
         ResourceKey<EntityType<?>> key = ResourceKey.create(Registries.ENTITY_TYPE, WorldEngineMod.id("seat"));
         seat = Registry.register(BuiltInRegistries.ENTITY_TYPE, key,
@@ -253,10 +257,15 @@ public final class WorldEngineBlocks {
 
     private static Block register(String name, Function<BlockBehaviour.Properties, Block> make,
             BlockBehaviour.Properties properties) {
+        return register(name, make, properties, BlockItem::new);
+    }
+
+    private static Block register(String name, Function<BlockBehaviour.Properties, Block> make,
+            BlockBehaviour.Properties properties, BiFunction<Block, Item.Properties, Item> makeItem) {
         ResourceKey<Block> key = ResourceKey.create(Registries.BLOCK, WorldEngineMod.id(name));
         Block block = Registry.register(BuiltInRegistries.BLOCK, key, make.apply(properties.setId(key)));
         ResourceKey<Item> item = ResourceKey.create(Registries.ITEM, WorldEngineMod.id(name));
-        Registry.register(BuiltInRegistries.ITEM, item, new BlockItem(block,
+        Registry.register(BuiltInRegistries.ITEM, item, makeItem.apply(block,
                 new Item.Properties().setId(item).useBlockDescriptionPrefix()));
         ALL.add(block);
         return block;

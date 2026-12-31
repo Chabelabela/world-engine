@@ -27,6 +27,7 @@
       "io.github.chabelabela.worldengine.gametest.OrbitGameTests",
       "io.github.chabelabela.worldengine.gametest.SpaceGameTests",
       "io.github.chabelabela.worldengine.gametest.MoonGameTests",
+      "io.github.chabelabela.worldengine.gametest.SurvivalGameTests",
       "io.github.chabelabela.worldengine.gametest.FarGameTests",
       "io.github.chabelabela.worldengine.level.RealGroundGameTests"
     ],

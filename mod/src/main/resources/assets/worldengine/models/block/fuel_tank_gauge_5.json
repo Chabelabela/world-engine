@@ -1,0 +1,6 @@
+{
+  "parent": "worldengine:block/glowing_sides",
+  "textures": {
+    "glow": "worldengine:block/fuel_tank_gauge_5"
+  }
+}

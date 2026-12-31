@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "K": "#minecraft:coals",
+    "S": "minecraft:smooth_stone"
+  },
+  "pattern": [
+    "KSK",
+    "SIS",
+    "KSK"
+  ],
+  "result": {
+    "id": "worldengine:heat_shield",
+    "count": 4
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    "worldengine:canister",
+    "#minecraft:coals"
+  ],
+  "result": {
+    "id": "worldengine:fuel_canister"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "K": "#minecraft:coals",
+    "O": "worldengine:oxygen_canister",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "III",
+    "OKO",
+    "IRI"
+  ],
+  "result": {
+    "id": "worldengine:life_support"
+  }
+}

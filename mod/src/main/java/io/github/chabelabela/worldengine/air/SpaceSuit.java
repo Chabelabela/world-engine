@@ -7,7 +7,6 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentType;
@@ -21,7 +20,6 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -58,7 +56,7 @@ public final class SpaceSuit {
         return new ArrayList<>(PIECES.values());
     }
 
-    /** Registers its pieces, and puts them into the creative Combat tab, with the armour. Call once, at the start. */
+    /** Registers its pieces. Call once, at the start. */
     public static void register() {
         airLeft = Registry.register(BuiltInRegistries.DATA_COMPONENT_TYPE, WorldEngineMod.id("suit_air"),
                 DataComponentType.<Integer>builder().persistent(Codec.intRange(0, AIR))
@@ -71,8 +69,6 @@ public final class SpaceSuit {
         add("space_suit", ArmorType.CHESTPLATE, material);
         add("space_trousers", ArmorType.LEGGINGS, material);
         add("space_boots", ArmorType.BOOTS, material);
-        CreativeModeTabEvents.modifyOutputEvent(CreativeModeTabs.COMBAT)
-                .register(output -> PIECES.values().forEach(output::accept));
     }
 
     private static void add(String name, ArmorType type, ArmorMaterial material) {

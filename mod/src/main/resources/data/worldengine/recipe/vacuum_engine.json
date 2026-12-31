@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "G": "minecraft:gold_ingot",
+    "t": "worldengine:thruster"
+  },
+  "pattern": [
+    "GtG",
+    "C C",
+    "C C"
+  ],
+  "result": {
+    "id": "worldengine:vacuum_engine"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "P": "minecraft:glass_pane",
+    "W": "#minecraft:wool"
+  },
+  "pattern": [
+    "WGW",
+    "WPW"
+  ],
+  "result": {
+    "id": "worldengine:space_helmet"
+  }
+}

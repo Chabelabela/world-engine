@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "H": "minecraft:leather",
+    "W": "#minecraft:wool"
+  },
+  "pattern": [
+    "WHW",
+    "W W",
+    "W W"
+  ],
+  "result": {
+    "id": "worldengine:space_trousers"
+  }
+}

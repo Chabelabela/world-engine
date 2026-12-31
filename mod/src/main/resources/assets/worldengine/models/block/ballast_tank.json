@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/cube_column",
   "textures": {
-    "all": "worldengine:block/ballast_tank"
+    "end": "worldengine:block/ballast_tank_end",
+    "side": "worldengine:block/ballast_tank"
   }
 }

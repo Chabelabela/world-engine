@@ -3,6 +3,7 @@ package io.github.chabelabela.worldengine.ship.fly;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
 import it.unimi.dsi.fastutil.longs.Long2DoubleMap;
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,10 +27,45 @@ public final class PropellantAboard {
     private int[] numbers = {};
     private double[] fuel = {};
     private double[] oxidizer = {};
+    /** Tanks that were filled, or are new: the physics world is still to be told what is in them. */
+    private final LongSet filled = new LongOpenHashSet();
+    /** Whether the gauges of the tanks may show something else than what is in them. */
+    private boolean stale = true;
 
     /** What is in {@code tank}, in kg. */
     public double in(ShipParts.Tank tank) {
         return Math.min(tank.capacity(), amounts.getOrDefault(tank.key(), tank.capacity()));
+    }
+
+    /** There is a tank at {@code key} with {@code amount} in it, in kg, unless more is known of it. */
+    public void found(long key, double amount) {
+        amounts.putIfAbsent(key, amount);
+        stale = true;
+    }
+
+    /** From now on {@code amount} is in the tank at {@code key}, in kg, whatever the physics world has there. */
+    public void fill(long key, double amount) {
+        amounts.put(key, amount);
+        filled.add(key);
+        stale = true;
+    }
+
+    /** There is no tank at {@code key} any more. */
+    public void forget(long key) {
+        amounts.remove(key);
+        filled.remove(key);
+    }
+
+    /** The tanks filled since the physics world was last told. */
+    LongSet filled() {
+        return filled;
+    }
+
+    /** True once after what is in the tanks has changed. */
+    public boolean takeStale() {
+        boolean was = stale;
+        stale = false;
+        return was;
     }
 
     /** What was in {@code other}'s tanks at {@code cells} is in this ship's from now on, at the same places. */
@@ -51,6 +87,7 @@ public final class PropellantAboard {
             now[i] = in(order.get(i));
         }
         amounts.clear();
+        filled.clear();
         int most = Arrays.stream(numbers).max().orElse(-1) + 1;
         fuel = new double[most];
         oxidizer = new double[most];
@@ -76,7 +113,9 @@ public final class PropellantAboard {
         Arrays.fill(oxidizer, 0);
         for (int i = 0; i < now.length; i++) {
             ShipParts.Tank tank = order.get(i);
-            amounts.put(tank.key(), now[i]);
+            if (!filled.contains(tank.key())) {
+                stale |= amounts.put(tank.key(), now[i]) != now[i];
+            }
             (tank.oxidizer() ? oxidizer : fuel)[numbers[i]] += now[i];
         }
     }

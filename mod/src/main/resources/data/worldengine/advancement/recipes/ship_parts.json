@@ -1,0 +1,64 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_ship_core": {
+      "conditions": {
+        "items": [
+          {
+            "items": "worldengine:ship_core"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    },
+    "has_the_recipe": {
+      "conditions": {
+        "recipes": "worldengine:control_seat"
+      },
+      "trigger": "minecraft:recipe_unlocked"
+    }
+  },
+  "requirements": [
+    [
+      "has_ship_core",
+      "has_the_recipe"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "worldengine:control_seat",
+      "worldengine:reaction_wheel",
+      "worldengine:thruster",
+      "worldengine:vacuum_engine",
+      "worldengine:gas_jets",
+      "worldengine:fuel_tank",
+      "worldengine:oxidizer_tank",
+      "worldengine:hull_plating",
+      "worldengine:airframe",
+      "worldengine:airframe_stairs",
+      "worldengine:airframe_slab",
+      "worldengine:airframe_stairs_from_airframe_stonecutting",
+      "worldengine:airframe_slab_from_airframe_stonecutting",
+      "worldengine:wing",
+      "worldengine:rudder",
+      "worldengine:propeller",
+      "worldengine:ballast_tank",
+      "worldengine:pump",
+      "worldengine:artificial_gravity",
+      "worldengine:landing_leg",
+      "worldengine:landing_wheel",
+      "worldengine:decoupler",
+      "worldengine:heat_shield",
+      "worldengine:parachute",
+      "worldengine:life_support",
+      "worldengine:canister",
+      "worldengine:fuel_canister",
+      "worldengine:oxygen_canister",
+      "worldengine:oxygen_canister_from_moon_dust",
+      "worldengine:space_helmet",
+      "worldengine:space_suit",
+      "worldengine:space_trousers",
+      "worldengine:space_boots"
+    ]
+  }
+}

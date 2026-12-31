@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "group": "oxygen_canister",
+  "ingredients": [
+    "worldengine:canister",
+    "worldengine:canister",
+    "worldengine:canister",
+    "worldengine:canister",
+    "#worldengine:moon_dust",
+    "#worldengine:moon_dust",
+    "#worldengine:moon_dust",
+    "#worldengine:moon_dust",
+    "minecraft:redstone"
+  ],
+  "result": {
+    "id": "worldengine:oxygen_canister",
+    "count": 4
+  }
+}

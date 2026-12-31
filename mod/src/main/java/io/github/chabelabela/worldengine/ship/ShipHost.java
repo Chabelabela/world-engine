@@ -2,6 +2,7 @@ package io.github.chabelabela.worldengine.ship;
 
 import io.github.chabelabela.worldengine.WorldEngineMod;
 import io.github.chabelabela.worldengine.content.DecouplerBlock;
+import io.github.chabelabela.worldengine.content.TankBlock;
 import io.github.chabelabela.worldengine.level.PlanetTerrain;
 import io.github.chabelabela.worldengine.level.SeamCrossingHandler;
 import io.github.chabelabela.worldengine.level.UniverseChunkGenerator;
@@ -34,6 +35,7 @@ import io.github.chabelabela.worldengine.ship.fly.ShipParts;
 import io.github.chabelabela.worldengine.ship.fly.ShipStages;
 import io.github.chabelabela.worldengine.ship.fly.StagePlan;
 import io.github.chabelabela.worldengine.ship.ride.HostRiders;
+import io.github.chabelabela.worldengine.ship.ride.Plots;
 import io.github.chabelabela.worldengine.ship.ride.Pull;
 import io.github.chabelabela.worldengine.ship.ride.Riding;
 import io.github.chabelabela.worldengine.ship.ride.SeamJump;
@@ -82,6 +84,7 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -215,6 +218,7 @@ public final class ShipHost implements AutoCloseable {
     private final Map<Integer, Long> built = new HashMap<>(); // ship → tick its body was last built again
     private long ticks;
     private boolean stopped;
+    private boolean showing; // while the gauges of tanks are set
 
     private ShipHost(ServerLevel level, PhysicsThread physics, Ships ships, Gravity gravity,
             Supplier<Collection<ShipSync.Viewer>> viewers, SeamBands seams, SpaceTime.DayClock day) {
@@ -441,9 +445,14 @@ public final class ShipHost implements AutoCloseable {
         }
         ship.parts().set(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
                 pos.getZ() - ship.anchor().getZ(), now);
-        changes.body |= !BlockShapes.sameBody(level, pos, old, now);
         long cell = ShipCells.pack(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
                 pos.getZ() - ship.anchor().getZ());
+        if (now.getBlock() instanceof TankBlock && !showing) {
+            ship.propellant().fill(cell, TankBlock.amount(now));
+        } else if (old.getBlock() instanceof TankBlock && !(now.getBlock() instanceof TankBlock)) {
+            ship.propellant().forget(cell);
+        }
+        changes.body |= !BlockShapes.sameBody(level, pos, old, now);
         if (now.isAir() && !(old.getBlock() instanceof LiquidBlock)) {
             changes.gone.add(cell);
         }
@@ -456,6 +465,51 @@ public final class ShipHost implements AutoCloseable {
         }
         ships.setDirty();
         sync.onBlockUpdated(pos);
+    }
+
+    /** The gauges of {@code ship}'s tanks show what is in them. */
+    private void showTanks(ShipRecord ship) {
+        if (!added.contains(ship.id()) || !ship.propellant().takeStale()) {
+            return;
+        }
+        showing = true;
+        try {
+            for (ShipParts.Tank tank : List.copyOf(ship.parts().tanks())) {
+                BlockPos pos = at(ship, tank.key());
+                BlockState state = level.getBlockState(pos);
+                int shows = TankBlock.level(ship.propellant().in(tank), tank.capacity());
+                if (state.getBlock() instanceof TankBlock && state.getValue(TankBlock.LEVEL) != shows) {
+                    level.setBlock(pos, state.setValue(TankBlock.LEVEL, shows),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                }
+            }
+        } finally {
+            showing = false;
+        }
+    }
+
+    /** What is in the tank {@code state} at {@code pos}, in kg: in a ship, what the physics world last told. */
+    public static double inTank(ServerLevel level, BlockPos pos, BlockState state) {
+        if (Plots.at(level, pos) instanceof ShipRecord ship) {
+            long cell = ShipCells.pack(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
+                    pos.getZ() - ship.anchor().getZ());
+            for (ShipParts.Tank tank : ship.parts().tanks()) {
+                if (tank.key() == cell) {
+                    return ship.propellant().in(tank);
+                }
+            }
+        }
+        return TankBlock.amount(state);
+    }
+
+    /** From now on {@code amount} is in the tank {@code state} at {@code pos}, in kg. */
+    public static void setInTank(ServerLevel level, BlockPos pos, BlockState state, double amount) {
+        level.setBlock(pos, state.setValue(TankBlock.LEVEL,
+                TankBlock.level(amount, ((TankBlock) state.getBlock()).capacity())), Block.UPDATE_ALL);
+        if (Plots.at(level, pos) instanceof ShipRecord ship) {
+            ship.propellant().fill(ShipCells.pack(pos.getX() - ship.anchor().getX(), pos.getY() - ship.anchor().getY(),
+                    pos.getZ() - ship.anchor().getZ()), amount); // more exactly than its gauge tells
+        }
     }
 
     public ServerLevel level() {
@@ -624,6 +678,9 @@ public final class ShipHost implements AutoCloseable {
                     }
                     collides |= BlockShapes.addToShip(blocks, dx, dy, dz, level, pos, state);
                     ship.parts().set(dx, dy, dz, state);
+                    if (state.getBlock() instanceof TankBlock) {
+                        ship.propellant().found(ShipCells.pack(dx, dy, dz), TankBlock.amount(state));
+                    }
                     if (low != null) {
                         low[0] = Math.min(low[0], dx);
                         low[1] = Math.min(low[1], dy);
@@ -821,6 +878,7 @@ public final class ShipHost implements AutoCloseable {
             ShipRecord other = ships.create(ship.anchorY(), piece.min(), piece.max(), piece.blocks().size(),
                     ship.motion());
             other.comeFrom(ship);
+            other.propellant().takeOver(ship.propellant(), piece.blocks().keySet()); // before they leave its plot
             // Its body is made of what is in the old plot, as shapes may depend on neighbours; then all moves.
             ShipBlocks blocks = new ShipBlocks();
             boolean[] goes = new boolean[left.size()];
@@ -837,7 +895,6 @@ public final class ShipHost implements AutoCloseable {
                 left.remove(cell);
             });
             restage(other);
-            other.propellant().takeOver(ship.propellant(), piece.blocks().keySet());
             other.setBallast(ballast * other.parts().ballastTanks());
             physics.submit(world -> {
                 world.splitShip(ship.id(), other.id(), blocks, goes);
@@ -1070,6 +1127,7 @@ public final class ShipHost implements AutoCloseable {
                 }
             }
         }
+        all.forEach(this::showTanks);
         sync.tick(riders, taken.clock(), warp());
         if (stopped) {
             return;

@@ -7,8 +7,31 @@
       },
       "entries": [
         {
-          "type": "minecraft:item",
-          "name": "worldengine:fuel_tank"
+          "type": "minecraft:alternatives",
+          "children": [
+            {
+              "type": "minecraft:item",
+              "name": "worldengine:fuel_tank",
+              "condition": {
+                "type": "minecraft:match_block",
+                "blocks": "worldengine:fuel_tank",
+                "state": {
+                  "level": "8"
+                }
+              }
+            },
+            {
+              "type": "minecraft:item",
+              "name": "worldengine:fuel_tank",
+              "modifier": {
+                "type": "minecraft:copy_state",
+                "block": "worldengine:fuel_tank",
+                "properties": [
+                  "level"
+                ]
+              }
+            }
+          ]
         }
       ],
       "rolls": 1

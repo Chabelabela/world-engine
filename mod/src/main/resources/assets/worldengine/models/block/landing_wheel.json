@@ -2,7 +2,7 @@
   "parent": "minecraft:block/block",
   "textures": {
     "particle": "worldengine:block/landing_wheel_tyre",
-    "strut": "worldengine:block/landing_leg",
+    "strut": "worldengine:block/landing_wheel_strut",
     "hub": "worldengine:block/landing_leg_rod",
     "tyre": "worldengine:block/landing_wheel_tyre",
     "tread": "worldengine:block/landing_wheel_tread"

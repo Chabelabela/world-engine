@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "H": "minecraft:leather",
+    "I": "minecraft:iron_ingot"
+  },
+  "pattern": [
+    " I ",
+    "HIH",
+    " H "
+  ],
+  "result": {
+    "id": "worldengine:landing_wheel",
+    "count": 2
+  }
+}

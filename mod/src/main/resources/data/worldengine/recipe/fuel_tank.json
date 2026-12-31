@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "I": "minecraft:iron_ingot"
+  },
+  "pattern": [
+    "ICI",
+    "I I",
+    "ICI"
+  ],
+  "result": {
+    "id": "worldengine:fuel_tank",
+    "count": 2,
+    "components": {
+      "minecraft:block_state": {
+        "level": "0"
+      }
+    }
+  }
+}

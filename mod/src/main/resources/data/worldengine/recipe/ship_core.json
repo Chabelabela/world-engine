@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "M": "minecraft:compass",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "IRI",
+    "RMR",
+    "IRI"
+  ],
+  "result": {
+    "id": "worldengine:ship_core"
+  }
+}

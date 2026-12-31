@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "U": "minecraft:bucket"
+  },
+  "pattern": [
+    " I ",
+    "IUI",
+    " I "
+  ],
+  "result": {
+    "id": "worldengine:ballast_tank",
+    "count": 2
+  }
+}

@@ -1,6 +1,7 @@
 {
-  "parent": "minecraft:block/cube_all",
+  "parent": "minecraft:block/cube_column",
   "textures": {
-    "all": "worldengine:block/reaction_wheel"
+    "end": "worldengine:block/reaction_wheel_end",
+    "side": "worldengine:block/reaction_wheel"
   }
 }

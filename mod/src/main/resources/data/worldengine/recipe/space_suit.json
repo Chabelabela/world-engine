@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "key": {
+    "H": "minecraft:leather",
+    "O": "worldengine:oxygen_canister",
+    "W": "#minecraft:wool"
+  },
+  "pattern": [
+    "W W",
+    "HOH",
+    "WWW"
+  ],
+  "result": {
+    "id": "worldengine:space_suit"
+  }
+}

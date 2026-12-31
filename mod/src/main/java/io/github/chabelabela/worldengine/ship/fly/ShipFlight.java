@@ -13,6 +13,7 @@ import io.github.chabelabela.worldengine.physics.PhysicsThread;
 import io.github.chabelabela.worldengine.ship.ShipJoints;
 import io.github.chabelabela.worldengine.ship.ShipRecord;
 import io.github.chabelabela.worldengine.ship.sync.ShipCells;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -276,7 +277,8 @@ public final class ShipFlight {
     /** Tells the physics world of {@code ship}'s tanks if they have changed. It knows best what is in those it had. */
     private void giveTanks(Memory memory, ShipRecord ship) {
         ShipParts parts = ship.parts();
-        if (memory.tanks != null && memory.tanks == parts.tankVersion()) {
+        LongSet filled = ship.propellant().filled();
+        if (memory.tanks != null && memory.tanks == parts.tankVersion() && filled.isEmpty()) {
             return;
         }
         boolean first = memory.tanks == null;
@@ -285,11 +287,19 @@ public final class ShipFlight {
             return;
         }
         List<ShipTank> tanks = new ArrayList<>(parts.tanks().size());
+        List<ShipTank> had = new ArrayList<>();
         for (ShipParts.Tank tank : parts.tanks()) {
+            if (!filled.isEmpty() && !filled.contains(tank.key())) {
+                had.add(new ShipTank(tank.x(), tank.y(), tank.z(), tank.oxidizer(), 0, tank.capacity(),
+                        ship.propellant().in(tank)));
+            }
             tanks.add(new ShipTank(tank.x(), tank.y(), tank.z(), tank.oxidizer(), parts.stages().number(tank.key()),
                     tank.capacity(), ship.propellant().in(tank)));
         }
         int id = ship.id();
+        if (!filled.isEmpty()) {
+            physics.submit(world -> world.setShipTanks(id, had)); // it forgets those that were filled
+        }
         physics.submit(world -> world.setShipTanks(id, tanks));
         ship.propellant().told(parts, physics.queuedTicks());
     }

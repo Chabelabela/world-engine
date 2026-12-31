@@ -1,7 +1,73 @@
 {
-  "variants": {
-    "": {
-      "model": "worldengine:block/oxidizer_tank"
+  "multipart": [
+    {
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank"
+      }
+    },
+    {
+      "when": {
+        "level": "1"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_1"
+      }
+    },
+    {
+      "when": {
+        "level": "2"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_2"
+      }
+    },
+    {
+      "when": {
+        "level": "3"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_3"
+      }
+    },
+    {
+      "when": {
+        "level": "4"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_4"
+      }
+    },
+    {
+      "when": {
+        "level": "5"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_5"
+      }
+    },
+    {
+      "when": {
+        "level": "6"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_6"
+      }
+    },
+    {
+      "when": {
+        "level": "7"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_7"
+      }
+    },
+    {
+      "when": {
+        "level": "8"
+      },
+      "apply": {
+        "model": "worldengine:block/oxidizer_tank_gauge_8"
+      }
     }
-  }
+  ]
 }

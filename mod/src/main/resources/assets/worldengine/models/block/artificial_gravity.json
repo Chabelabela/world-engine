@@ -1,8 +1,7 @@
 {
-  "parent": "minecraft:block/cube_bottom_top",
+  "parent": "minecraft:block/cube_column",
   "textures": {
-    "top": "worldengine:block/artificial_gravity_top",
-    "bottom": "worldengine:block/thruster_top",
+    "end": "worldengine:block/artificial_gravity_top",
     "side": "worldengine:block/artificial_gravity_side"
   }
 }

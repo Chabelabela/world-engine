@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:stonecutting",
+  "ingredient": "worldengine:airframe",
+  "result": {
+    "id": "worldengine:airframe_slab",
+    "count": 2
+  }
+}

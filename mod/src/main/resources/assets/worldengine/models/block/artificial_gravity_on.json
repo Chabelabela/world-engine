@@ -1,8 +1,9 @@
 {
-  "parent": "minecraft:block/cube_bottom_top",
+  "parent": "worldengine:block/glowing_column",
   "textures": {
-    "top": "worldengine:block/artificial_gravity_top_on",
-    "bottom": "worldengine:block/thruster_top",
-    "side": "worldengine:block/artificial_gravity_side_on"
+    "end": "worldengine:block/artificial_gravity_top",
+    "side": "worldengine:block/artificial_gravity_side",
+    "end_glow": "worldengine:block/artificial_gravity_top_glow",
+    "side_glow": "worldengine:block/artificial_gravity_side_glow"
   }
 }

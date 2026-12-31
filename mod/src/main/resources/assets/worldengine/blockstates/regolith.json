@@ -2,18 +2,56 @@
   "variants": {
     "": [
       {
-        "model": "worldengine:block/regolith"
+        "model": "worldengine:block/regolith",
+        "weight": 4
       },
       {
         "model": "worldengine:block/regolith",
+        "y": 90,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/regolith",
+        "y": 180,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/regolith",
+        "y": 270,
+        "weight": 4
+      },
+      {
+        "model": "worldengine:block/regolith_pebbles",
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/regolith_pebbles",
+        "y": 90,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/regolith_pebbles",
+        "y": 180,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/regolith_pebbles",
+        "y": 270,
+        "weight": 2
+      },
+      {
+        "model": "worldengine:block/regolith_crater"
+      },
+      {
+        "model": "worldengine:block/regolith_crater",
         "y": 90
       },
       {
-        "model": "worldengine:block/regolith",
+        "model": "worldengine:block/regolith_crater",
         "y": 180
       },
       {
-        "model": "worldengine:block/regolith",
+        "model": "worldengine:block/regolith_crater",
         "y": 270
       }
     ]

@@ -1,0 +1,6 @@
+{
+  "parent": "worldengine:block/glowing_sides",
+  "textures": {
+    "glow": "worldengine:block/oxidizer_tank_gauge_5"
+  }
+}

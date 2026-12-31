@@ -1,7 +1,9 @@
 {
-  "parent": "minecraft:block/cube_column",
+  "parent": "worldengine:block/glowing_column",
   "textures": {
-    "end": "minecraft:block/lodestone_top",
-    "side": "minecraft:block/lodestone_side"
+    "end": "worldengine:block/ship_core_top",
+    "side": "worldengine:block/ship_core_side",
+    "end_glow": "worldengine:block/ship_core_top_glow",
+    "side_glow": "worldengine:block/ship_core_side_glow"
   }
 }
